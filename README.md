@@ -2,10 +2,16 @@
 
 零外部素材、纯 WebGL2 卡通墨线渲染 + 程序化 Web Audio 合成器打造的第一人称肉鸽刷宝射击游戏（Borderlands 4 风格美漫墨线 × 高速身法 × 动态音律）。
 
-## 立即游玩
+> **▶ 在线畅玩（GitHub Pages）**：<https://zou172866.github.io/kairos-fps/>  
+> **📦 离线单文件版**：下载 [`kairos-fps.html`](./kairos-fps.html) 双击即玩（1 MB 零外链内联，Chrome / Edge / Firefox 原生可用）
 
-- **在线畅玩（GitHub Pages）**：<https://zou172866.github.io/kairos-fps/>
-- **单文件离线版**：下载仓库根目录的 [`kairos-fps.html`](./kairos-fps.html)，在 Chrome / Edge / Firefox 中双击即可离线畅玩（`file:///` 协议原生可用，100% 单文件内联，零外部图片/音频/字体网络依赖，需浏览器支持 WebGL2 与 Web Audio）。
+## 实机画面
+
+| 极简首页与 11 关完整战役 | 霓虹广场 · 卡通墨线 3D 激战 |
+| :---: | :---: |
+| ![极简首页](docs/screenshots/title.png) | ![霓虹广场战斗](docs/screenshots/combat-plaza.png) |
+| **浮空群岛 · 9 座悬浮岛低重空战** | **疾驰武装列车 · 荒漠视差劫案** |
+| ![浮空群岛](docs/screenshots/sky-islands.png) | ![武装列车劫案](docs/screenshots/train-heist.png) |
 
 ## 核心特色
 

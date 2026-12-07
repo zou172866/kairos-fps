@@ -719,10 +719,13 @@ export class FpsGameEngine {
         if (savedSkin && VALID_KNIFE_SKINS.includes(savedSkin)) {
           this.knifeSkin = savedSkin;
         }
-        const savedVol = Number(window.localStorage.getItem(VOLUME_KEY));
-        if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1) {
-          this.masterVolume = savedVol;
-          this.sound.setMasterVolume(savedVol);
+        const rawVol = window.localStorage.getItem(VOLUME_KEY);
+        if (rawVol !== null && rawVol.trim() !== '') {
+          const savedVol = Number(rawVol);
+          if (Number.isFinite(savedVol) && savedVol >= 0 && savedVol <= 1) {
+            this.masterVolume = savedVol;
+            this.sound.setMasterVolume(savedVol);
+          }
         }
         const rawLb = window.localStorage.getItem(LEADERBOARD_KEY);
         if (rawLb) {

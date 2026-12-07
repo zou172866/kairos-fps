@@ -4881,6 +4881,34 @@ export function runHeadlessVerification(): VerificationReport {
     musEng.setRhythmMode(false);
     musEng.setMusicSelection('auto');
     musEng.setMusicVolume(0.68);
+
+    // 43i. Fresh origin empty localStorage (getItem -> null) must keep default masterVolume=0.85 & musicVolume=0.68 (no Number(null)===0 mute!)
+    {
+      const g = globalThis as unknown as { window?: unknown };
+      const prevWin = g.window;
+      try {
+        g.window = {
+          localStorage: {
+            getItem: () => null,
+            setItem: () => {},
+          },
+        };
+        const freshEng = new FpsGameEngine(() => {});
+        assert(
+          Math.abs(freshEng.masterVolume - 0.85) < 1e-6 &&
+            Math.abs(freshEng.sound.masterVolume - 0.85) < 1e-6 &&
+            Math.abs(freshEng.sound.getMusicVolume() - 0.68) < 1e-6,
+          `Fresh browser origin wrongly coerced empty localStorage volume to 0: master=${freshEng.masterVolume}, synth=${freshEng.sound.masterVolume}, music=${freshEng.sound.getMusicVolume()}`
+        );
+      } finally {
+        if (prevWin === undefined) {
+          delete g.window;
+        } else {
+          g.window = prevWin;
+        }
+      }
+    }
+
     setActiveArena('plaza');
     passed.push('43. V11.3.1 8-Track Dynamic Soundtrack & Dynamic-BPM ROBOBEAT (8 tracks, auto/manual/off routing, decoupled BGM & 144/120 BPM sync)');
   }

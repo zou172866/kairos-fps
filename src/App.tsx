@@ -42,6 +42,11 @@ function detectCoarseTouchDevice(): boolean {
   return coarse || touchPoints;
 }
 
+function detectPortraitViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerHeight > window.innerWidth;
+}
+
 export function App() {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -53,13 +58,24 @@ export function App() {
   const [soundOn, setSoundOn] = useState(true);
   const [touchModePref, setTouchModePref] = useState<TouchModePref>(loadTouchModePref);
   const [detectedTouch, setDetectedTouch] = useState<boolean>(detectCoarseTouchDevice);
+  const [landscapeLocked, setLandscapeLocked] = useState(false);
+  const [isPortraitViewport, setIsPortraitViewport] = useState<boolean>(detectPortraitViewport);
+  const [virtualRotateCw, setVirtualRotateCw] = useState(false);
   const [codexOpen, setCodexOpen] = useState(false);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [glError, setGlError] = useState<string | null>(null);
 
   const touchActive = touchModePref === 'on' ? true : touchModePref === 'off' ? false : detectedTouch;
+  const rotatedLandscape = virtualRotateCw && isPortraitViewport;
+  const landscapeActive = landscapeLocked || rotatedLandscape;
+
   const touchActiveRef = useRef(touchActive);
   touchActiveRef.current = touchActive;
+  const landscapeActiveRef = useRef(landscapeActive);
+  landscapeActiveRef.current = landscapeActive;
+  const virtualRotateCwRef = useRef(virtualRotateCw);
+  virtualRotateCwRef.current = virtualRotateCw;
+  const landscapeReqSeqRef = useRef(0);
 
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
@@ -163,6 +179,41 @@ export function App() {
   }, [touchActive]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOrientation = () => {
+      const portrait = window.innerHeight > window.innerWidth;
+      setIsPortraitViewport(portrait);
+      if (!portrait) {
+        setVirtualRotateCw(false);
+      }
+    };
+    const handleFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      if (!doc.fullscreenElement && !doc.webkitFullscreenElement && !virtualRotateCwRef.current) {
+        setLandscapeLocked(false);
+      }
+    };
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    return () => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [rotatedLandscape]);
+
+  useEffect(() => {
     if (hud && hud.phase !== 'title' && codexOpen) {
       setCodexOpen(false);
     }
@@ -180,6 +231,81 @@ export function App() {
     });
   };
 
+  const toggleLandscape = async () => {
+    const reqId = ++landscapeReqSeqRef.current;
+    if (landscapeActiveRef.current) {
+      setLandscapeLocked(false);
+      setVirtualRotateCw(false);
+      try {
+        (screen.orientation as unknown as { unlock?: () => void })?.unlock?.();
+      } catch {
+        // ignore unsupported browsers
+      }
+      try {
+        const doc = document as Document & {
+          webkitFullscreenElement?: Element | null;
+          webkitExitFullscreen?: () => Promise<void>;
+        };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+          const exitPromise = doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.();
+          if (exitPromise) await exitPromise.catch(() => {});
+        }
+      } catch {
+        // ignore unsupported browsers
+      }
+      return;
+    }
+
+    setLandscapeLocked(true);
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    let enteredFullscreen = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    let nativeLocked = false;
+    try {
+      const el = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+        enteredFullscreen = true;
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+        enteredFullscreen = true;
+      }
+    } catch {
+      // Fullscreen unsupported or blocked (e.g. iOS Safari / WeChat)
+    }
+
+    try {
+      const orient = screen.orientation as unknown as { lock?: (o: string) => Promise<void> };
+      if (orient?.lock) {
+        await orient.lock('landscape');
+        nativeLocked = true;
+      }
+    } catch {
+      nativeLocked = false;
+    }
+
+    if (reqId !== landscapeReqSeqRef.current) return;
+
+    if (!nativeLocked) {
+      if (window.innerHeight > window.innerWidth) {
+        setVirtualRotateCw(true);
+      } else if (!enteredFullscreen) {
+        setLandscapeLocked(false);
+        setVirtualRotateCw(false);
+      }
+      return;
+    }
+
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 120));
+    if (reqId !== landscapeReqSeqRef.current) return;
+    if (window.innerHeight > window.innerWidth) {
+      setVirtualRotateCw(true);
+    } else {
+      setVirtualRotateCw(false);
+    }
+  };
+
   return (
     <div
       className="bl-scope fps-root"
@@ -188,6 +314,7 @@ export function App() {
       data-bl-linework={linework}
       data-bl-scan={scanOn ? 'on' : 'off'}
       data-bl-touch={touchActive ? 'on' : 'off'}
+      data-bl-rotate={rotatedLandscape ? 'cw' : 'off'}
     >
       <canvas ref={glCanvasRef} className="fps-canvas-3d" />
       <canvas ref={hudCanvasRef} className="fps-canvas-2d" aria-hidden="true" />
@@ -268,6 +395,9 @@ export function App() {
           onToggleTheme={toggleTheme}
           onToggleLinework={toggleLinework}
           onToggleSound={toggleSound}
+          touchActive={touchActive}
+          landscapeActive={landscapeActive}
+          onToggleLandscape={() => void toggleLandscape()}
         />
       )}
 
@@ -284,6 +414,9 @@ export function App() {
       {!glError && hud && hud.phase === 'playing' && touchActive && (
         <MobileTouchControls
           hud={hud}
+          rotatedLandscape={rotatedLandscape}
+          landscapeActive={landscapeActive}
+          onToggleLandscape={() => void toggleLandscape()}
           onMove={(nx, ny, autoSprint) => engineRef.current?.setTouchMove(nx, ny, autoSprint)}
           onLook={(dx, dy) => engineRef.current?.applyTouchLook(dx, dy)}
           onFire={(held) => engineRef.current?.setTouchFire(held)}
@@ -360,6 +493,8 @@ export function App() {
           soundOn={soundOn}
           touchModePref={touchModePref}
           onCycleTouchMode={cycleTouchMode}
+          landscapeActive={landscapeActive}
+          onToggleLandscape={() => void toggleLandscape()}
           onSelectGrenadeMod={(mod) => engineRef.current?.setGrenadeMod(mod)}
           onSelectKnifeSkin={(skin) => engineRef.current?.setKnifeSkin(skin)}
           onToggleRhythmMode={(en) => engineRef.current?.setRhythmMode(en)}

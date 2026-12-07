@@ -4,6 +4,9 @@ import type { HudSnapshot } from '../game/types';
 
 export interface MobileTouchControlsProps {
   hud: HudSnapshot;
+  rotatedLandscape?: boolean;
+  landscapeActive?: boolean;
+  onToggleLandscape?: () => void;
   onMove: (nx: number, ny: number, autoSprint: boolean) => void;
   onLook: (dx: number, dy: number) => void;
   onFire: (held: boolean) => void;
@@ -37,6 +40,9 @@ function detectPortraitPhone(): boolean {
 
 export function MobileTouchControls({
   hud,
+  rotatedLandscape = false,
+  landscapeActive = false,
+  onToggleLandscape,
   onMove,
   onLook,
   onFire,
@@ -63,7 +69,7 @@ export function MobileTouchControls({
   const [portraitHintDismissed, setPortraitHintDismissed] = useState(false);
 
   const joyPointerIdRef = useRef<number | null>(null);
-  const joyOriginClientRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const joyOriginLocalRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const lookPointerIdRef = useRef<number | null>(null);
   const lookLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const firePointerIdRef = useRef<number | null>(null);
@@ -81,6 +87,48 @@ export function MobileTouchControls({
       onFireRef.current(false);
     };
   }, []);
+
+  // Reset active touch gestures cleanly if CSS virtual rotation flips mid-touch
+  useEffect(() => {
+    joyPointerIdRef.current = null;
+    lookPointerIdRef.current = null;
+    firePointerIdRef.current = null;
+    setFireActive(false);
+    setJoyVisual((prev) => ({
+      ...prev,
+      active: false,
+      knobX: 0,
+      knobY: 0,
+      autoSprint: false,
+    }));
+    onMoveRef.current(0, 0, false);
+    onFireRef.current(false);
+  }, [rotatedLandscape]);
+
+  const getLocalPoint = (e: ReactPointerEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rotatedLandscape) {
+      return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+        w: rect.width,
+        h: rect.height,
+      };
+    }
+    return {
+      x: e.clientY - rect.top,
+      y: rect.right - e.clientX,
+      w: rect.height,
+      h: rect.width,
+    };
+  };
+
+  const getLocalDelta = (dxScreen: number, dyScreen: number) => {
+    if (!rotatedLandscape) {
+      return { dx: dxScreen, dy: dyScreen };
+    }
+    return { dx: dyScreen, dy: -dxScreen };
+  };
 
   // Track portrait phone orientation for optional dismissible hint
   useEffect(() => {
@@ -106,20 +154,17 @@ export function MobileTouchControls({
     } catch {
       // ignore synthetic pointer events
     }
-    const rect = e.currentTarget.getBoundingClientRect();
+    const pt = getLocalPoint(e);
     const localX = Math.max(
       JOY_RING_RADIUS + 8,
-      Math.min(rect.width - JOY_RING_RADIUS - 8, e.clientX - rect.left)
+      Math.min(pt.w - JOY_RING_RADIUS - 8, pt.x)
     );
     const localY = Math.max(
       JOY_RING_RADIUS + 8,
-      Math.min(rect.height - JOY_RING_RADIUS - 8, e.clientY - rect.top)
+      Math.min(pt.h - JOY_RING_RADIUS - 8, pt.y)
     );
     joyPointerIdRef.current = e.pointerId;
-    joyOriginClientRef.current = {
-      x: rect.left + localX,
-      y: rect.top + localY,
-    };
+    joyOriginLocalRef.current = { x: localX, y: localY };
     setJoyVisual({
       active: true,
       originX: localX,
@@ -135,8 +180,9 @@ export function MobileTouchControls({
     if (e.pointerId !== joyPointerIdRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    const rawDx = e.clientX - joyOriginClientRef.current.x;
-    const rawDy = e.clientY - joyOriginClientRef.current.y;
+    const pt = getLocalPoint(e);
+    const rawDx = pt.x - joyOriginLocalRef.current.x;
+    const rawDy = pt.y - joyOriginLocalRef.current.y;
     const dist = Math.hypot(rawDx, rawDy);
     const scale = dist > JOY_MAX_TRAVEL ? JOY_MAX_TRAVEL / dist : 1;
     const knobX = rawDx * scale;
@@ -184,10 +230,11 @@ export function MobileTouchControls({
     if (e.pointerId !== lookPointerIdRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    const dx = e.clientX - lookLastRef.current.x;
-    const dy = e.clientY - lookLastRef.current.y;
+    const dxScreen = e.clientX - lookLastRef.current.x;
+    const dyScreen = e.clientY - lookLastRef.current.y;
     lookLastRef.current = { x: e.clientX, y: e.clientY };
-    if (dx !== 0 || dy !== 0) {
+    if (dxScreen !== 0 || dyScreen !== 0) {
+      const { dx, dy } = getLocalDelta(dxScreen, dyScreen);
       onLook(dx, dy);
     }
   };
@@ -217,10 +264,11 @@ export function MobileTouchControls({
     if (e.pointerId !== firePointerIdRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    const dx = e.clientX - fireLastRef.current.x;
-    const dy = e.clientY - fireLastRef.current.y;
+    const dxScreen = e.clientX - fireLastRef.current.x;
+    const dyScreen = e.clientY - fireLastRef.current.y;
     fireLastRef.current = { x: e.clientX, y: e.clientY };
-    if (dx !== 0 || dy !== 0) {
+    if (dxScreen !== 0 || dyScreen !== 0) {
+      const { dx, dy } = getLocalDelta(dxScreen, dyScreen);
       onLook(dx, dy);
     }
   };
@@ -340,20 +388,26 @@ export function MobileTouchControls({
 
       {/* Foreground Tactile Controls (z-index: 22 — clear of center reticle, bottom-center ammo & top-right pause) */}
       <div className="touch-controls-layer">
-        {isPortraitPhone && !portraitHintDismissed && (
-          <button
-            type="button"
-            className="touch-portrait-hint"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setPortraitHintDismissed(true);
-            }}
-            aria-label="关闭横屏提示"
-          >
-            <span>📱 横屏操作更顺手</span>
-            <span className="touch-portrait-close">✕</span>
-          </button>
+        {isPortraitPhone && !rotatedLandscape && !portraitHintDismissed && (
+          <div className="touch-portrait-pill" role="region" aria-label="横屏快捷切换">
+            <button
+              type="button"
+              className="touch-portrait-action"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onToggleLandscape?.()}
+            >
+              <span>📱 {landscapeActive ? '退出横屏' : '一键横屏'}</span>
+            </button>
+            <button
+              type="button"
+              className="touch-portrait-dismiss"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setPortraitHintDismissed(true)}
+              aria-label="关闭横屏提示"
+            >
+              ✕
+            </button>
+          </div>
         )}
 
         {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary) */}

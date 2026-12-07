@@ -4149,7 +4149,7 @@
   touch-action: none;
 }
 
-.touch-portrait-hint {
+.touch-portrait-pill {
   position: absolute;
   top: calc(max(8px, env(safe-area-inset-top)) + 196px);
   left: 50%;
@@ -4157,24 +4157,42 @@
   pointer-events: auto;
   touch-action: manipulation;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  background: rgba(18, 23, 34, 0.88);
+  align-items: stretch;
+  background: rgba(18, 23, 34, 0.9);
   border: 1.5px solid var(--bl-ink);
   border-left: 4px solid var(--bl-echo);
-  box-shadow: 2px 2px 0 rgba(5, 6, 9, 0.8);
-  color: #E8EEF5;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
+  box-shadow: 2px 2px 0 rgba(5, 6, 9, 0.85);
   white-space: nowrap;
 }
 
-.touch-portrait-close {
-  color: var(--bl-accent);
+.touch-portrait-action,
+.touch-portrait-dismiss {
+  font-family: inherit;
+  background: transparent;
+  border: none;
+  color: #E8EEF5;
+  font-size: 11.5px;
   font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.touch-portrait-action {
+  padding: 4px 10px;
+}
+
+.touch-portrait-action:active {
+  background: rgba(0, 210, 255, 0.22);
+}
+
+.touch-portrait-dismiss {
+  padding: 4px 8px;
+  border-left: 1px solid rgba(232, 238, 245, 0.2);
+  color: var(--bl-accent);
+}
+
+.touch-portrait-dismiss:active {
+  background: rgba(255, 185, 0, 0.2);
 }
 
 .touch-tactical-strip {
@@ -4487,7 +4505,8 @@
   .overlay-backdrop {
     padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   }
-  .modal-scroll-card {
+  .modal-scroll-card,
+  .codex-card-inner {
     max-height: 95vh;
     max-height: 95dvh;
   }
@@ -4571,6 +4590,215 @@
     width: 40px;
     height: 40px;
   }
+}
+
+/* ----------------------------------------------------------------------------
+   V11.4.1 Virtual 90° CW Landscape Fallback (iOS Safari / Portrait-Locked Mobile)
+   ---------------------------------------------------------------------------- */
+.bl-scope[data-bl-rotate="cw"] {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+  overflow: hidden;
+  --safe-top: env(safe-area-inset-right, 0px);
+  --safe-right: env(safe-area-inset-bottom, 0px);
+  --safe-bottom: env(safe-area-inset-left, 0px);
+  --safe-left: env(safe-area-inset-top, 0px);
+}
+
+.bl-scope[data-bl-rotate="cw"] .overlay-backdrop {
+  padding: max(6px, var(--safe-top)) max(10px, var(--safe-right)) max(6px, var(--safe-bottom)) max(10px, var(--safe-left));
+  touch-action: pan-x pan-y;
+}
+
+.bl-scope[data-bl-rotate="cw"] .modal-scroll-card,
+.bl-scope[data-bl-rotate="cw"] .codex-card-inner {
+  max-height: 95%;
+  max-height: calc(100dvw - 12px);
+}
+
+.bl-scope[data-bl-rotate="cw"] .modal-scroll-body,
+.bl-scope[data-bl-rotate="cw"] .codex-body {
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.bl-scope[data-bl-rotate="cw"] .terminal-prompt-float {
+  width: min(540px, 94%);
+}
+
+.bl-scope[data-bl-rotate="cw"] .hud-toast-strip {
+  max-width: min(480px, 92%);
+}
+
+.bl-scope[data-bl-rotate="cw"] .codex-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.bl-scope[data-bl-rotate="cw"] .inv-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Force crisp horizontal landscape layout for Title & Modals inside rotated portrait viewport */
+.bl-scope[data-bl-rotate="cw"] .title-shell {
+  width: min(720px, 100%);
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-header {
+  padding: 8px 14px 7px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-main {
+  font-size: 18px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-body {
+  padding: 9px 14px 11px;
+  gap: 9px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-mode-tab {
+  flex: none;
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-sub-bar {
+  min-height: 32px;
+  padding: 5px 9px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .hunter-grid.is-minimal {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .hunter-card.is-minimal {
+  padding: 7px 9px;
+  gap: 3px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .title-launch-btn {
+  width: auto;
+  min-width: 180px;
+  padding: 8px 20px;
+  font-size: 14px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .upgrade-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 10px 12px 12px;
+  gap: 8px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .upgrade-card {
+  padding: 9px 10px;
+  gap: 5px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .sliders-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Force crisp horizontal landscape layout for Battle HUD & Touch Controls inside rotated viewport */
+.bl-scope[data-bl-rotate="cw"] .hud-layer {
+  padding: max(6px, var(--safe-top)) max(10px, var(--safe-right)) max(6px, var(--safe-bottom)) max(10px, var(--safe-left));
+}
+
+.bl-scope[data-bl-rotate="cw"] .hud-top,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .hud-top {
+  grid-template-columns: minmax(126px, 162px) 1fr auto;
+  gap: 8px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .hud-center,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .hud-center {
+  grid-column: auto;
+  order: 0;
+}
+
+.bl-scope[data-bl-rotate="cw"] .ammo-capsule,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .ammo-capsule {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 9px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .hud-bottom-prompts,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .hud-bottom-prompts {
+  bottom: 84px;
+  max-width: min(360px, 60%);
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-joy-base,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .touch-joy-base {
+  width: 100px;
+  height: 100px;
+  left: max(14px, var(--safe-left));
+  bottom: max(12px, var(--safe-bottom));
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-joy-knob {
+  width: 40px;
+  height: 40px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-tactical-strip,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .touch-tactical-strip {
+  top: calc(max(6px, var(--safe-top)) + 78px);
+  right: max(10px, var(--safe-right));
+  display: grid;
+  grid-template-columns: repeat(2, 42px);
+  gap: 5px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-tac {
+  width: 42px;
+  height: 42px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-action-cluster,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .touch-action-cluster {
+  right: max(12px, var(--safe-right));
+  bottom: max(10px, var(--safe-bottom));
+  gap: 6px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-cluster-grid {
+  gap: 7px 8px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-left-subcol {
+  gap: 6px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-fire {
+  width: 68px;
+  height: 68px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-jump {
+  width: 48px;
+  height: 48px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-slide,
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-ads,
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-reload {
+  width: 44px;
+  height: 44px;
 }
 
 .webgl-fallback {

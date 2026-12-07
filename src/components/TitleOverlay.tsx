@@ -62,6 +62,9 @@ interface TitleOverlayProps {
   theme: ThemeMode;
   linework: LineworkMode;
   soundOn: boolean;
+  touchActive?: boolean;
+  landscapeActive?: boolean;
+  onToggleLandscape?: () => void;
   onSelectGameMode: (mode: GameModeId) => void;
   onSelectArena: (arenaId: ArenaId) => void;
   onSelectTrainRoute: (routeId: TrainRouteId) => void;
@@ -168,6 +171,9 @@ export function TitleOverlay({
   theme,
   linework,
   soundOn,
+  touchActive = false,
+  landscapeActive = false,
+  onToggleLandscape,
   onSelectGameMode,
   onSelectArena,
   onSelectTrainRoute,
@@ -277,6 +283,16 @@ export function TitleOverlay({
                 >
                   <span>设置</span>
                 </button>
+                {touchActive && onToggleLandscape && (
+                  <button
+                    type="button"
+                    className={`bl-btn is-compact title-util-btn ${landscapeActive ? 'is-shield' : ''}`}
+                    aria-pressed={landscapeActive}
+                    onClick={onToggleLandscape}
+                  >
+                    <span>{landscapeActive ? '退出横屏' : '横屏'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="bl-btn is-compact title-util-btn"

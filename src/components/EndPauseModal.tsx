@@ -34,6 +34,8 @@ interface EndPauseModalProps {
   soundOn: boolean;
   touchModePref: 'auto' | 'on' | 'off';
   onCycleTouchMode: () => void;
+  landscapeActive?: boolean;
+  onToggleLandscape?: () => void;
   onSelectGrenadeMod: (mod: GrenadeModId) => void;
   onSelectKnifeSkin: (skin: KnifeSkinId) => void;
   onToggleRhythmMode: (enabled: boolean) => void;
@@ -98,6 +100,8 @@ export function EndPauseModal({
   soundOn,
   touchModePref,
   onCycleTouchMode,
+  landscapeActive = false,
+  onToggleLandscape,
   onSelectGrenadeMod,
   onSelectKnifeSkin,
   onToggleRhythmMode,
@@ -672,6 +676,16 @@ export function EndPauseModal({
                     触控：{touchModePref === 'auto' ? '自动' : touchModePref === 'on' ? '开' : '关'}
                   </span>
                 </button>
+                {onToggleLandscape && (
+                  <button
+                    type="button"
+                    className={`bl-btn is-compact ${landscapeActive ? 'is-shield' : ''}`}
+                    aria-pressed={landscapeActive}
+                    onClick={onToggleLandscape}
+                  >
+                    <span>{landscapeActive ? '退出横屏' : '一键横屏'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`bl-btn is-compact ${showCrosshair ? 'is-primary' : ''}`}

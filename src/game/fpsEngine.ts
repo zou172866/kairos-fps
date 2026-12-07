@@ -674,6 +674,14 @@ export class FpsGameEngine {
   private nextEntityId = 1;
   private dmgFanCursor = 0;
 
+  // V11.4 Multi-Touch Mobile Input state (zero effect on desktop when touchModeActive === false)
+  public touchModeActive = false;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchSprint = false;
+  private touchCrouchHeld = false;
+  private touchSlideTimer = 0;
+
   // Persistent Leaderboard
   public leaderboard: LeaderboardEntry[] = [];
   public lastRunRank: number | null = null;
@@ -1401,9 +1409,7 @@ export class FpsGameEngine {
     this.lastDiscardSkill = null;
     this.speedrunSurgeTimer = 0;
     this.keys.clear();
-    this.fireHeld = false;
-    this.adsHeld = false;
-    this.clearTriggerFlow();
+    this.clearTouchInputs();
     this.clearCameraFeedback();
 
     this.phase = 'playing';
@@ -1712,9 +1718,7 @@ export class FpsGameEngine {
     this.ffylActive = false;
     this.ffylTimeLeft = 0;
     this.keys.clear();
-    this.fireHeld = false;
-    this.clearTriggerFlow();
-    this.adsHeld = false;
+    this.clearTouchInputs();
     // Strict Red Line #5: ALWAYS set phase BEFORE releasePointerLock()!
     this.phase = 'upgrade';
     this.releasePointerLock();
@@ -2218,9 +2222,7 @@ export class FpsGameEngine {
     };
     this.clearCameraFeedback();
     this.keys.clear();
-    this.fireHeld = false;
-    this.adsHeld = false;
-    this.clearTriggerFlow();
+    this.clearTouchInputs();
     this.ffylActive = false;
     this.ffylTimeLeft = 0;
     this.trainEscapeActive = false;
@@ -3302,6 +3304,7 @@ export class FpsGameEngine {
   }
 
   public requestPointerLock(): void {
+    if (this.touchModeActive) return;
     if (!this.canvas || typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas) return;
     try {
@@ -3324,6 +3327,177 @@ export class FpsGameEngine {
         // Ignore
       }
     }
+  }
+
+  public setTouchMode(active: boolean): void {
+    this.touchModeActive = Boolean(active);
+    if (!this.touchModeActive) {
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.touchSprint = false;
+      this.touchCrouchHeld = false;
+      this.touchSlideTimer = 0;
+    }
+  }
+
+  public setTouchMove(nx: number, ny: number, autoSprint = false): void {
+    const rx = Number.isFinite(nx) ? nx : 0;
+    const ry = Number.isFinite(ny) ? ny : 0;
+    const len = Math.hypot(rx, ry);
+    if (len > 1.0) {
+      this.touchMoveX = rx / len;
+      this.touchMoveY = ry / len;
+    } else {
+      this.touchMoveX = rx;
+      this.touchMoveY = ry;
+    }
+    this.touchSprint = Boolean(autoSprint);
+  }
+
+  public applyTouchLook(dx: number, dy: number): void {
+    if (this.phase !== 'playing') return;
+    const cdx = clamp(Number.isFinite(dx) ? dx : 0, -90, 90);
+    const cdy = clamp(Number.isFinite(dy) ? dy : 0, -90, 90);
+    const sens = this.sensitivity * 1.45 * lerp(1.0, 0.62, this.adsAlpha);
+    this.yaw += cdx * sens;
+    this.pitch = clamp(this.pitch - cdy * sens, -1.43, 1.43);
+    this.bulletTimeLookDelta += Math.abs(cdx) + Math.abs(cdy);
+    this.vmSwayX = clamp(this.vmSwayX - cdx * 0.00028, -0.028, 0.028);
+    this.vmSwayY = clamp(this.vmSwayY + cdy * 0.00024, -0.022, 0.022);
+  }
+
+  public setTouchFire(held: boolean): void {
+    if (this.phase !== 'playing') {
+      this.fireHeld = false;
+      this.clearTriggerFlow();
+      return;
+    }
+    if (held) {
+      this.sound.unlock();
+      this.fireHeld = true;
+      this.fireTriggerFresh = true;
+      if (this.isKnifeActive()) {
+        this.triggerMeleeAttack(false);
+      }
+    } else {
+      this.fireHeld = false;
+      this.clearTriggerFlow();
+    }
+  }
+
+  public setTouchAds(held: boolean): void {
+    if (this.phase !== 'playing') {
+      this.adsHeld = false;
+      return;
+    }
+    if (this.isKnifeActive()) {
+      if (held) {
+        this.sound.unlock();
+        this.triggerMeleeAttack(true);
+      }
+      return;
+    }
+    this.adsHeld = Boolean(held);
+    if (this.adsHeld) {
+      this.cancelInspect();
+    }
+  }
+
+  public toggleTouchAds(): void {
+    if (this.phase !== 'playing') return;
+    if (this.isKnifeActive()) {
+      this.sound.unlock();
+      this.triggerMeleeAttack(true);
+      return;
+    }
+    this.adsHeld = !this.adsHeld;
+    if (this.adsHeld) {
+      this.cancelInspect();
+    }
+    this.emitHud();
+  }
+
+  public triggerTouchJump(): void {
+    if (this.phase !== 'playing') return;
+    this.sound.unlock();
+    this.jumpBufferTimer = 0.14;
+  }
+
+  public triggerTouchSlideOrCrouch(): void {
+    if (this.phase !== 'playing') return;
+    this.sound.unlock();
+    const horizSpeed = Math.hypot(this.playerVx, this.playerVz);
+    const stickMag = Math.hypot(this.touchMoveX, this.touchMoveY);
+    const movingFast = horizSpeed > 2.5 || stickMag > 0.45;
+    if ((this.isCrouching || this.isSliding) && !movingFast) {
+      this.touchCrouchHeld = false;
+      this.touchSlideTimer = 0;
+      this.crouchToggleActive = false;
+      return;
+    }
+    if (movingFast) {
+      this.crouchBufferTimer = 0.14;
+      this.touchSlideTimer = SLIDE_DURATION + 0.08;
+      this.touchCrouchHeld = true;
+      if (this.controlPrefs.crouchToggle) {
+        this.crouchToggleActive = true;
+      }
+      return;
+    }
+    this.touchCrouchHeld = !this.touchCrouchHeld;
+    this.touchSlideTimer = 0;
+    if (this.controlPrefs.crouchToggle) {
+      this.crouchToggleActive = this.touchCrouchHeld;
+    }
+    if (this.touchCrouchHeld) {
+      this.crouchBufferTimer = 0.14;
+    }
+  }
+
+  public triggerTouchReload(): void {
+    if (this.phase !== 'playing') return;
+    this.sound.unlock();
+    if (this.gameMode === 'speedrun' && !this.reloading) {
+      const activeW = this.getActiveWeapon();
+      if (this.isKnifeActive() || !activeW || activeW.ammo >= activeW.magSize) {
+        this.restartSpeedrun();
+        return;
+      }
+    }
+    if (this.reloading) {
+      this.attemptActiveReload();
+    } else {
+      this.startReload();
+    }
+  }
+
+  public triggerTouchInteract(): void {
+    if (this.phase !== 'playing') return;
+    this.sound.unlock();
+    this.handleInteractPress();
+  }
+
+  public triggerTouchSecondary(): void {
+    if (this.phase !== 'playing') return;
+    this.sound.unlock();
+    if (this.gameMode === 'speedrun') {
+      this.triggerDiscardSkill();
+    } else if (this.inspectedLootCache) {
+      this.salvageInspectedLoot();
+    } else {
+      this.tossVaultCoin();
+    }
+  }
+
+  public clearTouchInputs(): void {
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.touchCrouchHeld = false;
+    this.touchSlideTimer = 0;
+    this.fireHeld = false;
+    this.adsHeld = false;
+    this.clearTriggerFlow();
   }
 
   public attachDom(canvas: HTMLCanvasElement): () => void {
@@ -3832,9 +4006,7 @@ export class FpsGameEngine {
     this.targetDamageAccumMap.clear();
     this.damageIndicators = [];
     this.keys.clear();
-    this.fireHeld = false;
-    this.clearTriggerFlow();
-    this.adsHeld = false;
+    this.clearTouchInputs();
 
     this.phase = 'playing';
     if (this.campaignActive) {
@@ -3863,9 +4035,7 @@ export class FpsGameEngine {
       this.clearCameraFeedback();
       this.phase = 'paused';
       this.keys.clear();
-      this.fireHeld = false;
-      this.clearTriggerFlow();
-      this.adsHeld = false;
+      this.clearTouchInputs();
       this.sprintToggleActive = false;
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
@@ -3874,9 +4044,7 @@ export class FpsGameEngine {
     } else if (!paused && this.phase === 'paused') {
       this.phase = 'playing';
       this.keys.clear();
-      this.fireHeld = false;
-      this.clearTriggerFlow();
-      this.adsHeld = false;
+      this.clearTouchInputs();
       this.prevCrouchHeld = false;
       this.requestPointerLock();
       this.emitHud();
@@ -3895,9 +4063,7 @@ export class FpsGameEngine {
         this.swapTimer = 0;
       }
       this.keys.clear();
-      this.fireHeld = false;
-      this.clearTriggerFlow();
-      this.adsHeld = false;
+      this.clearTouchInputs();
       this.sprintToggleActive = false;
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
@@ -3908,9 +4074,7 @@ export class FpsGameEngine {
     } else if (!open && this.phase === 'inventory') {
       this.phase = 'playing';
       this.keys.clear();
-      this.fireHeld = false;
-      this.clearTriggerFlow();
-      this.adsHeld = false;
+      this.clearTouchInputs();
       this.prevCrouchHeld = false;
       this.sound.playInventoryOpen(false);
       this.requestPointerLock();
@@ -3931,9 +4095,7 @@ export class FpsGameEngine {
     this.campaignPendingAdvance = null;
     this.phase = 'title';
     this.keys.clear();
-    this.fireHeld = false;
-    this.clearTriggerFlow();
-    this.adsHeld = false;
+    this.clearTouchInputs();
     if (this.campaignEnabled) {
       const first = CAMPAIGN_STAGES[0];
       this.gameMode = first.mode;
@@ -6591,6 +6753,44 @@ export class FpsGameEngine {
     const right = cameraRight(this.yaw);
     const up = cameraUp(this.yaw, this.pitch);
 
+    // Subtle Touch-Only Magnetism (3.5 deg cone, 0.65 blend — strictly zero effect on desktop mouse!)
+    let aimFwd: Vec3 = fwd;
+    if (this.touchModeActive) {
+      let bestDot = 0.9981;
+      let bestDir: Vec3 | null = null;
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        const spec = ENEMY_SPECS[e.kind];
+        const targets: readonly Vec3[] = [
+          [e.x, e.y + spec.headOffsetY, e.z],
+          [e.x, e.y + e.bodyHeight * 0.55, e.z],
+        ];
+        for (const tp of targets) {
+          const dx = tp[0] - eye[0];
+          const dy = tp[1] - eye[1];
+          const dz = tp[2] - eye[2];
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 0.4 || dist > 65) continue;
+          const inv = 1 / dist;
+          const dirX = dx * inv;
+          const dirY = dy * inv;
+          const dirZ = dz * inv;
+          const dot = dirX * fwd[0] + dirY * fwd[1] + dirZ * fwd[2];
+          if (dot >= bestDot) {
+            bestDot = dot;
+            bestDir = [dirX, dirY, dirZ];
+          }
+        }
+      }
+      if (bestDir) {
+        aimFwd = vec3Normalize([
+          lerp(fwd[0], bestDir[0], 0.65),
+          lerp(fwd[1], bestDir[1], 0.65),
+          lerp(fwd[2], bestDir[2], 0.65),
+        ]);
+      }
+    }
+
     const muzzleWorld: Vec3 = [
       eye[0] + right[0] * lerp(0.24, 0.0, this.adsAlpha) + up[0] * lerp(-0.17, -0.075, this.adsAlpha) + fwd[0] * 0.55,
       eye[1] + right[1] * lerp(0.24, 0.0, this.adsAlpha) + up[1] * lerp(-0.17, -0.075, this.adsAlpha) + fwd[1] * 0.55,
@@ -6661,9 +6861,9 @@ export class FpsGameEngine {
         x: muzzleWorld[0],
         y: muzzleWorld[1],
         z: muzzleWorld[2],
-        vx: fwd[0] * orbSpeed,
-        vy: fwd[1] * orbSpeed,
-        vz: fwd[2] * orbSpeed,
+        vx: aimFwd[0] * orbSpeed,
+        vy: aimFwd[1] * orbSpeed,
+        vz: aimFwd[2] * orbSpeed,
         radius: 0.55,
         blastRadius: 5.5,
         damage: orbDmg,
@@ -6755,9 +6955,9 @@ export class FpsGameEngine {
     for (let p = 0; p < rayOffsets.length; p++) {
       const { sx: spreadX, sy: spreadY } = rayOffsets[p];
       const rayDir = vec3Normalize([
-        fwd[0] + right[0] * spreadX + up[0] * spreadY,
-        fwd[1] + right[1] * spreadX + up[1] * spreadY,
-        fwd[2] + right[2] * spreadX + up[2] * spreadY,
+        aimFwd[0] + right[0] * spreadX + up[0] * spreadY,
+        aimFwd[1] + right[1] * spreadX + up[1] * spreadY,
+        aimFwd[2] + right[2] * spreadX + up[2] * spreadY,
       ]);
 
       const shot = raycastCombatShot(
@@ -10311,7 +10511,8 @@ export class FpsGameEngine {
         isArrowFallbackHeld(this.keys, 'ArrowUp', kb) ||
         isArrowFallbackHeld(this.keys, 'ArrowDown', kb) ||
         isArrowFallbackHeld(this.keys, 'ArrowLeft', kb) ||
-        isArrowFallbackHeld(this.keys, 'ArrowRight', kb);
+        isArrowFallbackHeld(this.keys, 'ArrowRight', kb) ||
+        Math.hypot(this.touchMoveX, this.touchMoveY) > 0.12;
       const speedMoving =
         Math.hypot(this.playerVx, this.playerVz) > 0.65 ||
         Math.abs(this.playerVy) > 0.65 ||
@@ -10683,9 +10884,7 @@ export class FpsGameEngine {
         this.clearCameraFeedback();
         this.phase = 'gameover';
         this.keys.clear();
-        this.fireHeld = false;
-        this.clearTriggerFlow();
-        this.adsHeld = false;
+        this.clearTouchInputs();
         this.anarchyStacks = 0;
         if (!this.campaignActive) {
           const mayhem = this.getMayhemDef();
@@ -10896,9 +11095,7 @@ export class FpsGameEngine {
         );
         this.shield = this.mods.shieldLockedZero ? 0 : this.maxShield;
         this.keys.clear();
-        this.fireHeld = false;
-        this.clearTriggerFlow();
-        this.adsHeld = false;
+        this.clearTouchInputs();
         this.clearCameraFeedback();
         this.upgradeTitle = '';
         // Set phase BEFORE exitPointerLock so pointerlockchange never switches to paused!
@@ -11116,9 +11313,7 @@ export class FpsGameEngine {
           this.ffylTimeLeft = 0;
           this.clearCameraFeedback();
           this.keys.clear();
-          this.fireHeld = false;
-          this.adsHeld = false;
-          this.clearTriggerFlow();
+          this.clearTouchInputs();
           this.anarchyStacks = 0;
           if (!this.campaignActive) {
             this.grantVaultShards(6);
@@ -12106,14 +12301,33 @@ export class FpsGameEngine {
       strafeSign -= 1;
     }
 
-    const mLen = Math.hypot(moveX, moveZ);
-    if (mLen > 0.01) {
-      moveX /= mLen;
-      moveZ /= mLen;
+    // V11.4 Analog Touch Joystick integration (preserves analog speed <= 1 while capping diagonal at 1.0)
+    if (Math.abs(this.touchMoveX) > 0.001 || Math.abs(this.touchMoveY) > 0.001) {
+      moveX += fwd[0] * this.touchMoveY + right[0] * this.touchMoveX;
+      moveZ += fwd[2] * this.touchMoveY + right[2] * this.touchMoveX;
+      strafeSign = clamp(strafeSign + this.touchMoveX, -1, 1);
     }
 
-    const sprintHeld = isActionHeld(this.keys, 'sprint', kb);
-    const crouchHeld = isActionHeld(this.keys, 'crouch', kb);
+    const rawMLen = Math.hypot(moveX, moveZ);
+    if (rawMLen > 1.0) {
+      moveX /= rawMLen;
+      moveZ /= rawMLen;
+    }
+    const mLen = Math.min(1.0, rawMLen);
+
+    if (this.touchSlideTimer > 0) {
+      this.touchSlideTimer = Math.max(0, this.touchSlideTimer - dt);
+      if (this.touchSlideTimer === 0 && !this.isSliding) {
+        this.touchCrouchHeld = false;
+        if (this.controlPrefs.crouchToggle) {
+          this.crouchToggleActive = false;
+        }
+      }
+    }
+
+    const touchSprintWant = this.touchSprint || this.touchMoveY > 0.78;
+    const sprintHeld = isActionHeld(this.keys, 'sprint', kb) || touchSprintWant;
+    const crouchHeld = isActionHeld(this.keys, 'crouch', kb) || this.touchCrouchHeld;
     const crouchRisingEdge = crouchHeld && !this.prevCrouchHeld;
     this.prevCrouchHeld = crouchHeld;
     if (crouchRisingEdge && !this.controlPrefs.crouchToggle) {
@@ -12124,7 +12338,7 @@ export class FpsGameEngine {
       this.sprintToggleActive = false;
     }
     const sprintWant =
-      (this.controlPrefs.sprintToggle ? this.sprintToggleActive : sprintHeld) &&
+      ((this.controlPrefs.sprintToggle ? this.sprintToggleActive : sprintHeld) || touchSprintWant) &&
       !this.adsHeld &&
       !this.ffylActive;
     let crouchWant =
@@ -12181,6 +12395,8 @@ export class FpsGameEngine {
         this.slideElapsed = 0;
         this.isCrouching = false;
         this.crouchToggleActive = false;
+        this.touchCrouchHeld = false;
+        this.touchSlideTimer = 0;
         crouchWant = false;
 
         const slideCurSpd = Math.hypot(this.playerVx, this.playerVz);
@@ -12202,6 +12418,8 @@ export class FpsGameEngine {
       } else if (this.coyoteTimer > 0) {
         this.isCrouching = false;
         this.crouchToggleActive = false;
+        this.touchCrouchHeld = false;
+        this.touchSlideTimer = 0;
         crouchWant = false;
         // Seamless Bunny-Hop momentum carry when jumping inside the brief touchdown grace window
         if (this.bhopGraceTimer > 0 && curHorizSpeed > this.moveSpeed * knifeSpeedMult * 1.25) {
@@ -12228,6 +12446,8 @@ export class FpsGameEngine {
         this.isCrouching = false;
         this.isSliding = false;
         this.crouchToggleActive = false;
+        this.touchCrouchHeld = false;
+        this.touchSlideTimer = 0;
         crouchWant = false;
         this.playerVy = 10.8;
         // Crisp directional mid-air double-jump redirect while preserving high flight speed!
@@ -12287,6 +12507,15 @@ export class FpsGameEngine {
       if (this.dashTimer <= 0 || earlyRelease) {
         this.isSliding = false;
         this.dashTimer = 0;
+        if (this.touchSlideTimer > 0) {
+          // 1-tap touch slide stands smoothly back up once slide concludes (unless low-ceiling headroom guard holds crouch)
+          this.touchSlideTimer = 0;
+          this.touchCrouchHeld = false;
+          if (this.controlPrefs.crouchToggle) {
+            this.crouchToggleActive = false;
+          }
+          crouchWant = false;
+        }
         // Seamless transition straight into crouch (zero 1-frame stand/hitbox pop!)
         this.isCrouching = crouchWant && !this.ffylActive;
       } else {

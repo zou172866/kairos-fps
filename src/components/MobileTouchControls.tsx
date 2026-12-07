@@ -1,0 +1,497 @@
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { DISCARD_SKILL_META, GRENADE_MOD_MAP, HUNTER_CLASSES, RARITY_TABLE } from '../game/lootGenerator';
+import type { HudSnapshot } from '../game/types';
+
+export interface MobileTouchControlsProps {
+  hud: HudSnapshot;
+  onMove: (nx: number, ny: number, autoSprint: boolean) => void;
+  onLook: (dx: number, dy: number) => void;
+  onFire: (held: boolean) => void;
+  onToggleAds: () => void;
+  onJump: () => void;
+  onSlideOrCrouch: () => void;
+  onReload: () => void;
+  onInteract: () => void;
+  onSecondary: () => void;
+  onActionSkill: () => void;
+  onGrenade: () => void;
+  onGrapple: () => void;
+}
+
+const JOY_RING_RADIUS = 56;
+const JOY_MAX_TRAVEL = 44;
+
+interface JoyVisualState {
+  active: boolean;
+  originX: number;
+  originY: number;
+  knobX: number;
+  knobY: number;
+  autoSprint: boolean;
+}
+
+function detectPortraitPhone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerHeight > window.innerWidth && window.innerWidth <= 560;
+}
+
+export function MobileTouchControls({
+  hud,
+  onMove,
+  onLook,
+  onFire,
+  onToggleAds,
+  onJump,
+  onSlideOrCrouch,
+  onReload,
+  onInteract,
+  onSecondary,
+  onActionSkill,
+  onGrenade,
+  onGrapple,
+}: MobileTouchControlsProps) {
+  const [joyVisual, setJoyVisual] = useState<JoyVisualState>({
+    active: false,
+    originX: 0,
+    originY: 0,
+    knobX: 0,
+    knobY: 0,
+    autoSprint: false,
+  });
+  const [fireActive, setFireActive] = useState(false);
+  const [isPortraitPhone, setIsPortraitPhone] = useState<boolean>(detectPortraitPhone);
+  const [portraitHintDismissed, setPortraitHintDismissed] = useState(false);
+
+  const joyPointerIdRef = useRef<number | null>(null);
+  const joyOriginClientRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lookPointerIdRef = useRef<number | null>(null);
+  const lookLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const firePointerIdRef = useRef<number | null>(null);
+  const fireLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const onMoveRef = useRef(onMove);
+  const onFireRef = useRef(onFire);
+  onMoveRef.current = onMove;
+  onFireRef.current = onFire;
+
+  // Release any held touch inputs if controls unmount mid-gesture
+  useEffect(() => {
+    return () => {
+      onMoveRef.current(0, 0, false);
+      onFireRef.current(false);
+    };
+  }, []);
+
+  // Track portrait phone orientation for optional dismissible hint
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      setIsPortraitPhone(detectPortraitPhone());
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, []);
+
+  // ---------------- Left Floating Virtual Joystick ----------------
+  const handleJoyDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const localX = Math.max(
+      JOY_RING_RADIUS + 8,
+      Math.min(rect.width - JOY_RING_RADIUS - 8, e.clientX - rect.left)
+    );
+    const localY = Math.max(
+      JOY_RING_RADIUS + 8,
+      Math.min(rect.height - JOY_RING_RADIUS - 8, e.clientY - rect.top)
+    );
+    joyPointerIdRef.current = e.pointerId;
+    joyOriginClientRef.current = {
+      x: rect.left + localX,
+      y: rect.top + localY,
+    };
+    setJoyVisual({
+      active: true,
+      originX: localX,
+      originY: localY,
+      knobX: 0,
+      knobY: 0,
+      autoSprint: false,
+    });
+    onMove(0, 0, false);
+  };
+
+  const handleJoyMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joyPointerIdRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rawDx = e.clientX - joyOriginClientRef.current.x;
+    const rawDy = e.clientY - joyOriginClientRef.current.y;
+    const dist = Math.hypot(rawDx, rawDy);
+    const scale = dist > JOY_MAX_TRAVEL ? JOY_MAX_TRAVEL / dist : 1;
+    const knobX = rawDx * scale;
+    const knobY = rawDy * scale;
+    const nx = knobX / JOY_MAX_TRAVEL;
+    const ny = -knobY / JOY_MAX_TRAVEL;
+    const autoSprint = ny > 0.78;
+    setJoyVisual((prev) => ({
+      ...prev,
+      knobX,
+      knobY,
+      autoSprint,
+    }));
+    onMove(nx, ny, autoSprint);
+  };
+
+  const releaseJoy = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== joyPointerIdRef.current) return;
+    joyPointerIdRef.current = null;
+    setJoyVisual((prev) => ({
+      ...prev,
+      active: false,
+      knobX: 0,
+      knobY: 0,
+      autoSprint: false,
+    }));
+    onMove(0, 0, false);
+  };
+
+  // ---------------- Right 360° Touch Look Pad ----------------
+  const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (lookPointerIdRef.current !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+    lookPointerIdRef.current = e.pointerId;
+    lookLastRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== lookPointerIdRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dx = e.clientX - lookLastRef.current.x;
+    const dy = e.clientY - lookLastRef.current.y;
+    lookLastRef.current = { x: e.clientX, y: e.clientY };
+    if (dx !== 0 || dy !== 0) {
+      onLook(dx, dy);
+    }
+  };
+
+  const releaseLook = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== lookPointerIdRef.current) return;
+    lookPointerIdRef.current = null;
+  };
+
+  // ---------------- Big Fire-and-Aim Button ----------------
+  const handleFireDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (firePointerIdRef.current !== null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+    firePointerIdRef.current = e.pointerId;
+    fireLastRef.current = { x: e.clientX, y: e.clientY };
+    setFireActive(true);
+    onFire(true);
+  };
+
+  const handleFireMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== firePointerIdRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dx = e.clientX - fireLastRef.current.x;
+    const dy = e.clientY - fireLastRef.current.y;
+    fireLastRef.current = { x: e.clientX, y: e.clientY };
+    if (dx !== 0 || dy !== 0) {
+      onLook(dx, dy);
+    }
+  };
+
+  const releaseFire = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== firePointerIdRef.current) return;
+    firePointerIdRef.current = null;
+    setFireActive(false);
+    onFire(false);
+  };
+
+  // Instant zero-latency tap helper for single-action touch buttons
+  const bindInstantTap = (action: () => void) => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      action();
+    },
+  });
+
+  const hunterDef = HUNTER_CLASSES.find((h) => h.id === hud.hunterId) ?? HUNTER_CLASSES[0];
+  const grenadeDef = GRENADE_MOD_MAP[hud.grenadeMod];
+  const isSpeedrun = hud.gameMode === 'speedrun';
+  const discardMeta =
+    isSpeedrun && hud.activeDiscardSkill ? DISCARD_SKILL_META[hud.activeDiscardSkill] : null;
+  const isSlidingOrCrouch =
+    hud.stance === 'slide' || hud.stance === 'slidejump' || hud.stance === 'crouch';
+
+  // Contextual interact/pickup pill (only rendered when near loot or terminal)
+  const interactTarget = hud.inspectedLoot
+    ? {
+        label: '✋ 捡枪',
+        accent: RARITY_TABLE[hud.inspectedLoot.rarity].hex,
+        aria: '拾取并替换地面武器',
+      }
+    : hud.nearbyTerminal
+      ? {
+          label: '✋ 互动',
+          accent: hud.nearbyTerminal.accentHex,
+          aria: `互动：${hud.nearbyTerminal.title}`,
+        }
+      : null;
+
+  // Secondary tactical button adapts to Speedrun Discard Skill / Salvage / Coin Toss
+  const secondaryConfig = isSpeedrun
+    ? {
+        keyTag: 'X',
+        label: discardMeta ? '弃枪' : '身法',
+        ready: Boolean(discardMeta),
+        accent: discardMeta ? discardMeta.hex : 'var(--bl-text-muted)',
+        aria: discardMeta ? `弃枪技能：${discardMeta.name}` : '弃枪技能',
+      }
+    : hud.inspectedLoot
+      ? {
+          keyTag: 'X',
+          label: '拆解',
+          ready: true,
+          accent: '#FFB900',
+          aria: '拆解地面战利品回盾并获得碎片',
+        }
+      : {
+          keyTag: 'T',
+          label: hud.coinCharges > 0 ? `币×${hud.coinCharges}` : '金币',
+          ready: hud.coinCharges > 0,
+          accent: '#FFB900',
+          aria: '抛掷秘藏金币',
+        };
+
+  return (
+    <>
+      {/* Background Touch Zones (z-index: 18 — below HUD buttons at z=20 so top/bottom HUD taps stay crisp) */}
+      <div className="touch-zones-layer" aria-hidden="false">
+        <div
+          className="touch-zone-left"
+          onPointerDown={handleJoyDown}
+          onPointerMove={handleJoyMove}
+          onPointerUp={releaseJoy}
+          onPointerCancel={releaseJoy}
+          onLostPointerCapture={releaseJoy}
+        >
+          <div
+            className={`touch-joy-base ${joyVisual.active ? 'is-active' : ''} ${joyVisual.autoSprint ? 'is-sprint' : ''}`}
+            style={
+              joyVisual.active
+                ? {
+                    left: `${joyVisual.originX}px`,
+                    top: `${joyVisual.originY}px`,
+                    bottom: 'auto',
+                    transform: 'translate(-50%, -50%)',
+                  }
+                : undefined
+            }
+          >
+            {joyVisual.autoSprint && (
+              <span className="touch-joy-sprint-badge" aria-hidden="true">
+                ⚡
+              </span>
+            )}
+            <div
+              className="touch-joy-knob"
+              style={{
+                transform: `translate3d(${joyVisual.knobX}px, ${joyVisual.knobY}px, 0)`,
+              }}
+            />
+          </div>
+        </div>
+
+        <div
+          className="touch-zone-look"
+          onPointerDown={handleLookDown}
+          onPointerMove={handleLookMove}
+          onPointerUp={releaseLook}
+          onPointerCancel={releaseLook}
+          onLostPointerCapture={releaseLook}
+        />
+      </div>
+
+      {/* Foreground Tactile Controls (z-index: 22 — clear of center reticle, bottom-center ammo & top-right pause) */}
+      <div className="touch-controls-layer">
+        {isPortraitPhone && !portraitHintDismissed && (
+          <button
+            type="button"
+            className="touch-portrait-hint"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setPortraitHintDismissed(true);
+            }}
+            aria-label="关闭横屏提示"
+          >
+            <span>📱 横屏操作更顺手</span>
+            <span className="touch-portrait-close">✕</span>
+          </button>
+        )}
+
+        {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary) */}
+        <div className="touch-tactical-strip">
+          <button
+            type="button"
+            className={`touch-btn is-tac ${
+              hud.actionSkillActive
+                ? 'is-active-glow'
+                : hud.novaReadyPct >= 100
+                  ? 'is-ready'
+                  : 'is-cooling'
+            }`}
+            style={{ '--btn-accent': hunterDef.accentHex } as CSSProperties}
+            aria-label={`专属大招：${hud.actionSkillName}`}
+            {...bindInstantTap(onActionSkill)}
+          >
+            <span className="touch-btn-k">Q</span>
+            <span className="touch-btn-l bl-tabular">
+              {hud.actionSkillActive
+                ? `${hud.actionSkillTimeLeft.toFixed(0)}s`
+                : hud.novaReadyPct >= 100
+                  ? '大招'
+                  : `${hud.novaReadyPct}%`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`touch-btn is-tac ${hud.grenadeReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
+            style={{ '--btn-accent': grenadeDef.accentHex } as CSSProperties}
+            aria-label="投掷战术手雷"
+            {...bindInstantTap(onGrenade)}
+          >
+            <span className="touch-btn-k">G</span>
+            <span className="touch-btn-l bl-tabular">
+              {hud.grenadeReadyPct >= 100 ? '手雷' : `${hud.grenadeReadyPct}%`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`touch-btn is-tac ${hud.grappleReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
+            style={{ '--btn-accent': 'var(--bl-echo)' } as CSSProperties}
+            aria-label="发射高空飞索"
+            {...bindInstantTap(onGrapple)}
+          >
+            <span className="touch-btn-k">V</span>
+            <span className="touch-btn-l bl-tabular">
+              {hud.grappleReadyPct >= 100 ? '飞索' : `${hud.grappleReadyPct}%`}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`touch-btn is-tac ${secondaryConfig.ready ? 'is-ready' : 'is-cooling'}`}
+            style={{ '--btn-accent': secondaryConfig.accent } as CSSProperties}
+            aria-label={secondaryConfig.aria}
+            {...bindInstantTap(onSecondary)}
+          >
+            <span className="touch-btn-k">{secondaryConfig.keyTag}</span>
+            <span className="touch-btn-l bl-tabular">{secondaryConfig.label}</span>
+          </button>
+        </div>
+
+        {/* Right-Thumb Ergonomic Action Cluster */}
+        <div className="touch-action-cluster">
+          {interactTarget && (
+            <button
+              type="button"
+              className="touch-interact-pill"
+              style={{ '--interact-accent': interactTarget.accent } as CSSProperties}
+              aria-label={interactTarget.aria}
+              {...bindInstantTap(onInteract)}
+            >
+              {interactTarget.label}
+            </button>
+          )}
+
+          <div className="touch-cluster-grid">
+            {/* Upper Row: Reload (left) + Jump (right above Fire) */}
+            <button
+              type="button"
+              className={`touch-btn is-reload ${hud.reloading ? 'is-perfect-window' : ''}`}
+              aria-label={hud.reloading ? '完美主动换弹' : '换弹'}
+              {...bindInstantTap(onReload)}
+            >
+              <span className="touch-btn-main">{hud.reloading ? '⚡完美' : '换弹'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`touch-btn is-jump ${hud.doubleJumpReady ? 'has-double' : ''}`}
+              aria-label="跳跃与二段跳"
+              {...bindInstantTap(onJump)}
+            >
+              <span className="touch-btn-main">跳</span>
+              {hud.doubleJumpReady && <span className="touch-btn-sub">↑2</span>}
+            </button>
+
+            {/* Lower-Left Column: ADS + Slide stacked ergonomically to left of Fire */}
+            <div className="touch-left-subcol">
+              <button
+                type="button"
+                className={`touch-btn is-ads ${hud.adsActive ? 'is-on' : ''}`}
+                aria-label={hud.isKnifeActive ? '近战重斩' : '切换瞄准镜'}
+                aria-pressed={hud.adsActive}
+                {...bindInstantTap(onToggleAds)}
+              >
+                <span className="touch-btn-main">{hud.isKnifeActive ? '重斩' : '瞄准'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`touch-btn is-slide ${isSlidingOrCrouch ? 'is-on' : ''}`}
+                aria-label="滑铲或蹲伏"
+                {...bindInstantTap(onSlideOrCrouch)}
+              >
+                <span className="touch-btn-main">滑铲</span>
+              </button>
+            </div>
+
+            {/* Lower-Right Primary: Big Fire-and-Aim Button (74×74px) */}
+            <button
+              type="button"
+              className={`touch-btn is-fire ${fireActive ? 'is-firing' : ''}`}
+              aria-label={hud.isKnifeActive ? '近战挥砍' : '开火并拖动瞄准'}
+              onPointerDown={handleFireDown}
+              onPointerMove={handleFireMove}
+              onPointerUp={releaseFire}
+              onPointerCancel={releaseFire}
+              onLostPointerCapture={releaseFire}
+            >
+              <span className="touch-fire-label">{hud.isKnifeActive ? '挥斩' : '开火'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

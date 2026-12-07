@@ -17,6 +17,7 @@ import type { HudSnapshot, ThemeMode } from '../game/types';
 interface FpsHudProps {
   hud: HudSnapshot;
   theme: ThemeMode;
+  touchActive?: boolean;
   onSelectSlot: (idx: number) => void;
   onOpenInventory: () => void;
   onTriggerNova: () => void;
@@ -33,6 +34,7 @@ interface FpsHudProps {
 export function FpsHud({
   hud,
   theme,
+  touchActive = false,
   onSelectSlot,
   onOpenInventory,
   onTriggerNova,
@@ -120,9 +122,15 @@ export function FpsHud({
         <span className="loot-mini-dot" />
         <span style={{ color: col, fontWeight: 900 }}>{rar.name}战利品</span>
         <span className="loot-mini-sep">·</span>
-        <span><strong className="kbd-tag">[{kInteract}]</strong> 替换</span>
-        <span><strong className="kbd-tag">[{kSalvage}]</strong> 拆解</span>
-        <span><strong className="kbd-tag">[{kInv}]</strong> 背包详查</span>
+        {touchActive ? (
+          <span>点击右侧 捡枪 / 拆解</span>
+        ) : (
+          <>
+            <span><strong className="kbd-tag">[{kInteract}]</strong> 替换</span>
+            <span><strong className="kbd-tag">[{kSalvage}]</strong> 拆解</span>
+            <span><strong className="kbd-tag">[{kInv}]</strong> 背包详查</span>
+          </>
+        )}
       </div>
     );
   };
@@ -203,7 +211,7 @@ export function FpsHud({
         </>
       )}
 
-      {hud.phase === 'playing' && !hud.pointerLocked && (
+      {hud.phase === 'playing' && !hud.pointerLocked && !touchActive && (
         <button
           type="button"
           className={`lock-prompt-bar ${hud.ffylActive ? 'is-below-ffyl' : ''}`}
@@ -641,11 +649,11 @@ export function FpsHud({
                   onClick={onRestartSpeedrun}
                   title="满弹按 R 重开本关（马拉松保留已通关进度）"
                 >
-                  <span>⚡ 重开本关 ({kReload})</span>
+                  <span>{touchActive ? '⚡ 重开' : `⚡ 重开本关 (${kReload})`}</span>
                 </button>
               )}
               <button type="button" className="bl-btn is-compact" onClick={onPause}>
-                <span>暂停 Esc</span>
+                <span>{touchActive ? '暂停' : '暂停 Esc'}</span>
               </button>
             </div>
           </div>
@@ -659,7 +667,7 @@ export function FpsHud({
           </div>
 
           <div className="ammo-dock">
-            {discardSkillMeta && (
+            {discardSkillMeta && !touchActive && (
               <button
                 type="button"
                 className="discard-skill-pill"
@@ -745,7 +753,7 @@ export function FpsHud({
                     aria-label="近战刀槽 4"
                   >
                     <span className="slot-dot-pip" />
-                    <span>{slotLabels[3]}</span>
+                    <span>{touchActive ? '刀' : slotLabels[3]}</span>
                   </button>
                 </div>
 
@@ -755,7 +763,7 @@ export function FpsHud({
                     className="ammo-bag-btn"
                     onClick={onOpenInventory}
                   >
-                    [{kInv}] 背包
+                    {touchActive ? '🎒 背包' : `[${kInv}] 背包`}
                     {hud.backpack.length > 0 ? ` ${hud.backpack.length}/${hud.backpackCapacity}` : ''}
                   </button>
                 )}

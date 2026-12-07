@@ -32,6 +32,8 @@ interface EndPauseModalProps {
   linework: LineworkMode;
   scanOn: boolean;
   soundOn: boolean;
+  touchModePref: 'auto' | 'on' | 'off';
+  onCycleTouchMode: () => void;
   onSelectGrenadeMod: (mod: GrenadeModId) => void;
   onSelectKnifeSkin: (skin: KnifeSkinId) => void;
   onToggleRhythmMode: (enabled: boolean) => void;
@@ -94,6 +96,8 @@ export function EndPauseModal({
   linework,
   scanOn,
   soundOn,
+  touchModePref,
+  onCycleTouchMode,
   onSelectGrenadeMod,
   onSelectKnifeSkin,
   onToggleRhythmMode,
@@ -658,6 +662,15 @@ export function EndPauseModal({
                   onClick={onToggleSound}
                 >
                   <span>音效：{soundOn ? '开' : '关'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`bl-btn is-compact ${touchModePref === 'on' ? 'is-shield' : ''}`}
+                  onClick={onCycleTouchMode}
+                >
+                  <span>
+                    触控：{touchModePref === 'auto' ? '自动' : touchModePref === 'on' ? '开' : '关'}
+                  </span>
                 </button>
                 <button
                   type="button"

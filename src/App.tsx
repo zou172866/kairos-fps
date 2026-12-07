@@ -3,12 +3,44 @@ import { CodexModal } from './components/CodexModal';
 import { EndPauseModal } from './components/EndPauseModal';
 import { FpsHud } from './components/FpsHud';
 import { InventoryModal } from './components/InventoryModal';
+import { MobileTouchControls } from './components/MobileTouchControls';
 import { TitleOverlay } from './components/TitleOverlay';
 import { UpgradeModal } from './components/UpgradeModal';
 import { FpsWebGLRenderer } from './engine/fpsWebglRenderer';
 import { FpsGameEngine } from './game/fpsEngine';
 import { renderOverlay2D } from './game/overlay2d';
 import type { HudSnapshot, LineworkMode, ThemeMode } from './game/types';
+
+export type TouchModePref = 'auto' | 'on' | 'off';
+
+const TOUCH_MODE_STORAGE_KEY = 'kairos-fps-touch-mode-v1';
+
+function loadTouchModePref(): TouchModePref {
+  if (typeof window === 'undefined') return 'auto';
+  try {
+    const raw = window.localStorage.getItem(TOUCH_MODE_STORAGE_KEY);
+    if (raw === 'on' || raw === 'off' || raw === 'auto') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
+
+function saveTouchModePref(pref: TouchModePref): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TOUCH_MODE_STORAGE_KEY, pref);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function detectCoarseTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const touchPoints = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && window.innerWidth <= 1180;
+  return coarse || touchPoints;
+}
 
 export function App() {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -19,9 +51,15 @@ export function App() {
   const [linework, setLinework] = useState<LineworkMode>('comic');
   const [scanOn, setScanOn] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const [touchModePref, setTouchModePref] = useState<TouchModePref>(loadTouchModePref);
+  const [detectedTouch, setDetectedTouch] = useState<boolean>(detectCoarseTouchDevice);
   const [codexOpen, setCodexOpen] = useState(false);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [glError, setGlError] = useState<string | null>(null);
+
+  const touchActive = touchModePref === 'on' ? true : touchModePref === 'off' ? false : detectedTouch;
+  const touchActiveRef = useRef(touchActive);
+  touchActiveRef.current = touchActive;
 
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
@@ -31,6 +69,7 @@ export function App() {
     const engine = new FpsGameEngine((snap) => {
       setHud(snap);
     });
+    engine.setTouchMode(touchActiveRef.current);
     engineRef.current = engine;
 
     let renderer: FpsWebGLRenderer | null = null;
@@ -46,9 +85,10 @@ export function App() {
 
     const detachDom = engine.attachDom(glCanvas);
 
-    // Unlock Web Audio cleanly on first activating user gesture so Lobby/Title BGM starts smoothly
+    // Unlock Web Audio cleanly on first activating user gesture (incl. iOS Safari touchstart)
     const detachAudioUnlock = () => {
       window.removeEventListener('pointerdown', unlockAudio, true);
+      window.removeEventListener('touchstart', unlockAudio, true);
       window.removeEventListener('keydown', unlockAudio, true);
     };
     const unlockAudio = (ev: Event) => {
@@ -70,7 +110,17 @@ export function App() {
       }
     };
     window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlockAudio, { capture: true, passive: true });
     window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
+
+    // Auto-detect touch input on first touch pointer event
+    const handleTouchDetect = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') {
+        setDetectedTouch(true);
+        window.removeEventListener('pointerdown', handleTouchDetect, true);
+      }
+    };
+    window.addEventListener('pointerdown', handleTouchDetect, { capture: true, passive: true });
 
     // Single synchronized requestAnimationFrame loop:
     // engine.step(dt) -> WebGL2 render -> 2D comic overlay projection using exact viewProj!
@@ -90,6 +140,7 @@ export function App() {
     return () => {
       cancelAnimationFrame(rafId);
       detachAudioUnlock();
+      window.removeEventListener('pointerdown', handleTouchDetect, true);
       detachDom();
       engine.sound.dispose();
       renderer?.destroy();
@@ -108,6 +159,10 @@ export function App() {
   }, [soundOn]);
 
   useEffect(() => {
+    engineRef.current?.setTouchMode(touchActive);
+  }, [touchActive]);
+
+  useEffect(() => {
     if (hud && hud.phase !== 'title' && codexOpen) {
       setCodexOpen(false);
     }
@@ -117,6 +172,13 @@ export function App() {
   const toggleLinework = () => setLinework((l) => (l === 'comic' ? 'clean' : 'comic'));
   const toggleScan = () => setScanOn((s) => !s);
   const toggleSound = () => setSoundOn((s) => !s);
+  const cycleTouchMode = () => {
+    setTouchModePref((prev) => {
+      const next: TouchModePref = prev === 'auto' ? 'on' : prev === 'on' ? 'off' : 'auto';
+      saveTouchModePref(next);
+      return next;
+    });
+  };
 
   return (
     <div
@@ -125,6 +187,7 @@ export function App() {
       data-bl-mode={theme}
       data-bl-linework={linework}
       data-bl-scan={scanOn ? 'on' : 'off'}
+      data-bl-touch={touchActive ? 'on' : 'off'}
     >
       <canvas ref={glCanvasRef} className="fps-canvas-3d" />
       <canvas ref={hudCanvasRef} className="fps-canvas-2d" aria-hidden="true" />
@@ -218,10 +281,29 @@ export function App() {
         />
       )}
 
+      {!glError && hud && hud.phase === 'playing' && touchActive && (
+        <MobileTouchControls
+          hud={hud}
+          onMove={(nx, ny, autoSprint) => engineRef.current?.setTouchMove(nx, ny, autoSprint)}
+          onLook={(dx, dy) => engineRef.current?.applyTouchLook(dx, dy)}
+          onFire={(held) => engineRef.current?.setTouchFire(held)}
+          onToggleAds={() => engineRef.current?.toggleTouchAds()}
+          onJump={() => engineRef.current?.triggerTouchJump()}
+          onSlideOrCrouch={() => engineRef.current?.triggerTouchSlideOrCrouch()}
+          onReload={() => engineRef.current?.triggerTouchReload()}
+          onInteract={() => engineRef.current?.triggerTouchInteract()}
+          onSecondary={() => engineRef.current?.triggerTouchSecondary()}
+          onActionSkill={() => engineRef.current?.triggerActionSkill()}
+          onGrenade={() => engineRef.current?.triggerGrenade()}
+          onGrapple={() => engineRef.current?.triggerGrapple()}
+        />
+      )}
+
       {!glError && hud && hud.phase !== 'title' && (
         <FpsHud
           hud={hud}
           theme={theme}
+          touchActive={touchActive}
           onSelectSlot={(idx) => engineRef.current?.switchSlot(idx)}
           onOpenInventory={() => engineRef.current?.setInventoryOpen(true)}
           onTriggerNova={() => engineRef.current?.triggerActionSkill()}
@@ -276,6 +358,8 @@ export function App() {
           linework={linework}
           scanOn={scanOn}
           soundOn={soundOn}
+          touchModePref={touchModePref}
+          onCycleTouchMode={cycleTouchMode}
           onSelectGrenadeMod={(mod) => engineRef.current?.setGrenadeMod(mod)}
           onSelectKnifeSkin={(skin) => engineRef.current?.setKnifeSkin(skin)}
           onToggleRhythmMode={(en) => engineRef.current?.setRhythmMode(en)}

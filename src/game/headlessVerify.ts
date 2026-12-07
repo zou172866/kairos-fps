@@ -4913,5 +4913,133 @@ export function runHeadlessVerification(): VerificationReport {
     passed.push('43. V11.3.1 8-Track Dynamic Soundtrack & Dynamic-BPM ROBOBEAT (8 tracks, auto/manual/off routing, decoupled BGM & 144/120 BPM sync)');
   }
 
+  // 44. V11.4 Mobile Touch Input Engine (Analog Stick, Touch Slide, Look w/o PointerLock, Double Jump, Fire, Perfect Reload & Input Cleanup)
+  {
+    const tEng = new FpsGameEngine(() => {});
+    tEng.setRhythmMode(false);
+    tEng.setBulletTimeMode(false);
+    tEng.setGameMode('arena');
+    tEng.setStartArena('plaza');
+    tEng.setTouchMode(true);
+    assert(tEng.touchModeActive, 'setTouchMode(true) failed to activate touchModeActive');
+
+    tEng.startNewRun('vex');
+    tEng.enemies = [tEng.spawnEnemy('raider', [0, 0, -24])];
+    tEng.spawnQueue = [];
+    tEng.playerX = 0;
+    tEng.playerY = 0;
+    tEng.playerZ = 14.0;
+    tEng.yaw = 0;
+    tEng.pitch = 0;
+    tEng.grounded = true;
+
+    // 44a. Virtual joystick forward + autoSprint accelerates past sprint speed (> moveSpeed * 1.15)
+    tEng.setTouchMove(0, 1, true);
+    for (let i = 0; i < 12; i++) tEng.step(0.05);
+    const sprintSpd = Math.hypot(tEng.playerVx, tEng.playerVz);
+    assert(
+      sprintSpd > tEng.moveSpeed * 1.15 && tEng.playerZ < 10.0,
+      `Touch joystick auto-sprint failed: spd=${sprintSpd.toFixed(2)}, moveSpeed=${tEng.moveSpeed}, z=${tEng.playerZ.toFixed(2)}`
+    );
+
+    // 44b. 1-tap Touch Slide launches slide (isSliding === true) & stands back up cleanly when slide ends!
+    tEng.triggerTouchSlideOrCrouch();
+    tEng.step(0.05);
+    assert(tEng.isSliding, 'triggerTouchSlideOrCrouch() while sprinting did not launch slide');
+    for (let i = 0; i < 14; i++) tEng.step(0.05);
+    const tPriv = tEng as unknown as {
+      isCrouching: boolean;
+      touchMoveX: number;
+      touchMoveY: number;
+      fireHeld: boolean;
+      adsHeld: boolean;
+      fireTimer: number;
+    };
+    assert(
+      !tEng.isSliding && !tPriv.isCrouching,
+      `Touch 1-tap slide did not stand back up cleanly after slide completion: sliding=${tEng.isSliding}, crouch=${tPriv.isCrouching}`
+    );
+
+    // 44c. applyTouchLook works cleanly WITHOUT pointerLocked
+    const yaw0 = tEng.yaw;
+    const pitch0 = tEng.pitch;
+    assert(!tEng.pointerLocked, 'Headless engine should have pointerLocked === false');
+    tEng.applyTouchLook(40, -15);
+    assert(
+      tEng.yaw > yaw0 + 0.05 && tEng.pitch > pitch0 + 0.02,
+      `applyTouchLook(40, -15) failed without pointer lock: dYaw=${(tEng.yaw - yaw0).toFixed(4)}, dPitch=${(tEng.pitch - pitch0).toFixed(4)}`
+    );
+
+    // 44d. Touch Jump & Mid-Air Double Jump
+    tEng.setTouchMove(0, 0, false);
+    tEng.playerX = 0;
+    tEng.playerY = 0;
+    tEng.playerZ = 14.0;
+    tEng.playerVx = 0;
+    tEng.playerVy = 0;
+    tEng.playerVz = 0;
+    tEng.grounded = true;
+    tEng.doubleJumpAvailable = true;
+    tEng.triggerTouchJump();
+    tEng.step(0.05);
+    assert(!tEng.grounded && tEng.playerVy > 0, `First triggerTouchJump() failed: grounded=${tEng.grounded}, vy=${tEng.playerVy.toFixed(2)}`);
+    for (let i = 0; i < 4; i++) tEng.step(0.05);
+    assert(tEng.doubleJumpAvailable, 'doubleJumpAvailable unexpectedly consumed before second touch jump');
+    tEng.triggerTouchJump();
+    tEng.step(0.05);
+    assert(!tEng.doubleJumpAvailable && tEng.playerVy > 5.0, `Mid-air second triggerTouchJump() failed double jump: avail=${tEng.doubleJumpAvailable}, vy=${tEng.playerVy.toFixed(2)}`);
+
+    // 44e. setTouchFire(true/false) fires weapon, consumes ammo & stops cleanly
+    const tw = tEng.getActiveWeapon()!;
+    const ammoBefore = tw.ammo;
+    tEng.setTouchFire(true);
+    tEng.step(0.05);
+    const ammoAfterFire = tw.ammo;
+    assert(ammoAfterFire < ammoBefore, `setTouchFire(true) failed to fire active weapon: ${ammoAfterFire}/${ammoBefore}`);
+    tEng.setTouchFire(false);
+    tPriv.fireTimer = 0;
+    for (let i = 0; i < 6; i++) tEng.step(0.05);
+    assert(tw.ammo === ammoAfterFire && !tPriv.fireHeld, `setTouchFire(false) failed to stop firing: ammo=${tw.ammo}/${ammoAfterFire}`);
+
+    // 44f. triggerTouchReload starts reload & second call inside [0.44, 0.68] triggers zero-penalty Perfect Reload!
+    tw.ammo = 1;
+    tEng.triggerTouchReload();
+    assert(tEng.reloading && tEng.activeReload.active, 'First triggerTouchReload() did not start reload');
+    while (tEng.reloading && tEng.activeReload.progress < tEng.activeReload.sweetMin) {
+      tEng.step(0.03);
+    }
+    tEng.triggerTouchReload();
+    assert(
+      !tEng.reloading && tw.ammo === tw.magSize && tEng.activeReload.perfectBuffShots === tw.magSize,
+      `Second triggerTouchReload() failed Perfect Reload: reloading=${tEng.reloading}, ammo=${tw.ammo}/${tw.magSize}, buff=${tEng.activeReload.perfectBuffShots}`
+    );
+
+    // 44g. clearTouchInputs() & setPaused(true) zero all virtual controls cleanly (zero stuck inputs!)
+    tEng.setTouchMove(0.6, 0.8, true);
+    tEng.setTouchFire(true);
+    tEng.toggleTouchAds();
+    assert(tPriv.fireHeld && tPriv.adsHeld && tPriv.touchMoveY > 0.5, 'Touch states were not active before pause test');
+    tEng.setPaused(true);
+    assert(
+      tPriv.touchMoveX === 0 && tPriv.touchMoveY === 0 && !tPriv.fireHeld && !tPriv.adsHeld,
+      `setPaused(true) failed to clear touch inputs: mx=${tPriv.touchMoveX}, my=${tPriv.touchMoveY}, fire=${tPriv.fireHeld}, ads=${tPriv.adsHeld}`
+    );
+    tEng.setPaused(false);
+    tEng.setTouchMove(-0.7, 0.5, true);
+    tEng.setTouchAds(true);
+    tEng.clearTouchInputs();
+    assert(
+      tPriv.touchMoveX === 0 && tPriv.touchMoveY === 0 && !tPriv.fireHeld && !tPriv.adsHeld,
+      'clearTouchInputs() failed to zero touch inputs'
+    );
+
+    // 44h. Desktop parity: setTouchMode(false) cleanly disables touchModeActive
+    tEng.setTouchMode(false);
+    assert(!tEng.touchModeActive, 'setTouchMode(false) failed to disable touchModeActive');
+
+    setActiveArena('plaza');
+    passed.push('44. V11.4 Mobile Touch Input Engine (Analog Stick, Touch Slide, Look w/o PointerLock, Double Jump, Fire, Perfect Reload & Cleanup)');
+  }
+
   return { passed };
 }

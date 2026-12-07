@@ -1,0 +1,29 @@
+{
+  "name": "kairos-fps",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KAIROS VAULT FPS — Borderlands 4 Comic-Ink 3D First-Person Looter-Shooter Roguelite",
+  "scripts": {
+    "dev": "vite --port 5176",
+    "build": "tsc --noEmit && vite build",
+    "build:singlefile": "tsc --noEmit && node scripts/build-singlefile.mjs",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview --port 4176",
+    "verify:fonts": "node scripts/verify-fonts.mjs",
+    "verify:headless": "node scripts/verify-headless.mjs",
+    "verify": "npm run typecheck && npm run build && npm run verify:fonts && npm run verify:headless"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

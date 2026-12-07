@@ -1,0 +1,3687 @@
+import {
+  ELEMENT_TABLE,
+  ELITE_AFFIX_META,
+  GRENADE_MOD_MAP,
+  isTrainArenaId,
+  RARITY_TABLE,
+  SHRINE_META,
+} from '../game/lootGenerator';
+import type {
+  ArenaId,
+  ElementId,
+  EnemyKind,
+  GrenadeModId,
+  KnifeSkinId,
+  ModeObjectiveNode3D,
+  RarityId,
+  RenderFrameState,
+  ThemeMode,
+} from '../game/types';
+import { buildArenaMeshes } from './arenaGeometry';
+import {
+  buildBarrierFrameMesh,
+  buildBossCrystalMesh,
+  buildDashMineMesh,
+  buildDesertSpireMesh,
+  buildEnemyMesh,
+  buildEnergyOrbMesh,
+  buildGrappleAnchorMesh,
+  buildGrenadeMesh,
+  buildJumpPadMesh,
+  buildMissileMesh,
+  buildObjectiveNodeMesh,
+  buildProjectileMesh,
+  buildRiftPylonMesh,
+  buildShrineMesh,
+  buildSlotMachineMesh,
+  buildSupplyCrateMesh,
+  buildSwordWaveMesh,
+  buildUpgradeStationMesh,
+  buildVaultCoinMesh,
+  buildVaultPortalMesh,
+} from './enemyGeometry';
+import { buildKnifeMesh, KNIFE_SKIN_MAP } from './knifeGeometry';
+import {
+  cameraForward,
+  cameraRight,
+  cameraUp,
+  lerp,
+  mat4Identity,
+  mat4LookAt,
+  mat4Multiply,
+  mat4Perspective,
+  mat4RotateX,
+  mat4RotateY,
+  mat4RotateZ,
+  mat4Scale,
+  mat4Translate,
+  transformPoint,
+  type Mat4,
+  type Vec3,
+} from './math3d';
+import type { BuiltMesh } from './meshBuilder';
+import {
+  BEAM_FRAG,
+  BEAM_VERT,
+  CEL_FRAG,
+  CEL_VERT,
+  CREASE_FRAG,
+  CREASE_VERT,
+  OUTLINE_FRAG,
+  OUTLINE_VERT,
+  PARTICLE_FRAG,
+  PARTICLE_VERT,
+  SHIELD_WALL_FRAG,
+  SHIELD_WALL_VERT,
+  SKY_FRAG,
+  SKY_VERT,
+} from './shaders';
+import { buildLootPickupMesh, buildThrownWeaponMesh, buildWeaponMesh } from './weaponGeometry';
+
+interface GpuMesh {
+  vao: WebGLVertexArrayObject;
+  creaseVao: WebGLVertexArrayObject;
+  buffers: WebGLBuffer[];
+  vertexCount: number;
+  creaseVertexCount: number;
+}
+
+interface OutlineUniforms {
+  uModel: WebGLUniformLocation | null;
+  uViewProj: WebGLUniformLocation | null;
+  uOutlineWidth: WebGLUniformLocation | null;
+  uOutlineDistFactor: WebGLUniformLocation | null;
+  uOutlineMinClamp: WebGLUniformLocation | null;
+  uOutlineMaxClamp: WebGLUniformLocation | null;
+  uInkColor: WebGLUniformLocation | null;
+}
+
+interface CelUniforms {
+  uModel: WebGLUniformLocation | null;
+  uViewProj: WebGLUniformLocation | null;
+  uLightDir: WebGLUniformLocation | null;
+  uCameraPos: WebGLUniformLocation | null;
+  uRimColor: WebGLUniformLocation | null;
+  uInkColor: WebGLUniformLocation | null;
+  uLineworkStrength: WebGLUniformLocation | null;
+  uFlashAmount: WebGLUniformLocation | null;
+  uPulseTime: WebGLUniformLocation | null;
+  uLightMode: WebGLUniformLocation | null;
+}
+
+interface CreaseUniforms {
+  uModel: WebGLUniformLocation | null;
+  uViewProj: WebGLUniformLocation | null;
+  uDepthBias: WebGLUniformLocation | null;
+  uInkColor: WebGLUniformLocation | null;
+  uAlpha: WebGLUniformLocation | null;
+}
+
+interface SkyUniforms {
+  uCamForward: WebGLUniformLocation | null;
+  uCamRight: WebGLUniformLocation | null;
+  uCamUp: WebGLUniformLocation | null;
+  uTanHalfFov: WebGLUniformLocation | null;
+  uAspect: WebGLUniformLocation | null;
+  uLightMode: WebGLUniformLocation | null;
+  uLineworkStrength: WebGLUniformLocation | null;
+  uTime: WebGLUniformLocation | null;
+  uTimeWarp: WebGLUniformLocation | null;
+  uArenaMode: WebGLUniformLocation | null;
+}
+
+interface BeamUniforms {
+  uModel: WebGLUniformLocation | null;
+  uViewProj: WebGLUniformLocation | null;
+  uColor: WebGLUniformLocation | null;
+  uIntensity: WebGLUniformLocation | null;
+  uTime: WebGLUniformLocation | null;
+}
+
+interface ShieldWallUniforms {
+  uModel: WebGLUniformLocation | null;
+  uViewProj: WebGLUniformLocation | null;
+  uColor: WebGLUniformLocation | null;
+  uAlpha: WebGLUniformLocation | null;
+  uTime: WebGLUniformLocation | null;
+  uFlash: WebGLUniformLocation | null;
+}
+
+interface ParticleUniforms {
+  uViewProj: WebGLUniformLocation | null;
+  uDpr: WebGLUniformLocation | null;
+}
+
+function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error('WebGL2 shader allocation failed');
+  gl.shaderSource(shader, src);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const info = gl.getShaderInfoLog(shader) ?? 'Unknown shader compile error';
+    gl.deleteShader(shader);
+    throw new Error(`Shader compile error: ${info}`);
+  }
+  return shader;
+}
+
+function createProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string): WebGLProgram {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
+  const prog = gl.createProgram();
+  if (!prog) throw new Error('WebGL2 program allocation failed');
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    const info = gl.getProgramInfoLog(prog) ?? 'Unknown program link error';
+    gl.deleteProgram(prog);
+    throw new Error(`Program link error: ${info}`);
+  }
+  return prog;
+}
+
+const MAX_PARTICLES = 960;
+const RING_SEGS = 28;
+const MAX_LINE_VERTS = 128;
+const STREAM_LINE_MAX_VERTS = 4096;
+
+export class FpsWebGLRenderer {
+  private gl: WebGL2RenderingContext;
+  private canvas: HTMLCanvasElement;
+
+  private skyProg: WebGLProgram;
+  private outlineProg: WebGLProgram;
+  private celProg: WebGLProgram;
+  private creaseProg: WebGLProgram;
+  private beamProg: WebGLProgram;
+  private shieldWallProg: WebGLProgram;
+  private particleProg: WebGLProgram;
+
+  private skyU: SkyUniforms;
+  private outlineU: OutlineUniforms;
+  private celU: CelUniforms;
+  private creaseU: CreaseUniforms;
+  private beamU: BeamUniforms;
+  private shieldWallU: ShieldWallUniforms;
+  private particleU: ParticleUniforms;
+
+  // Static & shared GPU caches
+  private skyVao: WebGLVertexArrayObject;
+  private arenaTheme: ThemeMode = 'mocha';
+  private arenaId: ArenaId = 'plaza';
+  private arenaArchGpu: GpuMesh | null = null;
+  private arenaPropsGpu: GpuMesh | null = null;
+
+  private enemyGpus: Record<EnemyKind, GpuMesh>;
+  private trooperShieldGpu: GpuMesh;
+  private bossShieldGpu: GpuMesh;
+  private archonShieldGpu: GpuMesh;
+  private crateGpu: GpuMesh;
+  private jumpPadGpu: GpuMesh;
+  private crystalGpu: GpuMesh;
+  private swordWaveGpu: GpuMesh;
+  private barrierFrameGpu: GpuMesh;
+  private energyOrbGpus: Record<ElementId, GpuMesh>;
+  private missileGpu: GpuMesh;
+  private grenadeGpus: Record<GrenadeModId, GpuMesh>;
+  private singularityCoreGpu: GpuMesh;
+  private grappleAnchorGpu: GpuMesh;
+  private vaultPortalGpu: GpuMesh;
+  private slotMachineGpu: GpuMesh;
+  private upgradeStationGpu: GpuMesh;
+  private coinGpu: GpuMesh;
+  private pylonGpu: GpuMesh;
+  private shrineMountainGpu: GpuMesh;
+  private shrineBloodGpu: GpuMesh;
+  private objectiveNodeGpus: Record<ModeObjectiveNode3D['kind'], GpuMesh>;
+  private desertSpireGpu: GpuMesh;
+  private mineGpu: GpuMesh;
+  private projRedGpu: GpuMesh;
+  private projCyanGpu: GpuMesh;
+  private projGoldGpu: GpuMesh;
+  private muzzleStarGpu: GpuMesh;
+  private lootPickupGpus: Record<RarityId, GpuMesh>;
+  private knifeGpus: Record<KnifeSkinId, GpuMesh>;
+  private thrownWeaponGpus: Record<ElementId, GpuMesh>;
+
+  // Dynamic ViewModel cache
+  private weaponGpu: GpuMesh | null = null;
+  private weaponCacheId = '';
+  private muzzleLocalPos: Vec3 = [2.1, 0.1, 0];
+
+  // Dynamic FX buffers
+  private beamVao: WebGLVertexArrayObject;
+  private beamBuf: WebGLBuffer;
+  private shieldQuadVao: WebGLVertexArrayObject;
+  private shieldQuadBuf: WebGLBuffer;
+  private particleVao: WebGLVertexArrayObject;
+  private particleBuf: WebGLBuffer;
+  private lineVao: WebGLVertexArrayObject;
+  private lineBuf: WebGLBuffer;
+  private lineCursor = 0;
+  private particleStaging = new Float32Array(MAX_PARTICLES * 8);
+  private ringVerts = new Float32Array((RING_SEGS + 1) * 3);
+  private lineScratch = new Float32Array(MAX_LINE_VERTS * 3);
+
+  // Cached canvas layout dimensions (ResizeObserver eliminates forced synchronous reflow on every RAF!)
+  private cachedCssW = 1280;
+  private cachedCssH = 720;
+  private lastDpr = 1;
+  private sizeDirty = true;
+  private resizeObserver: ResizeObserver | null = null;
+  private onWindowResize: (() => void) | null = null;
+
+  public lastViewProj: Mat4 = mat4Identity();
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl2', {
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) {
+      throw new Error('WebGL2 is unavailable in this browser context');
+    }
+    this.gl = gl;
+
+    this.skyProg = createProgram(gl, SKY_VERT, SKY_FRAG);
+    this.outlineProg = createProgram(gl, OUTLINE_VERT, OUTLINE_FRAG);
+    this.celProg = createProgram(gl, CEL_VERT, CEL_FRAG);
+    this.creaseProg = createProgram(gl, CREASE_VERT, CREASE_FRAG);
+    this.beamProg = createProgram(gl, BEAM_VERT, BEAM_FRAG);
+    this.shieldWallProg = createProgram(gl, SHIELD_WALL_VERT, SHIELD_WALL_FRAG);
+    this.particleProg = createProgram(gl, PARTICLE_VERT, PARTICLE_FRAG);
+
+    this.skyU = {
+      uCamForward: gl.getUniformLocation(this.skyProg, 'uCamForward'),
+      uCamRight: gl.getUniformLocation(this.skyProg, 'uCamRight'),
+      uCamUp: gl.getUniformLocation(this.skyProg, 'uCamUp'),
+      uTanHalfFov: gl.getUniformLocation(this.skyProg, 'uTanHalfFov'),
+      uAspect: gl.getUniformLocation(this.skyProg, 'uAspect'),
+      uLightMode: gl.getUniformLocation(this.skyProg, 'uLightMode'),
+      uLineworkStrength: gl.getUniformLocation(this.skyProg, 'uLineworkStrength'),
+      uTime: gl.getUniformLocation(this.skyProg, 'uTime'),
+      uTimeWarp: gl.getUniformLocation(this.skyProg, 'uTimeWarp'),
+      uArenaMode: gl.getUniformLocation(this.skyProg, 'uArenaMode'),
+    };
+    this.outlineU = {
+      uModel: gl.getUniformLocation(this.outlineProg, 'uModel'),
+      uViewProj: gl.getUniformLocation(this.outlineProg, 'uViewProj'),
+      uOutlineWidth: gl.getUniformLocation(this.outlineProg, 'uOutlineWidth'),
+      uOutlineDistFactor: gl.getUniformLocation(this.outlineProg, 'uOutlineDistFactor'),
+      uOutlineMinClamp: gl.getUniformLocation(this.outlineProg, 'uOutlineMinClamp'),
+      uOutlineMaxClamp: gl.getUniformLocation(this.outlineProg, 'uOutlineMaxClamp'),
+      uInkColor: gl.getUniformLocation(this.outlineProg, 'uInkColor'),
+    };
+    this.celU = {
+      uModel: gl.getUniformLocation(this.celProg, 'uModel'),
+      uViewProj: gl.getUniformLocation(this.celProg, 'uViewProj'),
+      uLightDir: gl.getUniformLocation(this.celProg, 'uLightDir'),
+      uCameraPos: gl.getUniformLocation(this.celProg, 'uCameraPos'),
+      uRimColor: gl.getUniformLocation(this.celProg, 'uRimColor'),
+      uInkColor: gl.getUniformLocation(this.celProg, 'uInkColor'),
+      uLineworkStrength: gl.getUniformLocation(this.celProg, 'uLineworkStrength'),
+      uFlashAmount: gl.getUniformLocation(this.celProg, 'uFlashAmount'),
+      uPulseTime: gl.getUniformLocation(this.celProg, 'uPulseTime'),
+      uLightMode: gl.getUniformLocation(this.celProg, 'uLightMode'),
+    };
+    this.creaseU = {
+      uModel: gl.getUniformLocation(this.creaseProg, 'uModel'),
+      uViewProj: gl.getUniformLocation(this.creaseProg, 'uViewProj'),
+      uDepthBias: gl.getUniformLocation(this.creaseProg, 'uDepthBias'),
+      uInkColor: gl.getUniformLocation(this.creaseProg, 'uInkColor'),
+      uAlpha: gl.getUniformLocation(this.creaseProg, 'uAlpha'),
+    };
+    this.beamU = {
+      uModel: gl.getUniformLocation(this.beamProg, 'uModel'),
+      uViewProj: gl.getUniformLocation(this.beamProg, 'uViewProj'),
+      uColor: gl.getUniformLocation(this.beamProg, 'uColor'),
+      uIntensity: gl.getUniformLocation(this.beamProg, 'uIntensity'),
+      uTime: gl.getUniformLocation(this.beamProg, 'uTime'),
+    };
+    this.shieldWallU = {
+      uModel: gl.getUniformLocation(this.shieldWallProg, 'uModel'),
+      uViewProj: gl.getUniformLocation(this.shieldWallProg, 'uViewProj'),
+      uColor: gl.getUniformLocation(this.shieldWallProg, 'uColor'),
+      uAlpha: gl.getUniformLocation(this.shieldWallProg, 'uAlpha'),
+      uTime: gl.getUniformLocation(this.shieldWallProg, 'uTime'),
+      uFlash: gl.getUniformLocation(this.shieldWallProg, 'uFlash'),
+    };
+    this.particleU = {
+      uViewProj: gl.getUniformLocation(this.particleProg, 'uViewProj'),
+      uDpr: gl.getUniformLocation(this.particleProg, 'uDpr'),
+    };
+
+    const sVao = gl.createVertexArray();
+    if (!sVao) throw new Error('Sky VAO creation failed');
+    this.skyVao = sVao;
+
+    // 3-Plane Star Volumetric Loot Beam (0..1 in Y so Y-scale sets exact meter height)
+    const beamVerts = this.createStarBeamVertices();
+    const bVao = gl.createVertexArray();
+    const bBuf = gl.createBuffer();
+    if (!bVao || !bBuf) throw new Error('Beam buffer creation failed');
+    this.beamVao = bVao;
+    this.beamBuf = bBuf;
+    gl.bindVertexArray(this.beamVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.beamBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, beamVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+
+    // Translucent Hexagonal Energy Barrier Quad VAO ([-2.4..+2.4, 0..2.8] in local XY)
+    const shieldVerts = new Float32Array([
+      -2.4, 0.0, 0.0, 0.0, 0.0,
+       2.4, 0.0, 0.0, 1.0, 0.0,
+       2.4, 2.8, 0.0, 1.0, 1.0,
+      -2.4, 0.0, 0.0, 0.0, 0.0,
+       2.4, 2.8, 0.0, 1.0, 1.0,
+      -2.4, 2.8, 0.0, 0.0, 1.0,
+    ]);
+    const sqVao = gl.createVertexArray();
+    const sqBuf = gl.createBuffer();
+    if (!sqVao || !sqBuf) throw new Error('Shield quad buffer creation failed');
+    this.shieldQuadVao = sqVao;
+    this.shieldQuadBuf = sqBuf;
+    gl.bindVertexArray(this.shieldQuadVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.shieldQuadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, shieldVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+
+    // Dynamic Particle VAO (pos3 + col3 + size1 + alpha1 = 32 bytes)
+    const pVao = gl.createVertexArray();
+    const pBuf = gl.createBuffer();
+    if (!pVao || !pBuf) throw new Error('Particle buffer creation failed');
+    this.particleVao = pVao;
+    this.particleBuf = pBuf;
+    gl.bindVertexArray(this.particleVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, MAX_PARTICLES * 8 * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 24);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 32, 28);
+
+    // Dynamic Streaming Line/Ring VAO (appends per-frame without offset-0 overwrites, eliminating D3D11/ANGLE sync stalls!)
+    const lVao = gl.createVertexArray();
+    const lBuf = gl.createBuffer();
+    if (!lVao || !lBuf) throw new Error('Line buffer creation failed');
+    this.lineVao = lVao;
+    this.lineBuf = lBuf;
+    gl.bindVertexArray(this.lineVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, STREAM_LINE_MAX_VERTS * 3 * 4, gl.STREAM_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+
+    gl.bindVertexArray(null);
+
+    // Upload cached enemy & world prop meshes once
+    this.enemyGpus = {
+      raider: this.uploadMesh(buildEnemyMesh('raider', false)),
+      trooper: this.uploadMesh(buildEnemyMesh('trooper', false)),
+      loader: this.uploadMesh(buildEnemyMesh('loader', false)),
+      drone: this.uploadMesh(buildEnemyMesh('drone', false)),
+      goblin: this.uploadMesh(buildEnemyMesh('goblin', false)),
+      stalker: this.uploadMesh(buildEnemyMesh('stalker', false)),
+      weaver: this.uploadMesh(buildEnemyMesh('weaver', false)),
+      boss: this.uploadMesh(buildEnemyMesh('boss', false)),
+      archon: this.uploadMesh(buildEnemyMesh('archon', false)),
+    };
+    this.trooperShieldGpu = this.uploadMesh(buildEnemyMesh('trooper', true));
+    this.bossShieldGpu = this.uploadMesh(buildEnemyMesh('boss', true));
+    this.archonShieldGpu = this.uploadMesh(buildEnemyMesh('archon', true));
+    this.crateGpu = this.uploadMesh(buildSupplyCrateMesh());
+    this.jumpPadGpu = this.uploadMesh(buildJumpPadMesh());
+    this.crystalGpu = this.uploadMesh(buildBossCrystalMesh());
+    this.swordWaveGpu = this.uploadMesh(buildSwordWaveMesh());
+    this.barrierFrameGpu = this.uploadMesh(buildBarrierFrameMesh());
+    this.energyOrbGpus = {
+      kinetic: this.uploadMesh(buildEnergyOrbMesh(ELEMENT_TABLE.kinetic.rgb)),
+      shock: this.uploadMesh(buildEnergyOrbMesh(ELEMENT_TABLE.shock.rgb)),
+      corrosive: this.uploadMesh(buildEnergyOrbMesh(ELEMENT_TABLE.corrosive.rgb)),
+      incendiary: this.uploadMesh(buildEnergyOrbMesh(ELEMENT_TABLE.incendiary.rgb)),
+      cryo: this.uploadMesh(buildEnergyOrbMesh(ELEMENT_TABLE.cryo.rgb)),
+    };
+    this.missileGpu = this.uploadMesh(buildMissileMesh());
+    this.grenadeGpus = {
+      singularity: this.uploadMesh(buildGrenadeMesh(GRENADE_MOD_MAP.singularity.rgb)),
+      'cluster-bounce': this.uploadMesh(buildGrenadeMesh(GRENADE_MOD_MAP['cluster-bounce'].rgb)),
+      'arc-seeker': this.uploadMesh(buildGrenadeMesh(GRENADE_MOD_MAP['arc-seeker'].rgb)),
+    };
+    this.singularityCoreGpu = this.uploadMesh(buildProjectileMesh([0.2, 0.04, 0.34]));
+    this.grappleAnchorGpu = this.uploadMesh(buildGrappleAnchorMesh());
+    this.vaultPortalGpu = this.uploadMesh(buildVaultPortalMesh());
+    this.slotMachineGpu = this.uploadMesh(buildSlotMachineMesh());
+    this.upgradeStationGpu = this.uploadMesh(buildUpgradeStationMesh());
+    this.coinGpu = this.uploadMesh(buildVaultCoinMesh());
+    this.pylonGpu = this.uploadMesh(buildRiftPylonMesh());
+    this.shrineMountainGpu = this.uploadMesh(buildShrineMesh('mountain'));
+    this.shrineBloodGpu = this.uploadMesh(buildShrineMesh('blood'));
+    this.objectiveNodeGpus = {
+      'sky-core': this.uploadMesh(buildObjectiveNodeMesh('sky-core')),
+      'train-engine': this.uploadMesh(buildObjectiveNodeMesh('train-engine')),
+      'extract-pod': this.uploadMesh(buildObjectiveNodeMesh('extract-pod')),
+      'finish-gate': this.uploadMesh(buildObjectiveNodeMesh('finish-gate')),
+      checkpoint: this.uploadMesh(buildObjectiveNodeMesh('checkpoint')),
+    };
+    this.desertSpireGpu = this.uploadMesh(buildDesertSpireMesh());
+    this.mineGpu = this.uploadMesh(buildDashMineMesh());
+    this.projRedGpu = this.uploadMesh(buildProjectileMesh([1.0, 0.38, 0.22]));
+    this.projCyanGpu = this.uploadMesh(buildProjectileMesh([0.0, 0.85, 1.0]));
+    this.projGoldGpu = this.uploadMesh(buildProjectileMesh([1.0, 0.78, 0.08]));
+    this.muzzleStarGpu = this.uploadMesh(buildProjectileMesh([1.0, 0.94, 0.65]));
+
+    this.lootPickupGpus = {
+      common: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.common.rgb)),
+      uncommon: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.uncommon.rgb)),
+      rare: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.rare.rgb)),
+      epic: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.epic.rgb)),
+      legendary: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.legendary.rgb)),
+      pearl: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.pearl.rgb)),
+      seraph: this.uploadMesh(buildLootPickupMesh(RARITY_TABLE.seraph.rgb)),
+    };
+
+    this.knifeGpus = {
+      butterfly: this.uploadMesh(buildKnifeMesh('butterfly')),
+      karambit: this.uploadMesh(buildKnifeMesh('karambit')),
+      katana: this.uploadMesh(buildKnifeMesh('katana')),
+      phase: this.uploadMesh(buildKnifeMesh('phase')),
+    };
+
+    this.thrownWeaponGpus = {
+      kinetic: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.kinetic.rgb)),
+      shock: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.shock.rgb)),
+      corrosive: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.corrosive.rgb)),
+      incendiary: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.incendiary.rgb)),
+      cryo: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.cryo.rgb)),
+    };
+
+    this.rebuildArena('mocha', 'plaza');
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+
+    // Measure CSS size once & track changes asynchronously via ResizeObserver (zero per-frame layout reflow)
+    this.cachedCssW = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
+    this.cachedCssH = Math.max(1, canvas.clientHeight || window.innerHeight || 720);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const cr = entry.contentRect;
+          if (cr.width > 0 && cr.height > 0) {
+            const nw = Math.max(1, Math.round(cr.width));
+            const nh = Math.max(1, Math.round(cr.height));
+            if (nw !== this.cachedCssW || nh !== this.cachedCssH) {
+              this.cachedCssW = nw;
+              this.cachedCssH = nh;
+              this.sizeDirty = true;
+            }
+          }
+        }
+      });
+      this.resizeObserver.observe(canvas);
+    }
+    this.onWindowResize = () => {
+      if (!this.resizeObserver) {
+        this.cachedCssW = Math.max(1, this.canvas.clientWidth || window.innerWidth || 1280);
+        this.cachedCssH = Math.max(1, this.canvas.clientHeight || window.innerHeight || 720);
+      }
+      this.sizeDirty = true;
+    };
+    window.addEventListener('resize', this.onWindowResize);
+    this.resize();
+  }
+
+  private createStarBeamVertices(): Float32Array {
+    const out: number[] = [];
+    const halfW = 0.42;
+    const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+    for (const a of angles) {
+      const dx = Math.cos(a) * halfW;
+      const dz = Math.sin(a) * halfW;
+      out.push(
+        -dx, 0, -dz, 0, 0,
+         dx, 0,  dz, 1, 0,
+         dx, 1,  dz, 1, 1,
+        -dx, 0, -dz, 0, 0,
+         dx, 1,  dz, 1, 1,
+        -dx, 1, -dz, 0, 1
+      );
+    }
+    return new Float32Array(out);
+  }
+
+  private uploadMesh(mesh: BuiltMesh): GpuMesh {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    const creaseVao = gl.createVertexArray();
+    if (!vao || !creaseVao) throw new Error('VAO creation failed');
+    const buffers: WebGLBuffer[] = [];
+
+    const bindAttr = (loc: number, data: Float32Array, size: number) => {
+      const buf = gl.createBuffer();
+      if (!buf) throw new Error('Buffer creation failed');
+      buffers.push(buf);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+    };
+
+    gl.bindVertexArray(vao);
+    bindAttr(0, mesh.positions, 3);
+    bindAttr(1, mesh.normals, 3);
+    bindAttr(2, mesh.smoothNormals, 3);
+    bindAttr(3, mesh.colors, 3);
+    bindAttr(4, mesh.emissive, 1);
+
+    gl.bindVertexArray(creaseVao);
+    bindAttr(0, mesh.creaseLines, 3);
+
+    gl.bindVertexArray(null);
+    return {
+      vao,
+      creaseVao,
+      buffers,
+      vertexCount: mesh.vertexCount,
+      creaseVertexCount: mesh.creaseVertexCount,
+    };
+  }
+
+  private disposeMesh(mesh: GpuMesh | null): void {
+    if (!mesh) return;
+    const gl = this.gl;
+    gl.deleteVertexArray(mesh.vao);
+    gl.deleteVertexArray(mesh.creaseVao);
+    for (const buf of mesh.buffers) {
+      gl.deleteBuffer(buf);
+    }
+  }
+
+  private rebuildArena(theme: ThemeMode, arenaId: ArenaId): void {
+    this.arenaTheme = theme;
+    this.arenaId = arenaId;
+    this.disposeMesh(this.arenaArchGpu);
+    this.disposeMesh(this.arenaPropsGpu);
+    const built = buildArenaMeshes(theme, arenaId);
+    this.arenaArchGpu = this.uploadMesh(built.archMesh);
+    this.arenaPropsGpu = this.uploadMesh(built.propsMesh);
+  }
+
+  public resize(): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!this.sizeDirty && dpr === this.lastDpr) {
+      return;
+    }
+    this.lastDpr = dpr;
+    this.sizeDirty = false;
+    const w = Math.max(1, Math.round(this.cachedCssW * dpr));
+    const h = Math.max(1, Math.round(this.cachedCssH * dpr));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  private resetLineStream(): void {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, STREAM_LINE_MAX_VERTS * 3 * 4, gl.STREAM_DRAW);
+    this.lineCursor = 0;
+  }
+
+  private drawStreamLineVerts(mode: number, verts: Float32Array, vertCount: number): void {
+    if (vertCount <= 0) return;
+    const gl = this.gl;
+    if (this.lineCursor + vertCount > STREAM_LINE_MAX_VERTS) {
+      gl.bufferData(gl.ARRAY_BUFFER, STREAM_LINE_MAX_VERTS * 3 * 4, gl.STREAM_DRAW);
+      this.lineCursor = 0;
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, this.lineCursor * 12, verts.subarray(0, vertCount * 3));
+    gl.drawArrays(mode, this.lineCursor, vertCount);
+    this.lineCursor += vertCount;
+  }
+
+  /** Multi-instance same-mesh cel batching (1 program switch + 1 VAO bind per Pass across all instances). */
+  private drawCelBatch(
+    gpu: GpuMesh,
+    items: readonly { model: Mat4; flashAmt: number; rimRgb?: Vec3 }[],
+    shared: {
+      viewProj: Mat4;
+      cameraPos: Vec3;
+      inkRgb: Vec3;
+      outline: boolean;
+      outlineWidth: number;
+      outlineDistFactor: number;
+      outlineMinClamp: number;
+      outlineMaxClamp: number;
+      depthBias: number;
+      rimRgb: Vec3;
+      lineStrength: number;
+      creaseAlpha: number;
+      lightMode: number;
+      elapsed: number;
+    }
+  ): void {
+    if (items.length === 0) return;
+    const gl = this.gl;
+
+    if (shared.outline) {
+      gl.useProgram(this.outlineProg);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      gl.uniformMatrix4fv(this.outlineU.uViewProj, false, shared.viewProj);
+      gl.uniform1f(this.outlineU.uOutlineWidth, shared.outlineWidth);
+      gl.uniform1f(this.outlineU.uOutlineDistFactor, shared.outlineDistFactor);
+      gl.uniform1f(this.outlineU.uOutlineMinClamp, shared.outlineMinClamp);
+      gl.uniform1f(this.outlineU.uOutlineMaxClamp, shared.outlineMaxClamp);
+      gl.uniform3fv(this.outlineU.uInkColor, shared.inkRgb);
+      gl.bindVertexArray(gpu.vao);
+      for (let i = 0; i < items.length; i++) {
+        gl.uniformMatrix4fv(this.outlineU.uModel, false, items[i].model);
+        gl.drawArrays(gl.TRIANGLES, 0, gpu.vertexCount);
+      }
+    }
+
+    gl.useProgram(this.celProg);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.uniformMatrix4fv(this.celU.uViewProj, false, shared.viewProj);
+    gl.uniform3f(this.celU.uLightDir, 0.48, 0.82, 0.42);
+    gl.uniform3fv(this.celU.uCameraPos, shared.cameraPos);
+    gl.uniform3fv(this.celU.uRimColor, shared.rimRgb);
+    gl.uniform3fv(this.celU.uInkColor, shared.inkRgb);
+    gl.uniform1f(this.celU.uLineworkStrength, shared.lineStrength);
+    gl.uniform1f(this.celU.uPulseTime, shared.elapsed);
+    gl.uniform1f(this.celU.uLightMode, shared.lightMode);
+    gl.bindVertexArray(gpu.vao);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      gl.uniformMatrix4fv(this.celU.uModel, false, it.model);
+      gl.uniform1f(this.celU.uFlashAmount, it.flashAmt);
+      if (it.rimRgb) {
+        gl.uniform3fv(this.celU.uRimColor, it.rimRgb);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, gpu.vertexCount);
+    }
+
+    if (gpu.creaseVertexCount > 0) {
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.creaseProg);
+      gl.uniformMatrix4fv(this.creaseU.uViewProj, false, shared.viewProj);
+      gl.uniform1f(this.creaseU.uDepthBias, shared.depthBias);
+      gl.uniform3fv(this.creaseU.uInkColor, shared.inkRgb);
+      gl.uniform1f(this.creaseU.uAlpha, shared.creaseAlpha);
+      gl.bindVertexArray(gpu.creaseVao);
+      for (let i = 0; i < items.length; i++) {
+        gl.uniformMatrix4fv(this.creaseU.uModel, false, items[i].model);
+        gl.drawArrays(gl.LINES, 0, gpu.creaseVertexCount);
+      }
+      gl.disable(gl.BLEND);
+    }
+
+    gl.bindVertexArray(null);
+    gl.disable(gl.CULL_FACE);
+  }
+
+  private drawCelObject(opts: {
+    gpu: GpuMesh;
+    model: Mat4;
+    viewProj: Mat4;
+    cameraPos: Vec3;
+    inkRgb: Vec3;
+    outline: boolean;
+    outlineWidth: number;
+    outlineDistFactor: number;
+    outlineMinClamp: number;
+    outlineMaxClamp: number;
+    depthBias: number;
+    flashAmt: number;
+    rimRgb: Vec3;
+    lineStrength: number;
+    creaseAlpha: number;
+    lightMode: number;
+    elapsed: number;
+  }): void {
+    const gl = this.gl;
+
+    // Pass 1: Smooth-Normal Inverted-Hull Silhouette Ink Outline
+    if (opts.outline) {
+      gl.useProgram(this.outlineProg);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.FRONT);
+      gl.uniformMatrix4fv(this.outlineU.uModel, false, opts.model);
+      gl.uniformMatrix4fv(this.outlineU.uViewProj, false, opts.viewProj);
+      gl.uniform1f(this.outlineU.uOutlineWidth, opts.outlineWidth);
+      gl.uniform1f(this.outlineU.uOutlineDistFactor, opts.outlineDistFactor);
+      gl.uniform1f(this.outlineU.uOutlineMinClamp, opts.outlineMinClamp);
+      gl.uniform1f(this.outlineU.uOutlineMaxClamp, opts.outlineMaxClamp);
+      gl.uniform3fv(this.outlineU.uInkColor, opts.inkRgb);
+      gl.bindVertexArray(opts.gpu.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
+    }
+
+    // Pass 2: 3-Band Cel Shading + Screen-Space -45deg Cross-Hatching + Ben-Day + Fresnel Rim
+    gl.useProgram(this.celProg);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.uniformMatrix4fv(this.celU.uModel, false, opts.model);
+    gl.uniformMatrix4fv(this.celU.uViewProj, false, opts.viewProj);
+    gl.uniform3f(this.celU.uLightDir, 0.48, 0.82, 0.42);
+    gl.uniform3fv(this.celU.uCameraPos, opts.cameraPos);
+    gl.uniform3fv(this.celU.uRimColor, opts.rimRgb);
+    gl.uniform3fv(this.celU.uInkColor, opts.inkRgb);
+    gl.uniform1f(this.celU.uLineworkStrength, opts.lineStrength);
+    gl.uniform1f(this.celU.uFlashAmount, opts.flashAmt);
+    gl.uniform1f(this.celU.uPulseTime, opts.elapsed);
+    gl.uniform1f(this.celU.uLightMode, opts.lightMode);
+    gl.bindVertexArray(opts.gpu.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
+
+    // Pass 3: Hard-Crease Interior Ink Panel Lines
+    if (opts.gpu.creaseVertexCount > 0) {
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(this.creaseProg);
+      gl.uniformMatrix4fv(this.creaseU.uModel, false, opts.model);
+      gl.uniformMatrix4fv(this.creaseU.uViewProj, false, opts.viewProj);
+      gl.uniform1f(this.creaseU.uDepthBias, opts.depthBias);
+      gl.uniform3fv(this.creaseU.uInkColor, opts.inkRgb);
+      gl.uniform1f(this.creaseU.uAlpha, opts.creaseAlpha);
+      gl.bindVertexArray(opts.gpu.creaseVao);
+      gl.drawArrays(gl.LINES, 0, opts.gpu.creaseVertexCount);
+      gl.disable(gl.BLEND);
+    }
+
+    gl.bindVertexArray(null);
+    gl.disable(gl.CULL_FACE);
+  }
+
+  public render(state: RenderFrameState): Mat4 {
+    const gl = this.gl;
+    this.resize();
+
+    if (state.theme !== this.arenaTheme || state.arenaId !== this.arenaId) {
+      this.rebuildArena(state.theme, state.arenaId);
+    }
+
+    // Rebuild ViewModel weapon mesh whenever active weapon or its active Maliwan element changes
+    if (state.activeWeapon) {
+      const nextWeaponKey = `${state.activeWeapon.id}:${state.activeWeapon.element}:${state.activeWeapon.altElement ?? ''}`;
+      if (nextWeaponKey !== this.weaponCacheId) {
+        this.disposeMesh(this.weaponGpu);
+        const built = buildWeaponMesh(state.activeWeapon);
+        this.weaponGpu = this.uploadMesh(built.mesh);
+        this.muzzleLocalPos = built.muzzleLocalPos;
+        this.weaponCacheId = nextWeaponKey;
+      }
+    }
+
+    const lightMode = state.theme === 'light' ? 1.0 : 0.0;
+    const lineStrength = state.linework === 'comic' ? 1.0 : 0.26;
+    const creaseAlpha = state.linework === 'comic' ? 0.9 : 0.45;
+    const inkRgb: Vec3 =
+      state.theme === 'light' ? [0.071, 0.086, 0.118] : [0.024, 0.031, 0.047];
+    const worldOutlineW = state.linework === 'comic' ? 0.024 : 0.013;
+
+    if (state.theme === 'light') {
+      gl.clearColor(0.914, 0.929, 0.953, 1.0);
+    } else {
+      gl.clearColor(0.055, 0.067, 0.09, 1.0);
+    }
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    const aspect = this.canvas.width / Math.max(this.canvas.height, 1);
+    const effFovDeg = Math.max(34, Math.min(112, state.fovDeg + state.fovKick));
+    const fovRad = (effFovDeg * Math.PI) / 180;
+    const proj = mat4Perspective(fovRad, aspect, 0.14, 240);
+
+    // Apply micro screen shake & spring-damped camera punch strictly during active 'playing' phase (V11 Zero-Shake Guard!)
+    const isPlaying = state.phase === 'playing';
+    const shakeX = isPlaying && state.shakeMag > 0.001 ? Math.sin(state.elapsed * 73) * state.shakeMag * 0.04 : 0;
+    const shakeY = isPlaying && state.shakeMag > 0.001 ? Math.cos(state.elapsed * 89) * state.shakeMag * 0.04 : 0;
+    const camYaw = state.yaw + shakeX * 0.18;
+    const punchPitch = isPlaying ? state.camPunchPitch : 0;
+    const punchRoll = isPlaying ? state.camPunchRoll : 0;
+    const effPitch = Math.max(-1.42, Math.min(1.42, state.pitch + punchPitch + shakeY * 0.18));
+    const effRoll = state.roll + punchRoll;
+    const eye: Vec3 = [state.eyePos[0], state.eyePos[1] + shakeY * 0.35, state.eyePos[2]];
+
+    const fwd = cameraForward(camYaw, effPitch);
+    let right = cameraRight(camYaw);
+    let up = cameraUp(camYaw, effPitch);
+    if (Math.abs(effRoll) > 0.0005) {
+      const cr = Math.cos(effRoll);
+      const sr = Math.sin(effRoll);
+      const r0 = right;
+      const u0 = up;
+      // Rotate BOTH orthonormal basis vectors around fwd to match mat4LookAt cleanly (zero sky dome shear)
+      right = [
+        r0[0] * cr - u0[0] * sr,
+        r0[1] * cr - u0[1] * sr,
+        r0[2] * cr - u0[2] * sr,
+      ];
+      up = [
+        u0[0] * cr + r0[0] * sr,
+        u0[1] * cr + r0[1] * sr,
+        u0[2] * cr + r0[2] * sr,
+      ];
+    }
+
+    const lookTarget: Vec3 = [eye[0] + fwd[0], eye[1] + fwd[1], eye[2] + fwd[2]];
+    const view = mat4LookAt(eye, lookTarget, up);
+    const viewProj = mat4Multiply(proj, view);
+    this.lastViewProj = viewProj;
+
+    // =========================================================================
+    // PASS 0: Procedural Kairos Comic Sky Dome (depth & cull disabled cleanly)
+    // =========================================================================
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.useProgram(this.skyProg);
+    gl.uniform3fv(this.skyU.uCamForward, fwd);
+    gl.uniform3fv(this.skyU.uCamRight, right);
+    gl.uniform3fv(this.skyU.uCamUp, up);
+    gl.uniform1f(this.skyU.uTanHalfFov, Math.tan(fovRad * 0.5));
+    gl.uniform1f(this.skyU.uAspect, aspect);
+    gl.uniform1f(this.skyU.uLightMode, lightMode);
+    gl.uniform1f(this.skyU.uLineworkStrength, lineStrength);
+    const btWarp = state.bulletTimeMode
+      ? Math.max(0, Math.min(0.68, (1 - state.worldTimeScale) * 0.72))
+      : 0;
+    const effTimeWarp = Math.max(state.timeWarpAlpha, btWarp);
+    const arenaSkyMode =
+      state.arenaId === 'citadel'
+        ? 1.0
+        : state.arenaId === 'train-foundry'
+          ? 0.88
+          : state.arenaId === 'speedrun-5'
+            ? 0.85
+            : state.arenaId === 'speedrun-3'
+              ? 0.65
+              : state.arenaId === 'train-heist'
+                ? 0.35
+                : 0.0;
+    gl.uniform1f(this.skyU.uTime, state.elapsed);
+    gl.uniform1f(this.skyU.uTimeWarp, effTimeWarp);
+    gl.uniform1f(this.skyU.uArenaMode, arenaSkyMode);
+    gl.bindVertexArray(this.skyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
+
+    const identity = mat4Identity();
+    const arenaRim: Vec3 =
+      state.arenaId === 'citadel'
+        ? state.theme === 'light'
+          ? [0.82, 0.2, 0.22]
+          : [1.0, 0.3, 0.22]
+        : state.arenaId === 'train-foundry'
+          ? [1.0, 0.36, 0.14]
+          : state.arenaId === 'train-orbital'
+            ? [0.0, 0.88, 1.0]
+            : state.arenaId === 'train-heist'
+              ? state.theme === 'light'
+                ? [0.86, 0.54, 0.1]
+                : [1.0, 0.66, 0.16]
+          : state.arenaId === 'speedrun-2'
+            ? [0.74, 0.38, 1.0]
+            : state.arenaId === 'speedrun-3'
+              ? [1.0, 0.44, 0.16]
+              : state.arenaId === 'speedrun-5'
+                ? [1.0, 0.28, 0.38]
+                : state.theme === 'light'
+                  ? [0.0, 0.49, 0.66]
+                  : [0.0, 0.72, 0.92];
+
+    // =========================================================================
+    // PASS 1+2+3: Static Arena (Arch without Pass 1 hull + Props with full 3-pass)
+    // =========================================================================
+    if (this.arenaArchGpu) {
+      this.drawCelObject({
+        gpu: this.arenaArchGpu,
+        model: identity,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: false,
+        outlineWidth: 0,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.4,
+        outlineMaxClamp: 2.5,
+        depthBias: 0.0018,
+        flashAmt: 0,
+        rimRgb: arenaRim,
+        lineStrength,
+        creaseAlpha: creaseAlpha * 0.85,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    if (this.arenaPropsGpu) {
+      this.drawCelObject({
+        gpu: this.arenaPropsGpu,
+        model: identity,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 0.85,
+        outlineDistFactor: 0.075,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.6,
+        depthBias: 0.002,
+        flashAmt: 0,
+        rimRgb: arenaRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Supply Crates (batched across 3 passes)
+    if (state.crates.length > 0) {
+      const crateBatch: Array<{ model: Mat4; flashAmt: number }> = [];
+      for (const c of state.crates) {
+        if (c.hp <= 0) continue;
+        crateBatch.push({ model: mat4Translate(c.x, c.y, c.z), flashAmt: c.flash });
+      }
+      this.drawCelBatch(this.crateGpu, crateBatch, {
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.4,
+        depthBias: 0.002,
+        rimRgb: [0.0, 0.82, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Grav-Lift Jump Pads (batched across 3 passes — cuts 27+ redundant shader switches on Sky Islands!)
+    if (state.jumpPads.length > 0) {
+      const jpBatch = state.jumpPads.map((jp) => ({
+        model: mat4Translate(jp.x, jp.y, jp.z),
+        flashAmt: Math.min(0.85, jp.pulse * 0.7),
+      }));
+      this.drawCelBatch(this.jumpPadGpu, jpBatch, {
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 0.9,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.3,
+        depthBias: 0.002,
+        rimRgb: [0.0, 0.88, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // BL4 Grapple Anchor Target Beacons (batched across 3 passes — cuts 39+ redundant shader switches on Sky Islands!)
+    if (state.grappleAnchors.length > 0) {
+      const anchorBatch: Array<{ model: Mat4; flashAmt: number }> = [];
+      for (let aIdx = 0; aIdx < state.grappleAnchors.length; aIdx++) {
+        const anc = state.grappleAnchors[aIdx];
+        const hover = Math.sin(state.elapsed * 2.6 + aIdx * 1.1) * 0.14;
+        let model = mat4Translate(anc.x, anc.y + hover, anc.z);
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 1.15 + aIdx * 0.7));
+        anchorBatch.push({
+          model,
+          flashAmt: 0.12 + 0.12 * Math.sin(state.elapsed * 5.0 + aIdx),
+        });
+      }
+      this.drawCelBatch(this.grappleAnchorGpu, anchorBatch, {
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 0.95,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.6,
+        depthBias: 0.002,
+        rimRgb: [0.0, 0.92, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Vault Portal Gate (Stage 1 -> Stage 2 warp gate when active)
+    if (state.vaultPortal && state.vaultPortal.active) {
+      const vp = state.vaultPortal;
+      this.drawCelObject({
+        gpu: this.vaultPortalGpu,
+        model: mat4Translate(vp.x, vp.y, vp.z),
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.15,
+        outlineDistFactor: 0.085,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 3.0,
+        depthBias: 0.0022,
+        flashAmt: Math.min(0.7, 0.15 + vp.pulse * 0.45 + 0.1 * Math.sin(state.elapsed * 6)),
+        rimRgb: [0.0, 0.92, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Moxxi Slot Machine Arcade Cabinet (faces arena center; hidden when parked below void)
+    if (state.slotMachine.y > -50) {
+      const sm = state.slotMachine;
+      const slotYaw = Math.atan2(-sm.x, -sm.z);
+      const isSpin = sm.spinningTimer > 0;
+      const jx = isSpin ? Math.sin(state.elapsed * 64) * 0.045 : 0;
+      const jz = isSpin ? Math.cos(state.elapsed * 72) * 0.045 : 0;
+      const jy = isSpin ? Math.abs(Math.sin(state.elapsed * 36)) * 0.04 : 0;
+      let model = mat4Translate(sm.x + jx, sm.y + jy, sm.z + jz);
+      model = mat4Multiply(model, mat4RotateY(slotYaw));
+      const flashAmt = isSpin
+        ? 0.25 + 0.35 * Math.abs(Math.sin(state.elapsed * 26))
+        : sm.lastOutcomeTimer > 0
+          ? Math.min(0.65, sm.lastOutcomeTimer * 0.4)
+          : 0.05;
+      this.drawCelObject({
+        gpu: this.slotMachineGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.5,
+        depthBias: 0.002,
+        flashAmt,
+        rimRgb: sm.lastOutcome === 'bomb' && sm.lastOutcomeTimer > 0 ? [1.0, 0.25, 0.2] : [1.0, 0.72, 0.12],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Marcus Weapon Forge Upgrade Station (faces arena center; hidden when parked below void)
+    if (state.upgradeStation.y > -50) {
+      const us = state.upgradeStation;
+      const forgeYaw = Math.atan2(-us.x, -us.z);
+      let model = mat4Translate(us.x, us.y, us.z);
+      model = mat4Multiply(model, mat4RotateY(forgeYaw));
+      this.drawCelObject({
+        gpu: this.upgradeStationGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.5,
+        depthBias: 0.002,
+        flashAmt: Math.min(0.85, us.flash * 1.1),
+        rimRgb: [0.0, 0.85, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V10/V11.2 Mode Objective Nodes (sky-core, train-engine, extract-pod, finish-gate, checkpoint — strictly uniform scale)
+    for (const node of state.objectiveNodes) {
+      if (!node.active && node.kind !== 'checkpoint') continue;
+      if (node.completed && node.kind !== 'checkpoint') continue;
+      if (node.kind !== 'checkpoint' && node.maxHp > 0 && node.hp <= 0) continue;
+
+      const hoverY =
+        node.kind === 'sky-core'
+          ? Math.sin(state.elapsed * 2.8 + node.x * 0.18 + node.z * 0.12) * 0.18
+          : 0;
+      const jitterX =
+        node.kind === 'train-engine' && node.flash > 0.02
+          ? Math.sin(state.elapsed * 68) * 0.07 * node.flash
+          : 0;
+      const popScale = 1.0 + Math.min(0.12, node.flash * 0.08);
+
+      let model = mat4Translate(node.x + jitterX, node.y + hoverY, node.z);
+      if (node.kind === 'sky-core') {
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.85 + node.x * 0.1));
+      } else if (node.kind === 'extract-pod') {
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.32));
+      }
+      model = mat4Multiply(model, mat4Scale(popScale, popScale, popScale));
+
+      const finishUnlocked = node.kind === 'finish-gate' && state.speedrunTargetsLeft === 0;
+      const nodeRim: Vec3 =
+        node.kind === 'checkpoint'
+          ? node.completed
+            ? [0.14, 1.0, 0.58]
+            : [0.0, 0.88, 1.0]
+          : node.kind === 'sky-core'
+            ? [0.0, 0.92, 1.0]
+            : node.kind === 'train-engine'
+              ? node.locked
+                ? [0.0, 0.86, 1.0]
+                : [1.0, 0.38, 0.14]
+              : node.kind === 'extract-pod'
+                ? [0.12, 1.0, 0.58]
+                : finishUnlocked
+                  ? [1.0, 0.84, 0.14]
+                  : [0.56, 0.44, 0.98];
+      const baseFlash =
+        node.kind === 'checkpoint'
+          ? node.completed
+            ? 0.24 + 0.12 * Math.sin(state.elapsed * 6.0)
+            : 0.1 + 0.08 * Math.sin(state.elapsed * 4.5)
+          : node.kind === 'extract-pod' || finishUnlocked
+            ? 0.22 + 0.16 * Math.sin(state.elapsed * 8.5)
+            : 0.08 + 0.06 * Math.sin(state.elapsed * 5.0);
+
+      this.drawCelObject({
+        gpu: this.objectiveNodeGpus[node.kind],
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.2,
+        outlineDistFactor: 0.085,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 3.1,
+        depthBias: 0.0022,
+        flashAmt: Math.min(0.88, Math.max(node.flash * 5.5, baseFlash)),
+        rimRgb: nodeRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V10 Train & Foundry Laser Gate Wall Emitter Nodes (strictly uniform scale)
+    for (const lg of state.trainLasers) {
+      if (!lg.active) continue;
+      const midY = (lg.yLow + lg.yHigh) * 0.5;
+      const eScale = lg.beamOn ? 0.82 : 0.48;
+      const eFlash = lg.beamOn ? 0.58 + 0.26 * Math.sin(state.elapsed * 32) : 0.12 + 0.1 * Math.sin(state.elapsed * 8);
+      for (const ex of [lg.minX, lg.maxX]) {
+        let model = mat4Translate(ex, midY, lg.z);
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * (lg.beamOn ? 5.5 : 1.5)));
+        model = mat4Multiply(model, mat4Scale(eScale, eScale, eScale));
+        this.drawCelObject({
+          gpu: this.projRedGpu,
+          model,
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: true,
+          outlineWidth: worldOutlineW,
+          outlineDistFactor: 0.08,
+          outlineMinClamp: 0.45,
+          outlineMaxClamp: 2.3,
+          depthBias: 0.002,
+          flashAmt: eFlash,
+          rimRgb: lg.beamOn ? [1.0, 0.2, 0.16] : [0.55, 0.16, 0.18],
+          lineStrength,
+          creaseAlpha: 0.5,
+          lightMode,
+          elapsed: state.elapsed,
+        });
+      }
+    }
+
+    // V10/V11.2 Train Routes 24 Rushing Parallax Spires / Orbital Monoliths / Molten Crags (strictly uniform scale!)
+    if (isTrainArenaId(state.arenaId)) {
+      const zMin = -160;
+      const zSpan = 220; // wraps cleanly across [-160, +60]
+      const isOrbital = state.arenaId === 'train-orbital';
+      const isFoundry = state.arenaId === 'train-foundry';
+      const spireBatch: Array<{ model: Mat4; flashAmt: number }> = [];
+      for (let i = 0; i < 24; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const hashA = ((i * 37 + 13) % 100) / 100;
+        const hashB = ((i * 53 + 7) % 100) / 100;
+        const xPos = side * ((isOrbital ? 22 : 18) + hashA * 30);
+        const baseZ = (i / 24) * zSpan;
+        const zWrapped = zMin + ((((baseZ + state.trainScrollDist) % zSpan) + zSpan) % zSpan);
+        const s = 0.85 + hashB * 0.92;
+        const yawR = side < 0 ? 0.18 + hashA * 0.5 : Math.PI - 0.18 - hashA * 0.5;
+        let model = mat4Translate(xPos, isOrbital ? -16.5 : -14.5, zWrapped);
+        model = mat4Multiply(model, mat4RotateY(yawR));
+        model = mat4Multiply(model, mat4Scale(s, s, s));
+        spireBatch.push({ model, flashAmt: 0 });
+      }
+      this.drawCelBatch(this.desertSpireGpu, spireBatch, {
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.15,
+        outlineDistFactor: 0.085,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 3.0,
+        depthBias: 0.0022,
+        rimRgb: isOrbital ? [0.0, 0.88, 1.0] : isFoundry ? [1.0, 0.28, 0.14] : [1.0, 0.58, 0.22],
+        lineStrength,
+        creaseAlpha: creaseAlpha * 0.85,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V9 Rift Pylons (towering violet-obsidian obelisks with hit flash)
+    for (const py of state.riftPylons) {
+      if (!py.active || py.hp <= 0) continue;
+      let model = mat4Translate(py.x, py.y, py.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.35 + py.id * 1.1));
+      this.drawCelObject({
+        gpu: this.pylonGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.2,
+        outlineDistFactor: 0.085,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 3.0,
+        depthBias: 0.0022,
+        flashAmt: Math.min(0.88, Math.max(py.flash * 5.5, 0.08 + 0.08 * Math.sin(state.elapsed * 6.5 + py.id))),
+        rimRgb: [0.78, 0.38, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V9 Challenge Vault Shrine (Mountain cyan crystal OR Blood crimson chalice — dimmed when used)
+    if (state.vaultShrine) {
+      const sh = state.vaultShrine;
+      const shYaw = Math.atan2(-sh.x, -sh.z);
+      let model = mat4Translate(sh.x, sh.y, sh.z);
+      model = mat4Multiply(model, mat4RotateY(shYaw));
+      const shGpu = sh.kind === 'mountain' ? this.shrineMountainGpu : this.shrineBloodGpu;
+      const shMeta = SHRINE_META[sh.kind];
+      const shRim: Vec3 = sh.used ? [0.24, 0.28, 0.36] : shMeta.rgb;
+      const shFlash = sh.used
+        ? 0.0
+        : Math.min(0.68, 0.12 + sh.pulse * 0.42 + 0.1 * Math.sin(state.elapsed * 5.2 + sh.id));
+      this.drawCelObject({
+        gpu: shGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * (sh.used ? 0.85 : 1.1),
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.7,
+        depthBias: 0.002,
+        flashAmt: shFlash,
+        rimRgb: shRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V9 Airborne Vault Coins (spinning golden faceted coins — strictly uniform scale)
+    for (const vc of state.vaultCoins) {
+      let model = mat4Translate(vc.x, vc.y, vc.z);
+      model = mat4Multiply(model, mat4RotateY(vc.spin));
+      model = mat4Multiply(model, mat4RotateX(Math.sin(vc.spin * 0.6) * 0.32));
+      model = mat4Multiply(model, mat4Scale(1.06, 1.06, 1.06));
+      this.drawCelObject({
+        gpu: this.coinGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.15,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 2.6,
+        depthBias: 0.002,
+        flashAmt: 0.28 + 0.24 * Math.sin(state.elapsed * 26 + vc.id),
+        rimRgb: [1.0, 0.86, 0.14],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V9 Parried Counter-Blast Projectiles (blazing spinning golden-red rockets — uniform scale)
+    for (const pp of state.parriedProjectiles) {
+      let model = mat4Translate(pp.x, pp.y, pp.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 16 + pp.id));
+      model = mat4Multiply(model, mat4RotateX(state.elapsed * 12));
+      model = mat4Multiply(model, mat4Scale(1.65, 1.65, 1.65));
+      this.drawCelObject({
+        gpu: this.projGoldGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.2,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 2.8,
+        depthBias: 0.002,
+        flashAmt: 0.58 + 0.28 * Math.sin(state.elapsed * 36 + pp.id),
+        rimRgb: pp.rgb,
+        lineStrength,
+        creaseAlpha: 0.6,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // V9 Micro-Missile Enchant Homing Rockets (uniformly scaled missile mesh oriented along velocity)
+    for (const mm of state.microMissiles) {
+      const horiz = Math.hypot(mm.vx, mm.vz);
+      const mYaw = horiz > 0.05 ? Math.atan2(mm.vx, mm.vz) : 0;
+      const mPitch = horiz > 0.05 ? -Math.atan2(mm.vy, horiz) : 0;
+      let model = mat4Translate(mm.x, mm.y, mm.z);
+      model = mat4Multiply(model, mat4RotateY(mYaw));
+      model = mat4Multiply(model, mat4RotateX(mPitch));
+      model = mat4Multiply(model, mat4RotateZ(state.elapsed * 16 + mm.id));
+      model = mat4Multiply(model, mat4Scale(0.62, 0.62, 0.62));
+      this.drawCelObject({
+        gpu: this.missileGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 0.95,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.3,
+        depthBias: 0.002,
+        flashAmt: 0.34 + 0.2 * Math.sin(state.elapsed * 28 + mm.id),
+        rimRgb: mm.rgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Active Tactical Grenades (G-key Singularity / Cluster-Bounce / Arc-Seeker — uniform scale)
+    for (const g of state.activeGrenades) {
+      const gs = g.isClusterChild ? 0.72 : 1.0;
+      let model = mat4Translate(g.x, g.y, g.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 7.5 + g.id));
+      model = mat4Multiply(model, mat4RotateX(state.elapsed * 9.5));
+      model = mat4Multiply(model, mat4Scale(gs, gs, gs));
+      const trapPulse = g.isSlotTrap ? 0.45 + 0.4 * Math.sin(state.elapsed * 32) : g.life < 0.6 ? 0.45 : 0.18;
+      this.drawCelObject({
+        gpu: this.grenadeGpus[g.mod],
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.3,
+        depthBias: 0.002,
+        flashAmt: trapPulse,
+        rimRgb: g.isSlotTrap ? [1.0, 0.2, 0.2] : g.rgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Singularity Gravity Vortex Black-Hole Core Orbs (uniform scale)
+    for (const sg of state.singularities) {
+      const pulseS = 1.55 + 0.32 * Math.sin(state.elapsed * 16 + sg.id);
+      let model = mat4Translate(sg.x, sg.y, sg.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 6.5 + sg.id));
+      model = mat4Multiply(model, mat4RotateX(state.elapsed * 4.5));
+      model = mat4Multiply(model, mat4Scale(pulseS, pulseS, pulseS));
+      this.drawCelObject({
+        gpu: this.singularityCoreGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.25,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 2.8,
+        depthBias: 0.002,
+        flashAmt: 0.12 + 0.12 * Math.sin(state.elapsed * 20),
+        rimRgb: [0.76, 0.36, 1.0],
+        lineStrength,
+        creaseAlpha: 0.5,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Interceptable Archon Homing Missiles (oriented along velocity vector — uniform scale)
+    for (const ms of state.homingMissiles) {
+      const horiz = Math.hypot(ms.vx, ms.vz);
+      const mYaw = horiz > 0.05 ? Math.atan2(ms.vx, ms.vz) : 0;
+      const mPitch = horiz > 0.05 ? -Math.atan2(ms.vy, horiz) : 0;
+      let model = mat4Translate(ms.x, ms.y, ms.z);
+      model = mat4Multiply(model, mat4RotateY(mYaw));
+      model = mat4Multiply(model, mat4RotateX(mPitch));
+      model = mat4Multiply(model, mat4RotateZ(state.elapsed * 10 + ms.id));
+      model = mat4Multiply(model, mat4Scale(1.18, 1.18, 1.18));
+      this.drawCelObject({
+        gpu: this.missileGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.1,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.5,
+        depthBias: 0.002,
+        flashAmt: 0.22 + 0.18 * Math.sin(state.elapsed * 26 + ms.id),
+        rimRgb: [1.0, 0.52, 0.12],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Boss Phase-2 Floating Shield Crystals
+    for (const cr of state.bossCrystals) {
+      if (!cr.active || cr.hp <= 0) continue;
+      const bobY = Math.sin(state.elapsed * 3.0 + cr.id * 1.7) * 0.28;
+      let model = mat4Translate(cr.x, cr.y + bobY, cr.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 1.65 + cr.id * 0.9));
+      this.drawCelObject({
+        gpu: this.crystalGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.15,
+        outlineDistFactor: 0.085,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 2.9,
+        depthBias: 0.0022,
+        flashAmt: Math.min(0.85, cr.flash * 5.5),
+        rimRgb: [0.0, 0.9, 1.0],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // TITAN Kairos Aegis Barrier Cel-Shaded Emitter Frame (width = 4.8m, height = 2.8m)
+    if (state.activeBarrier && state.activeBarrier.life > 0) {
+      const bar = state.activeBarrier;
+      let model = mat4Translate(bar.x, bar.y, bar.z);
+      model = mat4Multiply(model, mat4RotateY(-bar.yaw));
+      this.drawCelObject({
+        gpu: this.barrierFrameGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.6,
+        depthBias: 0.002,
+        flashAmt: Math.min(0.8, bar.flash * 0.85),
+        rimRgb: [1.0, 0.78, 0.14],
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // RIFT Blade Storm 3D Crescent Sword Waves (uniform scale for distortion-free normals)
+    for (const sw of state.swordWaves) {
+      const horiz = Math.hypot(sw.vx, sw.vz);
+      const waveYaw = horiz > 0.05 ? Math.atan2(sw.vx, sw.vz) : Math.PI - sw.yaw;
+      const wavePitch = horiz > 0.05 ? -Math.atan2(sw.vy, horiz) : 0;
+      const lifeFrac = Math.max(0.15, Math.min(1, sw.life / Math.max(0.01, sw.maxLife)));
+      const s = Math.max(0.6, Math.min(1.45, (sw.radius / 1.15) * (0.86 + 0.22 * lifeFrac)));
+      let model = mat4Translate(sw.x, sw.y, sw.z);
+      model = mat4Multiply(model, mat4RotateY(waveYaw));
+      model = mat4Multiply(model, mat4RotateX(wavePitch));
+      model = mat4Multiply(model, mat4RotateZ(sw.roll));
+      model = mat4Multiply(model, mat4Scale(s, s, s));
+      this.drawCelObject({
+        gpu: this.swordWaveGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.1,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.5,
+        depthBias: 0.002,
+        flashAmt: 0.24 + 0.26 * lifeFrac,
+        rimRgb: sw.rgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Norfleet Elemental Plasma Orbs (uniform scale)
+    for (const orb of state.energyOrbs) {
+      const s = Math.max(0.45, Math.min(1.6, orb.radius * 1.45));
+      let model = mat4Translate(orb.x, orb.y, orb.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 5.2 + orb.id));
+      model = mat4Multiply(model, mat4RotateX(state.elapsed * 3.8 + orb.id * 0.7));
+      model = mat4Multiply(model, mat4Scale(s, s, s));
+      this.drawCelObject({
+        gpu: this.energyOrbGpus[orb.element],
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.05,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.6,
+        depthBias: 0.002,
+        flashAmt: 0.24 + 0.16 * Math.sin(state.elapsed * 18 + orb.id),
+        rimRgb: orb.rgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Dash Mines
+    for (const m of state.mines) {
+      const mCol = ELEMENT_TABLE[m.element].rgb;
+      const model = mat4Multiply(mat4Translate(m.x, m.y, m.z), mat4RotateY(state.elapsed * 3.5));
+      this.drawCelObject({
+        gpu: this.mineGpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 0.9,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.4,
+        outlineMaxClamp: 2.2,
+        depthBias: 0.002,
+        flashAmt: 0.2 + 0.2 * Math.sin(state.elapsed * 14),
+        rimRgb: mCol,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Tediore Spinning Thrown Weapons (uniform scale = 0.62 for distortion-free normals)
+    for (const tw of state.thrownWeapons) {
+      let model = mat4Translate(tw.x, tw.y, tw.z);
+      model = mat4Multiply(model, mat4RotateY(Math.atan2(tw.vx, tw.vz)));
+      model = mat4Multiply(model, mat4RotateX(tw.spinAngle));
+      model = mat4Multiply(model, mat4RotateZ(tw.spinAngle * 0.45));
+      model = mat4Multiply(model, mat4Scale(0.62, 0.62, 0.62));
+      this.drawCelObject({
+        gpu: this.thrownWeaponGpus[tw.element],
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 1.05,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.4,
+        depthBias: 0.002,
+        flashAmt: 0.25 + 0.25 * Math.sin(state.elapsed * 26),
+        rimRgb: tw.rgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Ground Loot Cases (rotating floating 3D pickups)
+    for (const l of state.loots) {
+      const rar = RARITY_TABLE[l.weapon.rarity];
+      const hover = Math.sin(state.elapsed * 3.2 + l.pulsePhase) * 0.09;
+      let model = mat4Translate(l.x, l.y + hover, l.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 1.4 + l.pulsePhase));
+      const isInspected = l.id === state.inspectedLootId;
+      this.drawCelObject({
+        gpu: this.lootPickupGpus[l.weapon.rarity],
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * (isInspected ? 1.25 : 0.9),
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.2,
+        depthBias: 0.002,
+        flashAmt: isInspected ? 0.25 : 0,
+        rimRgb: rar.rgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // 3D Cel-Shaded Enemies (strict uniform scale = 1 so normals & head spheres match 1:1)
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      let gpu = this.enemyGpus[e.kind];
+      if (e.kind === 'trooper' && e.shield > 0) gpu = this.trooperShieldGpu;
+      if (e.kind === 'boss' && (e.shield > 0 || e.shieldInvuln)) gpu = this.bossShieldGpu;
+      if (e.kind === 'archon' && e.shield > 0) gpu = this.archonShieldGpu;
+
+      const bob =
+        e.kind === 'drone'
+          ? Math.sin(state.elapsed * 6.5 + e.bobPhase) * 0.12
+          : e.kind === 'goblin'
+            ? Math.abs(Math.sin(state.elapsed * 11.5 + e.bobPhase)) * 0.08
+            : e.kind === 'weaver'
+              ? Math.sin(state.elapsed * 3.8 + e.bobPhase) * 0.14
+              : e.kind === 'archon'
+                ? Math.sin(state.elapsed * 2.6 + e.bobPhase) * 0.22
+                : 0;
+      const flinchAlpha = Math.min(1, (e.flinchTimer ?? 0) / 0.16);
+      const flinchPitch = (e.flinchPitch ?? 0) * flinchAlpha;
+      const flinchRoll = (e.flinchRoll ?? 0) * flinchAlpha;
+      const popScale = 1 + (e.hitScalePop ?? 0) * 0.075;
+      const totalScale = (e.eliteAffix ? 1.12 : 1.0) * popScale;
+
+      let model = mat4Translate(e.x, e.y + bob, e.z);
+      model = mat4Multiply(model, mat4RotateY(e.yaw));
+      if (Math.abs(flinchPitch) > 0.0005) {
+        model = mat4Multiply(model, mat4RotateX(-flinchPitch));
+      }
+      if (Math.abs(flinchRoll) > 0.0005) {
+        model = mat4Multiply(model, mat4RotateZ(flinchRoll));
+      }
+      if (Math.abs(totalScale - 1.0) > 0.0005) {
+        model = mat4Multiply(model, mat4Scale(totalScale, totalScale, totalScale));
+      }
+
+      const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
+      let rimRgb: Vec3 = eliteMeta
+        ? eliteMeta.rgb
+        : e.kind === 'goblin'
+          ? [1.0, 0.84, 0.12]
+          : e.kind === 'stalker'
+            ? [1.0, 0.18, 0.39]
+            : e.kind === 'weaver'
+              ? [0.78, 0.38, 1.0]
+              : e.kind === 'archon'
+                ? [1.0, 0.28, 0.2]
+                : e.shield > 0
+                  ? [0.0, 0.82, 1.0]
+                  : e.armor > 0
+                    ? [0.96, 0.82, 0.25]
+                    : [1.0, 0.34, 0.34];
+      if ((e.kind === 'boss' || e.kind === 'archon') && e.shieldInvuln) {
+        rimRgb = [0.08, 0.96, 1.0];
+      } else if (e.cryoTimer > 0) {
+        rimRgb = [0.04, 0.88, 0.92];
+      }
+
+      const stunFlash = e.state === 'stunned' ? 0.16 + 0.14 * Math.sin(state.elapsed * 20) : 0;
+      const archonOverdriveFlash =
+        e.kind === 'archon' && e.phase2Triggered ? 0.12 + 0.12 * Math.sin(state.elapsed * 12) : 0;
+      const elitePulseFlash = eliteMeta ? 0.08 + 0.08 * Math.sin(state.elapsed * 8.5 + e.id) : 0;
+      const bossScale = e.kind === 'boss' || e.kind === 'archon' ? 1.35 : eliteMeta ? 1.16 : 1.0;
+      this.drawCelObject({
+        gpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * bossScale,
+        outlineDistFactor: 0.085,
+        outlineMinClamp: 0.5,
+        outlineMaxClamp: 3.1,
+        depthBias: 0.0022,
+        flashAmt: Math.min(0.85, Math.max(e.hitFlash * 6.5, stunFlash, archonOverdriveFlash, elitePulseFlash)),
+        rimRgb,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // Enemy 3D Energy Projectiles
+    for (const pr of state.enemyProjectiles) {
+      const gpu =
+        pr.rgb[2] > 0.7 ? this.projCyanGpu : pr.rgb[1] > 0.65 ? this.projGoldGpu : this.projRedGpu;
+      let model = mat4Translate(pr.x, pr.y, pr.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 9));
+      model = mat4Multiply(model, mat4RotateX(state.elapsed * 7));
+      this.drawCelObject({
+        gpu,
+        model,
+        viewProj,
+        cameraPos: eye,
+        inkRgb,
+        outline: true,
+        outlineWidth: worldOutlineW * 0.9,
+        outlineDistFactor: 0.08,
+        outlineMinClamp: 0.45,
+        outlineMaxClamp: 2.2,
+        depthBias: 0.002,
+        flashAmt: 0.35,
+        rimRgb: pr.rgb,
+        lineStrength,
+        creaseAlpha: 0.5,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    }
+
+    // =========================================================================
+    // PASS 4: Additive World FX (Volumetric Loot Beams, Tracers, Rings, Particles)
+    // =========================================================================
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+
+    // 4a. Towering 3D Volumetric Rarity Loot Beams
+    if (state.loots.length > 0) {
+      gl.useProgram(this.beamProg);
+      gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+      gl.uniform1f(this.beamU.uTime, state.elapsed);
+      gl.bindVertexArray(this.beamVao);
+      for (const l of state.loots) {
+        const rar = RARITY_TABLE[l.weapon.rarity];
+        const isInspected = l.id === state.inspectedLootId;
+        const wScale = isInspected ? 1.32 : 1.0;
+        let model = mat4Translate(l.x, l.y, l.z);
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.8 + l.pulsePhase));
+        model = mat4Multiply(model, mat4Scale(wScale, rar.beamHeight, wScale));
+        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        gl.uniform3fv(this.beamU.uColor, rar.rgb);
+        gl.uniform1f(this.beamU.uIntensity, isInspected ? 1.15 : 0.88);
+        gl.drawArrays(gl.TRIANGLES, 0, 18);
+      }
+    }
+
+    // 4a2. TITAN Kairos Aegis Translucent Additive Hexagonal Energy Barrier Quad
+    if (state.activeBarrier && state.activeBarrier.life > 0) {
+      const bar = state.activeBarrier;
+      let model = mat4Translate(bar.x, bar.y, bar.z);
+      model = mat4Multiply(model, mat4RotateY(-bar.yaw));
+      if (Math.abs(bar.halfWidth - 2.4) > 0.02 || Math.abs(bar.height - 2.8) > 0.02) {
+        model = mat4Multiply(model, mat4Scale(bar.halfWidth / 2.4, bar.height / 2.8, 1));
+      }
+      const fade = Math.min(1, bar.life / 0.65);
+      gl.useProgram(this.shieldWallProg);
+      gl.uniformMatrix4fv(this.shieldWallU.uModel, false, model);
+      gl.uniformMatrix4fv(this.shieldWallU.uViewProj, false, viewProj);
+      gl.uniform3f(this.shieldWallU.uColor, 1.0, 0.76, 0.14);
+      gl.uniform1f(this.shieldWallU.uAlpha, (state.theme === 'light' ? 0.82 : 0.94) * fade);
+      gl.uniform1f(this.shieldWallU.uTime, state.elapsed);
+      gl.uniform1f(this.shieldWallU.uFlash, Math.min(1, bar.flash));
+      gl.bindVertexArray(this.shieldQuadVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    // 4a3. Boss Active Sweep Laser Volumetric Core Beam (blazing multi-plane additive beam)
+    if (state.bossLaser && state.bossLaser.active && !state.bossLaser.telegraph) {
+      const bl = state.bossLaser;
+      const beamW = 0.56 + 0.14 * Math.sin(state.elapsed * 38);
+      let model = mat4Translate(bl.originX, bl.originY, bl.originZ);
+      model = mat4Multiply(model, mat4RotateY(bl.yaw));
+      model = mat4Multiply(model, mat4RotateX(Math.PI * 0.5));
+      model = mat4Multiply(model, mat4Scale(beamW, bl.length, beamW));
+      gl.useProgram(this.beamProg);
+      gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+      gl.uniform1f(this.beamU.uTime, state.elapsed * 2.6);
+      gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+      gl.uniform3f(this.beamU.uColor, 1.0, 0.22, 0.18);
+      gl.uniform1f(this.beamU.uIntensity, 1.45);
+      gl.bindVertexArray(this.beamVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 18);
+    }
+
+    // 4a4. Vault Portal Additive Spinning Vortex Column & Crimson Archon Meteor Pillars
+    if (state.vaultPortal && state.vaultPortal.active) {
+      const vp = state.vaultPortal;
+      gl.useProgram(this.beamProg);
+      gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+      gl.uniform1f(this.beamU.uTime, state.elapsed * 2.2);
+      gl.bindVertexArray(this.beamVao);
+      let model = mat4Translate(vp.x, vp.y + 0.2, vp.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * 2.4));
+      model = mat4Multiply(model, mat4Scale(3.6, 9.5, 3.6));
+      gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+      gl.uniform3f(this.beamU.uColor, 0.0, 0.88, 1.0);
+      gl.uniform1f(this.beamU.uIntensity, 1.15);
+      gl.drawArrays(gl.TRIANGLES, 0, 18);
+    }
+
+    if (state.meteorStrikes.length > 0) {
+      let boundBeam = false;
+      for (const ms of state.meteorStrikes) {
+        if (!ms.detonated || ms.beamLife <= 0) continue;
+        if (!boundBeam) {
+          gl.useProgram(this.beamProg);
+          gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+          gl.uniform1f(this.beamU.uTime, state.elapsed * 3.5);
+          gl.bindVertexArray(this.beamVao);
+          boundBeam = true;
+        }
+        const lifeT = Math.max(0, Math.min(1, ms.beamLife / 0.55));
+        const pillarW = Math.max(0.6, ms.radius * 1.15 * (0.35 + 0.85 * lifeT));
+        let model = mat4Translate(ms.x, ms.y, ms.z);
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 5.0 + ms.id));
+        model = mat4Multiply(model, mat4Scale(pillarW, 30.0, pillarW));
+        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        gl.uniform3f(this.beamU.uColor, 1.0, 0.24, 0.14);
+        gl.uniform1f(this.beamU.uIntensity, 1.65 * lifeT);
+        gl.drawArrays(gl.TRIANGLES, 0, 18);
+      }
+    }
+
+    // 4a5. V9 Vault Beacon Towering Column & Rift Pylon Vertical Energy Beams
+    if (state.vaultBeacon && state.vaultBeacon.active) {
+      const vb = state.vaultBeacon;
+      gl.useProgram(this.beamProg);
+      gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+      gl.uniform1f(this.beamU.uTime, state.elapsed * (vb.inside ? 3.2 : 1.6));
+      gl.bindVertexArray(this.beamVao);
+
+      const progFrac = Math.max(0, Math.min(1, vb.progress / 100));
+      const outerW = (vb.inside ? 1.48 : 1.05) + 0.16 * Math.sin(state.elapsed * (vb.inside ? 12 : 5));
+      const colH = vb.completed ? 34.0 : 18.0 + progFrac * 12.0;
+      let model = mat4Translate(vb.x, vb.y, vb.z);
+      model = mat4Multiply(model, mat4RotateY(state.elapsed * (vb.inside ? 2.6 : 1.1)));
+      model = mat4Multiply(model, mat4Scale(outerW, colH, outerW));
+      gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+      if (vb.inside) {
+        gl.uniform3f(this.beamU.uColor, 0.12, 0.94, 1.0);
+        gl.uniform1f(this.beamU.uIntensity, 1.38);
+      } else {
+        gl.uniform3f(this.beamU.uColor, 1.0, 0.78, 0.12);
+        gl.uniform1f(this.beamU.uIntensity, 1.05);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 18);
+
+      // Inner blazing golden core shaft when charging inside the beacon
+      if (vb.inside || progFrac > 0.05) {
+        const innerW = 0.58 + progFrac * 0.42;
+        let innerM = mat4Translate(vb.x, vb.y, vb.z);
+        innerM = mat4Multiply(innerM, mat4RotateY(-state.elapsed * 3.1));
+        innerM = mat4Multiply(innerM, mat4Scale(innerW, colH * 1.05, innerW));
+        gl.uniformMatrix4fv(this.beamU.uModel, false, innerM);
+        gl.uniform3f(this.beamU.uColor, 1.0, 0.86, 0.24);
+        gl.uniform1f(this.beamU.uIntensity, vb.inside ? 1.45 : 0.72);
+        gl.drawArrays(gl.TRIANGLES, 0, 18);
+      }
+    }
+
+    if (state.riftPylons.length > 0) {
+      let boundBeam = false;
+      for (const py of state.riftPylons) {
+        if (!py.active || py.hp <= 0) continue;
+        if (!boundBeam) {
+          gl.useProgram(this.beamProg);
+          gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+          gl.uniform1f(this.beamU.uTime, state.elapsed * 2.4);
+          gl.bindVertexArray(this.beamVao);
+          boundBeam = true;
+        }
+        const bw = 0.74 + 0.14 * Math.sin(state.elapsed * 9 + py.id);
+        let model = mat4Translate(py.x, py.y + 2.2, py.z);
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 2.2 + py.id));
+        model = mat4Multiply(model, mat4Scale(bw, 22.0, bw));
+        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        gl.uniform3f(this.beamU.uColor, 0.76, 0.34, 1.0);
+        gl.uniform1f(this.beamU.uIntensity, 0.96 + py.flash * 1.4);
+        gl.drawArrays(gl.TRIANGLES, 0, 18);
+      }
+    }
+
+    // 4a6. V10 Objective Node Volumetric Sky/Engine/Extract/Finish Beacon Columns
+    if (state.objectiveNodes.length > 0) {
+      let boundBeam = false;
+      for (const node of state.objectiveNodes) {
+        if (!node.active || node.completed || node.kind === 'checkpoint') continue;
+        if (node.maxHp > 0 && node.hp <= 0) continue;
+        const finishUnlocked = node.kind === 'finish-gate' && state.speedrunTargetsLeft === 0;
+        if (node.kind === 'finish-gate' && !finishUnlocked) continue;
+        if (!boundBeam) {
+          gl.useProgram(this.beamProg);
+          gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
+          gl.uniform1f(this.beamU.uTime, state.elapsed * 2.5);
+          gl.bindVertexArray(this.beamVao);
+          boundBeam = true;
+        }
+        const bw =
+          node.kind === 'extract-pod' || finishUnlocked
+            ? 1.75 + 0.22 * Math.sin(state.elapsed * 8)
+            : 1.1 + 0.15 * Math.sin(state.elapsed * 7);
+        const bh = node.kind === 'train-engine' ? 18.0 : 30.0;
+        let model = mat4Translate(node.x, node.y + 0.4, node.z);
+        model = mat4Multiply(model, mat4RotateY(state.elapsed * 2.0));
+        model = mat4Multiply(model, mat4Scale(bw, bh, bw));
+        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        if (node.kind === 'sky-core') {
+          gl.uniform3f(this.beamU.uColor, 0.0, 0.92, 1.0);
+          gl.uniform1f(this.beamU.uIntensity, 1.05 + node.flash * 1.2);
+        } else if (node.kind === 'train-engine') {
+          if (node.locked) {
+            gl.uniform3f(this.beamU.uColor, 0.0, 0.85, 1.0);
+            gl.uniform1f(this.beamU.uIntensity, 0.95);
+          } else {
+            gl.uniform3f(this.beamU.uColor, 1.0, 0.34, 0.12);
+            gl.uniform1f(this.beamU.uIntensity, 1.15 + node.flash * 1.3);
+          }
+        } else if (node.kind === 'extract-pod') {
+          gl.uniform3f(this.beamU.uColor, 0.14, 1.0, 0.58);
+          gl.uniform1f(this.beamU.uIntensity, 1.38);
+        } else {
+          gl.uniform3f(this.beamU.uColor, 1.0, 0.84, 0.14);
+          gl.uniform1f(this.beamU.uIntensity, 1.42);
+        }
+        gl.drawArrays(gl.TRIANGLES, 0, 18);
+      }
+    }
+
+    // Shared Pass 4 line-strip & segment VFX (single-frame streaming VBO — zero offset-0 sync stalls!)
+    gl.useProgram(this.creaseProg);
+    gl.uniformMatrix4fv(this.creaseU.uModel, false, identity);
+    gl.uniformMatrix4fv(this.creaseU.uViewProj, false, viewProj);
+    gl.uniform1f(this.creaseU.uDepthBias, 0.0);
+    gl.bindVertexArray(this.lineVao);
+    this.resetLineStream();
+
+    // 4b1. Jump Pad Animated Hovering Pulse Rings
+    for (let jIdx = 0; jIdx < state.jumpPads.length; jIdx++) {
+      const jp = state.jumpPads[jIdx];
+      for (let k = 0; k < 2; k++) {
+        const phase = (state.elapsed * 1.15 + jIdx * 0.21 + k * 0.5) % 1.0;
+        const r = lerp(1.16, 0.52, phase);
+        const ry = jp.y + 0.36 + phase * 1.38;
+        const alpha = (1 - phase) * 0.78;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 1.2;
+          this.ringVerts[i * 3] = jp.x + Math.cos(a) * r;
+          this.ringVerts[i * 3 + 1] = ry;
+          this.ringVerts[i * 3 + 2] = jp.z + Math.sin(a) * r;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, k === 0 ? 0.0 : 0.45, 0.9, 1.0);
+        gl.uniform1f(this.creaseU.uAlpha, alpha);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+      if (jp.pulse > 0.02) {
+        const pr = lerp(2.1, 0.8, jp.pulse);
+        const py = jp.y + 0.45 + (1 - jp.pulse) * 1.6;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2;
+          this.ringVerts[i * 3] = jp.x + Math.cos(a) * pr;
+          this.ringVerts[i * 3 + 1] = py;
+          this.ringVerts[i * 3 + 2] = jp.z + Math.sin(a) * pr;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.82, 0.14);
+        gl.uniform1f(this.creaseU.uAlpha, Math.min(1, jp.pulse * 1.2));
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b2. Boss / Sky Archon Shield Crystal -> Live Boss 3D Energy Tether Beams
+    if (state.bossCrystals.length > 0) {
+      const liveBoss = state.enemies.find((e) => !e.dead && (e.kind === 'boss' || e.kind === 'archon'));
+      if (liveBoss) {
+        const bx = liveBoss.x;
+        const by = liveBoss.y + 2.45;
+        const bz = liveBoss.z;
+        const segs = 14;
+        for (const cr of state.bossCrystals) {
+          if (!cr.active || cr.hp <= 0) continue;
+          const cy = cr.y + Math.sin(state.elapsed * 3.0 + cr.id * 1.7) * 0.28;
+          const dx = bx - cr.x;
+          const dy = by - cy;
+          const dz = bz - cr.z;
+          const horizLen = Math.max(0.01, Math.hypot(dx, dz));
+          const perpX = -dz / horizLen;
+          const perpZ = dx / horizLen;
+
+          // Bright golden core tether line
+          this.lineScratch[0] = cr.x;
+          this.lineScratch[1] = cy;
+          this.lineScratch[2] = cr.z;
+          this.lineScratch[3] = bx;
+          this.lineScratch[4] = by;
+          this.lineScratch[5] = bz;
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.84, 0.18);
+          gl.uniform1f(this.creaseU.uAlpha, 0.95);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+
+          // Twin undulating helical cyan energy strands
+          for (let strand = 0; strand < 2; strand++) {
+            const phaseOff = strand * Math.PI + cr.id * 1.3;
+            for (let i = 0; i <= segs; i++) {
+              const t = i / segs;
+              const env = Math.sin(t * Math.PI);
+              const wave = t * 14.0 - state.elapsed * 9.5 + phaseOff;
+              const amp = 0.24 * env;
+              this.lineScratch[i * 3] = cr.x + dx * t + perpX * Math.cos(wave) * amp;
+              this.lineScratch[i * 3 + 1] = cy + dy * t + Math.sin(wave) * amp;
+              this.lineScratch[i * 3 + 2] = cr.z + dz * t + perpZ * Math.cos(wave) * amp;
+            }
+            gl.uniform3f(this.creaseU.uInkColor, 0.0, 0.92, 1.0);
+            gl.uniform1f(this.creaseU.uAlpha, 0.84);
+            this.drawStreamLineVerts(gl.LINE_STRIP, this.lineScratch, segs + 1);
+          }
+        }
+      }
+    }
+
+    // 4b3. Boss Sweep Laser (Red Telegraph Sightline OR Multi-Strand Active Sweep Beam + Impact Ring)
+    if (state.bossLaser && state.bossLaser.active) {
+      const bl = state.bossLaser;
+      const dirX = Math.sin(bl.yaw);
+      const dirZ = Math.cos(bl.yaw);
+      const perpX = Math.cos(bl.yaw);
+      const perpZ = -Math.sin(bl.yaw);
+      const x0 = bl.originX;
+      const y0 = bl.originY;
+      const z0 = bl.originZ;
+      const x1 = x0 + dirX * bl.length;
+      const z1 = z0 + dirZ * bl.length;
+
+      if (bl.telegraph) {
+        const pulse = 0.52 + 0.48 * Math.sin(state.elapsed * 28);
+        // Thin blazing red telegraph center line + flanking warning rails
+        const offsets = [0, -0.16, 0.16];
+        for (let k = 0; k < offsets.length; k++) {
+          const off = offsets[k];
+          this.lineScratch[0] = x0 + perpX * off;
+          this.lineScratch[1] = y0;
+          this.lineScratch[2] = z0 + perpZ * off;
+          this.lineScratch[3] = x1 + perpX * off;
+          this.lineScratch[4] = y0;
+          this.lineScratch[5] = z1 + perpZ * off;
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, k === 0 ? 0.16 : 0.35, 0.14);
+          gl.uniform1f(this.creaseU.uAlpha, k === 0 ? 0.95 * pulse : 0.45 * pulse);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+        }
+      } else {
+        // Multi-strand blazing active laser beam core + crackling outer strands + tip impact ring
+        const strandSpecs: Array<{ offH: number; offY: number; rgb: Vec3; alpha: number }> = [
+          { offH: 0, offY: 0, rgb: [1.0, 0.97, 0.85], alpha: 1.0 },
+          { offH: 0.14, offY: 0.08, rgb: [1.0, 0.62, 0.12], alpha: 0.92 },
+          { offH: -0.14, offY: -0.08, rgb: [1.0, 0.62, 0.12], alpha: 0.92 },
+          { offH: 0.22, offY: -0.12, rgb: [1.0, 0.2, 0.16], alpha: 0.85 },
+          { offH: -0.22, offY: 0.12, rgb: [1.0, 0.2, 0.16], alpha: 0.85 },
+        ];
+        for (let sIdx = 0; sIdx < strandSpecs.length; sIdx++) {
+          const sp = strandSpecs[sIdx];
+          const jitter = sIdx === 0 ? 0 : Math.sin(state.elapsed * 45 + sIdx * 2.1) * 0.06;
+          const oh = sp.offH + jitter;
+          const oy = sp.offY - jitter * 0.7;
+          this.lineScratch[0] = x0 + perpX * oh;
+          this.lineScratch[1] = y0 + oy;
+          this.lineScratch[2] = z0 + perpZ * oh;
+          this.lineScratch[3] = x1 + perpX * oh;
+          this.lineScratch[4] = y0 + oy;
+          this.lineScratch[5] = z1 + perpZ * oh;
+          gl.uniform3fv(this.creaseU.uInkColor, sp.rgb);
+          gl.uniform1f(this.creaseU.uAlpha, sp.alpha);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+        }
+
+        // Blazing impact spark halo at the laser tip
+        const tipR = 0.65 + 0.28 * Math.sin(state.elapsed * 34);
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2;
+          this.ringVerts[i * 3] = x1 + Math.cos(a) * tipR;
+          this.ringVerts[i * 3 + 1] = y0 + Math.sin(a) * tipR * 0.55;
+          this.ringVerts[i * 3 + 2] = z1 + Math.sin(a) * tipR;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.75, 0.18);
+        gl.uniform1f(this.creaseU.uAlpha, 0.9);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b4. VEX Phase Hunt Spinning Cyan-Gold 3D Target-Lock Halo Rings around Every Live Enemy Head
+    if (state.timeWarpAlpha > 0.02) {
+      const twA = Math.min(1, state.timeWarpAlpha);
+      for (const e of state.enemies) {
+        if (e.dead) continue;
+        const bob =
+          e.kind === 'drone'
+            ? Math.sin(state.elapsed * 6.5 + e.bobPhase) * 0.12
+            : e.kind === 'goblin'
+              ? Math.abs(Math.sin(state.elapsed * 11.5 + e.bobPhase)) * 0.08
+              : e.kind === 'weaver'
+                ? Math.sin(state.elapsed * 3.8 + e.bobPhase) * 0.14
+                : e.kind === 'archon'
+                  ? Math.sin(state.elapsed * 2.6 + e.bobPhase) * 0.22
+                  : 0;
+        const hx = e.x;
+        const hy = e.y + e.headOffsetY + bob;
+        const hz = e.z;
+
+        // Billboard cyan sniper target ring facing camera
+        const rInner = e.headRadius * 1.48;
+        const spinA = state.elapsed * 2.8 + e.id * 0.6;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2 + spinA;
+          const ca = Math.cos(a) * rInner;
+          const sa = Math.sin(a) * rInner;
+          this.ringVerts[i * 3] = hx + right[0] * ca + up[0] * sa;
+          this.ringVerts[i * 3 + 1] = hy + right[1] * ca + up[1] * sa;
+          this.ringVerts[i * 3 + 2] = hz + right[2] * ca + up[2] * sa;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 0.0, 0.92, 1.0);
+        gl.uniform1f(this.creaseU.uAlpha, 0.92 * twA);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+        // Counter-spinning golden 3D equatorial lock halo
+        const rOuter = e.headRadius * 1.85;
+        const spinB = -state.elapsed * 3.4 + e.id;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2 + spinB;
+          const ca = Math.cos(a) * rOuter;
+          const sa = Math.sin(a) * rOuter;
+          this.ringVerts[i * 3] = hx + ca;
+          this.ringVerts[i * 3 + 1] = hy + Math.sin(a * 2 + spinA) * e.headRadius * 0.22;
+          this.ringVerts[i * 3 + 2] = hz + sa;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.82, 0.14);
+        gl.uniform1f(this.creaseU.uAlpha, 0.78 * twA);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b4b. V7 Elite Affix Pulsing 3D Ground Aura Rings beneath Elite Enemies
+    for (const e of state.enemies) {
+      if (e.dead || !e.eliteAffix) continue;
+      const affixRgb = ELITE_AFFIX_META[e.eliteAffix].rgb;
+      const pulse = 0.94 + 0.1 * Math.sin(state.elapsed * 6.8 + e.id * 1.3);
+      const outerR = (e.bodyRadius + 0.38) * pulse;
+      const innerR = outerR * 0.74;
+      const baseY = e.y + 0.12;
+      const spin = state.elapsed * 2.2 + e.id;
+
+      // Outer pulsing elite affix boundary halo
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + spin;
+        this.ringVerts[i * 3] = e.x + Math.cos(a) * outerR;
+        this.ringVerts[i * 3 + 1] = baseY;
+        this.ringVerts[i * 3 + 2] = e.z + Math.sin(a) * outerR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, affixRgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.92);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Counter-rotating elevated wave aura ring
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - spin * 1.4;
+        this.ringVerts[i * 3] = e.x + Math.cos(a) * innerR;
+        this.ringVerts[i * 3 + 1] = baseY + 0.12 + Math.sin(a * 4 + state.elapsed * 8) * 0.05;
+        this.ringVerts[i * 3 + 2] = e.z + Math.sin(a) * innerR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, affixRgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.68);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
+    // 4b5. Stalker 3D Crimson Sniper Laser Sight & Weaver 3D Violet Shield Tether Beams
+    for (const e of state.enemies) {
+      if (e.dead) continue;
+      if (e.kind === 'stalker' && e.state === 'telegraph' && e.sniperAimPos) {
+        const pulse = 0.58 + 0.42 * Math.sin(state.elapsed * 34);
+        const sx = e.x + Math.sin(e.yaw) * 0.42;
+        const sy = e.y + 1.54;
+        const sz = e.z + Math.cos(e.yaw) * 0.42;
+        const [tx, ty, tz] = e.sniperAimPos;
+        this.lineScratch[0] = sx;
+        this.lineScratch[1] = sy;
+        this.lineScratch[2] = sz;
+        this.lineScratch[3] = tx;
+        this.lineScratch[4] = ty;
+        this.lineScratch[5] = tz;
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.12, 0.32);
+        gl.uniform1f(this.creaseU.uAlpha, 0.96 * pulse);
+        this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+
+        // Inner bright white-pink sniper glint core
+        this.lineScratch[1] = sy + 0.025;
+        this.lineScratch[4] = ty + 0.025;
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.72, 0.82);
+        gl.uniform1f(this.creaseU.uAlpha, 0.7 * pulse);
+        this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+      } else if (e.kind === 'weaver' && e.buffLinkTargetIds && e.buffLinkTargetIds.length > 0) {
+        const wx = e.x;
+        const wy = e.y + 1.38 + Math.sin(state.elapsed * 3.8 + e.bobPhase) * 0.14;
+        const wz = e.z;
+        const segs = 12;
+        for (const tid of e.buffLinkTargetIds) {
+          const ally = state.enemies.find((a) => a.id === tid && !a.dead);
+          if (!ally) continue;
+          const ax = ally.x;
+          const ay = ally.y + ally.bodyHeight * 0.6;
+          const az = ally.z;
+          const dx = ax - wx;
+          const dy = ay - wy;
+          const dz = az - wz;
+          const horizLen = Math.max(0.01, Math.hypot(dx, dz));
+          const perpX = -dz / horizLen;
+          const perpZ = dx / horizLen;
+
+          // Center magenta link line
+          this.lineScratch[0] = wx;
+          this.lineScratch[1] = wy;
+          this.lineScratch[2] = wz;
+          this.lineScratch[3] = ax;
+          this.lineScratch[4] = ay;
+          this.lineScratch[5] = az;
+          gl.uniform3f(this.creaseU.uInkColor, 0.88, 0.42, 1.0);
+          gl.uniform1f(this.creaseU.uAlpha, 0.9);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+
+          // Swirling violet energy tether ribbon
+          for (let i = 0; i <= segs; i++) {
+            const t = i / segs;
+            const env = Math.sin(t * Math.PI);
+            const wave = t * 12.0 - state.elapsed * 8.5 + tid;
+            const amp = 0.22 * env;
+            this.lineScratch[i * 3] = wx + dx * t + perpX * Math.cos(wave) * amp;
+            this.lineScratch[i * 3 + 1] = wy + dy * t + Math.sin(wave) * amp;
+            this.lineScratch[i * 3 + 2] = wz + dz * t + perpZ * Math.cos(wave) * amp;
+          }
+          gl.uniform3f(this.creaseU.uInkColor, 0.62, 0.26, 1.0);
+          gl.uniform1f(this.creaseU.uAlpha, 0.78);
+          this.drawStreamLineVerts(gl.LINE_STRIP, this.lineScratch, segs + 1);
+        }
+      }
+    }
+
+    // 4b6. Crimson Archon Meteor Strike Telegraph Danger Rings (outer + shrinking countdown ring + descent rail)
+    for (const ms of state.meteorStrikes) {
+      if (ms.detonated || ms.telegraphTimer <= 0) continue;
+      const frac = 1 - Math.max(0, Math.min(1, ms.telegraphTimer / Math.max(0.05, ms.maxTelegraph)));
+      const yRing = ms.y + 0.14;
+
+      // Outer danger boundary ring
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2;
+        this.ringVerts[i * 3] = ms.x + Math.cos(a) * ms.radius;
+        this.ringVerts[i * 3 + 1] = yRing;
+        this.ringVerts[i * 3 + 2] = ms.z + Math.sin(a) * ms.radius;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.16, 0.16);
+      gl.uniform1f(this.creaseU.uAlpha, 0.94);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Shrinking golden-crimson countdown inner ring
+      const innerR = Math.max(0.24, lerp(ms.radius, 0.24, frac));
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 3.0;
+        this.ringVerts[i * 3] = ms.x + Math.cos(a) * innerR;
+        this.ringVerts[i * 3 + 1] = yRing + 0.05;
+        this.ringVerts[i * 3 + 2] = ms.z + Math.sin(a) * innerR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.72, 0.14);
+      gl.uniform1f(this.creaseU.uAlpha, 0.96);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Vertical orbital targeting drop beam
+      this.lineScratch[0] = ms.x;
+      this.lineScratch[1] = yRing;
+      this.lineScratch[2] = ms.z;
+      this.lineScratch[3] = ms.x;
+      this.lineScratch[4] = yRing + 26;
+      this.lineScratch[5] = ms.z;
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.22, 0.18);
+      gl.uniform1f(this.creaseU.uAlpha, 0.4 + 0.45 * frac);
+      this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+    }
+
+    // 4b7. Singularity 3D Orthogonal Spinning Purple/Cyan Accretion Rings
+    for (const sg of state.singularities) {
+      const lifeT = Math.max(0, Math.min(1, sg.life / Math.max(0.05, sg.maxLife)));
+      const spin = state.elapsed * 4.8 + sg.id * 1.4;
+      const ringSpecs: Array<{ r: number; axis: 0 | 1 | 2; rgb: Vec3 }> = [
+        { r: 1.45, axis: 0, rgb: [0.76, 0.34, 1.0] },
+        { r: 1.75, axis: 1, rgb: [0.0, 0.88, 1.0] },
+        { r: 1.25, axis: 2, rgb: [0.92, 0.56, 1.0] },
+      ];
+      for (const rs of ringSpecs) {
+        const tilt = spin * (rs.axis === 1 ? -1.1 : 1.0);
+        const ct = Math.cos(tilt);
+        const st = Math.sin(tilt);
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2;
+          const ca = Math.cos(a) * rs.r;
+          const sa = Math.sin(a) * rs.r;
+          let lx = 0;
+          let ly = 0;
+          let lz = 0;
+          if (rs.axis === 0) {
+            lx = ca;
+            ly = sa * st;
+            lz = sa * ct;
+          } else if (rs.axis === 1) {
+            lx = ca * ct;
+            ly = sa;
+            lz = ca * st;
+          } else {
+            lx = sa * st;
+            ly = ca;
+            lz = sa * ct;
+          }
+          this.ringVerts[i * 3] = sg.x + lx;
+          this.ringVerts[i * 3 + 1] = sg.y + ly;
+          this.ringVerts[i * 3 + 2] = sg.z + lz;
+        }
+        gl.uniform3fv(this.creaseU.uInkColor, rs.rgb);
+        gl.uniform1f(this.creaseU.uAlpha, 0.88 * Math.min(1, lifeT * 2.5));
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+
+      // Contracting gravity pull halo
+      const pullPhase = (state.elapsed * 2.2 + sg.id * 0.37) % 1.0;
+      const pullR = lerp(sg.radius * 0.72, 0.55, pullPhase);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2;
+        this.ringVerts[i * 3] = sg.x + Math.cos(a) * pullR;
+        this.ringVerts[i * 3 + 1] = sg.y;
+        this.ringVerts[i * 3 + 2] = sg.z + Math.sin(a) * pullR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 0.72, 0.32, 1.0);
+      gl.uniform1f(this.creaseU.uAlpha, (1 - pullPhase) * 0.65);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
+    // 4b8. Vault Portal Spinning Additive Portal Vortex Rings (inside XY gate aperture)
+    if (state.vaultPortal && state.vaultPortal.active) {
+      const vp = state.vaultPortal;
+      for (let k = 0; k < 3; k++) {
+        const phase = (state.elapsed * 0.9 + k / 3) % 1.0;
+        const r = lerp(1.65, 0.22, phase);
+        const alpha = (1 - phase) * 0.92;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * (k % 2 === 0 ? 2.4 : -2.8);
+          this.ringVerts[i * 3] = vp.x + Math.cos(a) * r;
+          this.ringVerts[i * 3 + 1] = vp.y + 2.65 + Math.sin(a) * r;
+          this.ringVerts[i * 3 + 2] = vp.z + Math.sin(a * 3 + state.elapsed * 5) * 0.08;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, k === 1 ? 1.0 : 0.0, k === 1 ? 0.8 : 0.92, k === 1 ? 0.14 : 1.0);
+        gl.uniform1f(this.creaseU.uAlpha, alpha);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b9. BL4 Grapple Hook Active Energy Tether Beam (multi-strand cyan-gold line)
+    if (state.grappleBeam && state.grappleBeam.active) {
+      const gb = state.grappleBeam;
+      const gAlpha = Math.max(0.2, Math.min(1, gb.life / Math.max(0.05, gb.maxLife)));
+      const sx = eye[0] + right[0] * 0.34 - up[0] * 0.22 + fwd[0] * 0.52;
+      const sy = eye[1] + right[1] * 0.34 - up[1] * 0.22 + fwd[1] * 0.52;
+      const sz = eye[2] + right[2] * 0.34 - up[2] * 0.22 + fwd[2] * 0.52;
+      const dx = gb.targetX - sx;
+      const dy = gb.targetY - sy;
+      const dz = gb.targetZ - sz;
+
+      // Golden core energy cable
+      this.lineScratch[0] = sx;
+      this.lineScratch[1] = sy;
+      this.lineScratch[2] = sz;
+      this.lineScratch[3] = gb.targetX;
+      this.lineScratch[4] = gb.targetY;
+      this.lineScratch[5] = gb.targetZ;
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.86, 0.22);
+      gl.uniform1f(this.creaseU.uAlpha, gAlpha);
+      this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+
+      // Twin helical cyan tether energy coils
+      const segs = 14;
+      for (let strand = 0; strand < 2; strand++) {
+        const pOff = strand * Math.PI;
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const env = Math.sin(t * Math.PI);
+          const w = t * 18.0 - state.elapsed * 20.0 + pOff;
+          const amp = 0.12 * env;
+          this.lineScratch[i * 3] = sx + dx * t + right[0] * Math.cos(w) * amp + up[0] * Math.sin(w) * amp;
+          this.lineScratch[i * 3 + 1] = sy + dy * t + right[1] * Math.cos(w) * amp + up[1] * Math.sin(w) * amp;
+          this.lineScratch[i * 3 + 2] = sz + dz * t + right[2] * Math.cos(w) * amp + up[2] * Math.sin(w) * amp;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 0.0, 0.92, 1.0);
+        gl.uniform1f(this.creaseU.uAlpha, gAlpha * 0.9);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.lineScratch, segs + 1);
+      }
+    }
+
+    // 4b10. V9 Vault Coins Glowing Mid-Air Target Halo Rings (camera-facing for instant readability!)
+    for (const vc of state.vaultCoins) {
+      const pulse = 0.56 + 0.08 * Math.sin(state.elapsed * 24 + vc.id);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 5.2;
+        const ca = Math.cos(a) * pulse;
+        const sa = Math.sin(a) * pulse;
+        this.ringVerts[i * 3] = vc.x + right[0] * ca + up[0] * sa;
+        this.ringVerts[i * 3 + 1] = vc.y + right[1] * ca + up[1] * sa;
+        this.ringVerts[i * 3 + 2] = vc.z + right[2] * ca + up[2] * sa;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.84, 0.12);
+      gl.uniform1f(this.creaseU.uAlpha, 0.95);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      const innerR = 0.39;
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 7.5;
+        const ca = Math.cos(a) * innerR;
+        const sa = Math.sin(a) * innerR;
+        this.ringVerts[i * 3] = vc.x + right[0] * ca + up[0] * sa;
+        this.ringVerts[i * 3 + 1] = vc.y + right[1] * ca + up[1] * sa;
+        this.ringVerts[i * 3 + 2] = vc.z + right[2] * ca + up[2] * sa;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.97, 0.72);
+      gl.uniform1f(this.creaseU.uAlpha, 0.85);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
+    // 4b11. V9 Parried Projectiles & Micro-Missiles Glowing Trail Rings & Wake Streaks
+    for (const pp of state.parriedProjectiles) {
+      const spd = Math.max(0.01, Math.hypot(pp.vx, pp.vy, pp.vz));
+      const nx = pp.vx / spd;
+      const ny = pp.vy / spd;
+      const nz = pp.vz / spd;
+      // Glowing camera-facing golden-crimson shock halo
+      const rHalo = 0.56 + 0.1 * Math.sin(state.elapsed * 38 + pp.id);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 9;
+        const ca = Math.cos(a) * rHalo;
+        const sa = Math.sin(a) * rHalo;
+        this.ringVerts[i * 3] = pp.x + right[0] * ca + up[0] * sa;
+        this.ringVerts[i * 3 + 1] = pp.y + right[1] * ca + up[1] * sa;
+        this.ringVerts[i * 3 + 2] = pp.z + right[2] * ca + up[2] * sa;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, pp.rgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.95);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Trailing velocity shock ring & blazing wake streak behind rocket
+      const tx = pp.x - nx * 0.75;
+      const ty = pp.y - ny * 0.75;
+      const tz = pp.z - nz * 0.75;
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 11;
+        const ca = Math.cos(a) * 0.34;
+        const sa = Math.sin(a) * 0.34;
+        this.ringVerts[i * 3] = tx + right[0] * ca + up[0] * sa;
+        this.ringVerts[i * 3 + 1] = ty + right[1] * ca + up[1] * sa;
+        this.ringVerts[i * 3 + 2] = tz + right[2] * ca + up[2] * sa;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.92, 0.42);
+      gl.uniform1f(this.creaseU.uAlpha, 0.82);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      this.lineScratch[0] = pp.x;
+      this.lineScratch[1] = pp.y;
+      this.lineScratch[2] = pp.z;
+      this.lineScratch[3] = pp.x - nx * 2.4;
+      this.lineScratch[4] = pp.y - ny * 2.4;
+      this.lineScratch[5] = pp.z - nz * 2.4;
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.88, 0.3);
+      gl.uniform1f(this.creaseU.uAlpha, 0.92);
+      this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+    }
+
+    for (const mm of state.microMissiles) {
+      const spd = Math.max(0.01, Math.hypot(mm.vx, mm.vy, mm.vz));
+      const nx = mm.vx / spd;
+      const ny = mm.vy / spd;
+      const nz = mm.vz / spd;
+      const rHalo = 0.29 + 0.05 * Math.sin(state.elapsed * 30 + mm.id);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 8;
+        const ca = Math.cos(a) * rHalo;
+        const sa = Math.sin(a) * rHalo;
+        this.ringVerts[i * 3] = mm.x - nx * 0.3 + right[0] * ca + up[0] * sa;
+        this.ringVerts[i * 3 + 1] = mm.y - ny * 0.3 + right[1] * ca + up[1] * sa;
+        this.ringVerts[i * 3 + 2] = mm.z - nz * 0.3 + right[2] * ca + up[2] * sa;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, mm.rgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.88);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      this.lineScratch[0] = mm.x;
+      this.lineScratch[1] = mm.y;
+      this.lineScratch[2] = mm.z;
+      this.lineScratch[3] = mm.x - nx * 1.35;
+      this.lineScratch[4] = mm.y - ny * 1.35;
+      this.lineScratch[5] = mm.z - nz * 1.35;
+      gl.uniform3fv(this.creaseU.uInkColor, mm.rgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.82);
+      this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+    }
+
+    // 4b12. V9 Rift Pylons Ground Aura Rings & Rising Rift Energy Pulse Rings
+    for (const py of state.riftPylons) {
+      if (!py.active || py.hp <= 0) continue;
+      const baseR = Math.max(1.25, py.radius + 0.72) + 0.14 * Math.sin(state.elapsed * 5.2 + py.id);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 1.6;
+        this.ringVerts[i * 3] = py.x + Math.cos(a) * baseR;
+        this.ringVerts[i * 3 + 1] = py.y + 0.12;
+        this.ringVerts[i * 3 + 2] = py.z + Math.sin(a) * baseR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 0.78, 0.38, 1.0);
+      gl.uniform1f(this.creaseU.uAlpha, 0.92);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      const climbPhase = (state.elapsed * 0.85 + py.id * 0.33) % 1.0;
+      const climbR = lerp(baseR * 0.92, 0.42, climbPhase);
+      const climbY = py.y + 0.35 + climbPhase * Math.max(3.6, py.height);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 3.0;
+        this.ringVerts[i * 3] = py.x + Math.cos(a) * climbR;
+        this.ringVerts[i * 3 + 1] = climbY;
+        this.ringVerts[i * 3 + 2] = py.z + Math.sin(a) * climbR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 0.0, 0.9, 1.0);
+      gl.uniform1f(this.creaseU.uAlpha, (1 - climbPhase) * 0.85);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
+    // 4b13. V9 Vault Beacon Pulsing 5.5m Capture Zone Ring & Inner Progress Fill Ring
+    if (state.vaultBeacon && state.vaultBeacon.active) {
+      const vb = state.vaultBeacon;
+      const progFrac = Math.max(0, Math.min(1, vb.progress / 100));
+      const zoneY = vb.y + 0.14;
+      const zoneRgb: Vec3 = vb.inside ? [0.06, 0.94, 1.0] : [1.0, 0.78, 0.12];
+      const pulseR = vb.radius + 0.12 * Math.sin(state.elapsed * (vb.inside ? 9.0 : 4.2));
+
+      // Outer 5.5m ground capture zone ring
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 0.65;
+        this.ringVerts[i * 3] = vb.x + Math.cos(a) * pulseR;
+        this.ringVerts[i * 3 + 1] = zoneY;
+        this.ringVerts[i * 3 + 2] = vb.z + Math.sin(a) * pulseR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, zoneRgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.96);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Elevated wave boundary halo
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 1.1;
+        this.ringVerts[i * 3] = vb.x + Math.cos(a) * vb.radius;
+        this.ringVerts[i * 3 + 1] = zoneY + 0.26 + Math.sin(a * 6 + state.elapsed * 5) * 0.07;
+        this.ringVerts[i * 3 + 2] = vb.z + Math.sin(a) * vb.radius;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.86, 0.24);
+      gl.uniform1f(this.creaseU.uAlpha, vb.inside ? 0.88 : 0.62);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Inner expanding progress fill ring (radius scales linearly with progress / 100)
+      const fillR = lerp(0.45, vb.radius * 0.96, progFrac);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 2.2;
+        this.ringVerts[i * 3] = vb.x + Math.cos(a) * fillR;
+        this.ringVerts[i * 3 + 1] = zoneY + 0.06;
+        this.ringVerts[i * 3 + 2] = vb.z + Math.sin(a) * fillR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, vb.inside ? [1.0, 0.92, 0.36] : [0.06, 0.92, 1.0]);
+      gl.uniform1f(this.creaseU.uAlpha, 0.92);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Active charge sweep pulse ring when player stands inside
+      if (vb.inside) {
+        const sweepT = (state.elapsed * 1.55) % 1.0;
+        const sweepR = lerp(0.6, vb.radius, sweepT);
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2;
+          this.ringVerts[i * 3] = vb.x + Math.cos(a) * sweepR;
+          this.ringVerts[i * 3 + 1] = zoneY + 0.12 + sweepT * 0.65;
+          this.ringVerts[i * 3 + 2] = vb.z + Math.sin(a) * sweepR;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 0.14, 0.96, 1.0);
+        gl.uniform1f(this.creaseU.uAlpha, (1 - sweepT) * 0.85);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b14. V9 Vault Shrine Rotating Vertical Rune Rings & Ground Aura (dimmed when used)
+    if (state.vaultShrine) {
+      const sh = state.vaultShrine;
+      const shMeta = SHRINE_META[sh.kind];
+      const dim = sh.used ? 0.22 : 1.0;
+      const spinSpeed = sh.used ? 0.35 : 1.65;
+      const cyShrine = sh.y + 1.95;
+
+      // Ground altar rune circle
+      const gR = 1.48 + (sh.used ? 0 : 0.1 * Math.sin(state.elapsed * 4.5));
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * spinSpeed * 0.5;
+        this.ringVerts[i * 3] = sh.x + Math.cos(a) * gR;
+        this.ringVerts[i * 3 + 1] = sh.y + 0.12;
+        this.ringVerts[i * 3 + 2] = sh.z + Math.sin(a) * gR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, shMeta.rgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.88 * dim);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Twin counter-rotating vertical rune rings framing the shrine monolith
+      for (let k = 0; k < 2; k++) {
+        const yawR = state.elapsed * spinSpeed * (k === 0 ? 1.0 : -1.35) + k * Math.PI * 0.5;
+        const cyaw = Math.cos(yawR);
+        const syaw = Math.sin(yawR);
+        const rVert = k === 0 ? 1.18 : 0.96;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2;
+          const ca = Math.cos(a) * rVert;
+          const sa = Math.sin(a) * rVert;
+          this.ringVerts[i * 3] = sh.x + ca * cyaw;
+          this.ringVerts[i * 3 + 1] = cyShrine + sa;
+          this.ringVerts[i * 3 + 2] = sh.z + ca * syaw;
+        }
+        gl.uniform3fv(this.creaseU.uInkColor, k === 0 ? shMeta.rgb : [1.0, 0.84, 0.22]);
+        gl.uniform1f(this.creaseU.uAlpha, (k === 0 ? 0.9 : 0.68) * dim);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b15. V9 Elemental Hazard Pools (concentric pulsing ground circles at pool.y + 0.08)
+    for (const pool of state.hazardPools) {
+      if (pool.life <= 0) continue;
+      const fade = Math.min(1, pool.life / 0.65);
+      const yPool = pool.y + 0.08;
+      const outerPulse = pool.radius * (0.96 + 0.05 * Math.sin(state.elapsed * 7.5 + pool.id));
+
+      // Outer perimeter circle
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 1.1;
+        this.ringVerts[i * 3] = pool.x + Math.cos(a) * outerPulse;
+        this.ringVerts[i * 3 + 1] = yPool;
+        this.ringVerts[i * 3 + 2] = pool.z + Math.sin(a) * outerPulse;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, pool.rgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.92 * fade);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Mid concentric hazard ring
+      const midR = pool.radius * 0.66;
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 1.8;
+        this.ringVerts[i * 3] = pool.x + Math.cos(a) * midR;
+        this.ringVerts[i * 3 + 1] = yPool + 0.03;
+        this.ringVerts[i * 3 + 2] = pool.z + Math.sin(a) * midR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, pool.rgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.68 * fade);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Expanding bubbling inner elemental ripple
+      const ripT = (state.elapsed * 1.45 + pool.id * 0.37) % 1.0;
+      const ripR = lerp(0.25, pool.radius * 0.94, ripT);
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2;
+        this.ringVerts[i * 3] = pool.x + Math.cos(a) * ripR;
+        this.ringVerts[i * 3 + 1] = yPool + 0.05 + ripT * 0.14;
+        this.ringVerts[i * 3 + 2] = pool.z + Math.sin(a) * ripR;
+      }
+      gl.uniform3f(
+        this.creaseU.uInkColor,
+        lerp(pool.rgb[0], 1.0, 0.45),
+        lerp(pool.rgb[1], 1.0, 0.45),
+        lerp(pool.rgb[2], 1.0, 0.45)
+      );
+      gl.uniform1f(this.creaseU.uAlpha, (1 - ripT) * 0.78 * fade);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
+    // 4b16. V10/V11.2 Objective Node Golden/Cyan/Emerald Aura Rings (extract-pod, finish-gate, sky-core, train-engine, checkpoint)
+    for (const node of state.objectiveNodes) {
+      if (!node.active && node.kind !== 'checkpoint') continue;
+      if (node.completed && node.kind !== 'checkpoint') continue;
+      if (node.kind !== 'checkpoint' && node.maxHp > 0 && node.hp <= 0) continue;
+
+      const finishUnlocked = node.kind === 'finish-gate' && state.speedrunTargetsLeft === 0;
+      const baseR =
+        node.kind === 'checkpoint'
+          ? 2.15 + 0.14 * Math.sin(state.elapsed * 5.8)
+          : node.kind === 'extract-pod' || node.kind === 'finish-gate'
+            ? 2.85 + 0.18 * Math.sin(state.elapsed * 6.5)
+            : Math.max(1.5, node.radius + 0.6) + 0.14 * Math.sin(state.elapsed * 5.2);
+      const ringRgb: Vec3 =
+        node.kind === 'checkpoint'
+          ? node.completed
+            ? [0.14, 1.0, 0.58]
+            : [0.0, 0.9, 1.0]
+          : node.kind === 'extract-pod'
+            ? [1.0, 0.84, 0.16]
+            : node.kind === 'finish-gate'
+              ? finishUnlocked
+                ? [1.0, 0.84, 0.14]
+                : [0.62, 0.44, 1.0]
+              : node.kind === 'sky-core'
+                ? [0.0, 0.92, 1.0]
+                : [1.0, 0.38, 0.14];
+
+      // Primary ground aura ring
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 1.8;
+        this.ringVerts[i * 3] = node.x + Math.cos(a) * baseR;
+        this.ringVerts[i * 3 + 1] = node.y + 0.14;
+        this.ringVerts[i * 3 + 2] = node.z + Math.sin(a) * baseR;
+      }
+      gl.uniform3fv(this.creaseU.uInkColor, ringRgb);
+      gl.uniform1f(this.creaseU.uAlpha, 0.94);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Rising golden/accent energy halo rings for extract-pod, finish-gate & activated checkpoints
+      if (node.kind === 'extract-pod' || node.kind === 'finish-gate' || (node.kind === 'checkpoint' && node.completed)) {
+        for (let k = 0; k < 2; k++) {
+          const riseT = (state.elapsed * 0.95 + k * 0.5) % 1.0;
+          const rr = lerp(baseR * 0.95, 1.25, riseT);
+          const ry = node.y + 0.25 + riseT * (node.kind === 'checkpoint' ? 2.2 : 3.8);
+          for (let i = 0; i <= RING_SEGS; i++) {
+            const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 2.4;
+            this.ringVerts[i * 3] = node.x + Math.cos(a) * rr;
+            this.ringVerts[i * 3 + 1] = ry;
+            this.ringVerts[i * 3 + 2] = node.z + Math.sin(a) * rr;
+          }
+          gl.uniform3fv(
+            this.creaseU.uInkColor,
+            node.kind === 'checkpoint'
+              ? [0.14, 1.0, 0.58]
+              : k === 0
+                ? [1.0, 0.86, 0.18]
+                : node.kind === 'extract-pod'
+                  ? [0.14, 1.0, 0.58]
+                  : finishUnlocked
+                    ? [0.0, 0.94, 1.0]
+                    : [0.68, 0.48, 1.0]
+          );
+          gl.uniform1f(
+            this.creaseU.uAlpha,
+            (1 - riseT) * (node.kind === 'checkpoint' ? 0.72 : finishUnlocked || node.kind === 'extract-pod' ? 0.95 : 0.55)
+          );
+          this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+        }
+      } else {
+        const climbT = (state.elapsed * 1.1 + node.x * 0.1) % 1.0;
+        const cr = lerp(baseR * 0.92, 0.55, climbT);
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 3.2;
+          this.ringVerts[i * 3] = node.x + Math.cos(a) * cr;
+          this.ringVerts[i * 3 + 1] = node.y + 0.4 + climbT * Math.max(3.2, node.height);
+          this.ringVerts[i * 3 + 2] = node.z + Math.sin(a) * cr;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.84, 0.18);
+        gl.uniform1f(this.creaseU.uAlpha, (1 - climbT) * 0.84);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4b17. V10 Train & Foundry Horizontal Laser Gate Beams (slide underneath y < yLow!)
+    for (const lg of state.trainLasers) {
+      if (!lg.active) continue;
+      if (lg.beamOn) {
+        const beamCount = 4;
+        const pulse = 0.82 + 0.18 * Math.sin(state.elapsed * 42);
+        for (let b = 0; b < beamCount; b++) {
+          const frac = beamCount > 1 ? b / (beamCount - 1) : 0.5;
+          const by = lerp(lg.yLow, lg.yHigh, frac);
+          // Outer blazing crimson horizontal laser beam
+          this.lineScratch[0] = lg.minX;
+          this.lineScratch[1] = by;
+          this.lineScratch[2] = lg.z;
+          this.lineScratch[3] = lg.maxX;
+          this.lineScratch[4] = by;
+          this.lineScratch[5] = lg.z;
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.14, 0.16);
+          gl.uniform1f(this.creaseU.uAlpha, 0.98 * pulse);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+
+          // Offset hot white-pink inner plasma core strand
+          this.lineScratch[1] = by + 0.035;
+          this.lineScratch[4] = by + 0.035;
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.78, 0.72);
+          gl.uniform1f(this.creaseU.uAlpha, 0.85 * pulse);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+
+          // Lower duplicate glow strand for crisp volumetric readability
+          this.lineScratch[1] = by - 0.035;
+          this.lineScratch[4] = by - 0.035;
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.28, 0.14);
+          gl.uniform1f(this.creaseU.uAlpha, 0.74 * pulse);
+          this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+        }
+        // Emitter spark rings at both wall mounts
+        const midY = (lg.yLow + lg.yHigh) * 0.5;
+        for (const ex of [lg.minX, lg.maxX]) {
+          for (let i = 0; i <= RING_SEGS; i++) {
+            const a = (i / RING_SEGS) * Math.PI * 2;
+            this.ringVerts[i * 3] = ex;
+            this.ringVerts[i * 3 + 1] = midY + Math.cos(a) * 0.42;
+            this.ringVerts[i * 3 + 2] = lg.z + Math.sin(a) * 0.42;
+          }
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.42, 0.22);
+          gl.uniform1f(this.creaseU.uAlpha, 0.88);
+          this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+        }
+      } else {
+        // Off-cycle: dim pulsing emitter rings + subtle preview threshold warning line
+        const dimPulse = 0.28 + 0.22 * Math.sin(state.elapsed * 12);
+        const midY = (lg.yLow + lg.yHigh) * 0.5;
+        for (const ex of [lg.minX, lg.maxX]) {
+          for (let i = 0; i <= RING_SEGS; i++) {
+            const a = (i / RING_SEGS) * Math.PI * 2;
+            this.ringVerts[i * 3] = ex;
+            this.ringVerts[i * 3 + 1] = midY + Math.cos(a) * 0.26;
+            this.ringVerts[i * 3 + 2] = lg.z + Math.sin(a) * 0.26;
+          }
+          gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.24, 0.22);
+          gl.uniform1f(this.creaseU.uAlpha, dimPulse);
+          this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+        }
+        this.lineScratch[0] = lg.minX;
+        this.lineScratch[1] = lg.yLow;
+        this.lineScratch[2] = lg.z;
+        this.lineScratch[3] = lg.maxX;
+        this.lineScratch[4] = lg.yLow;
+        this.lineScratch[5] = lg.z;
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.36, 0.26);
+        gl.uniform1f(this.creaseU.uAlpha, dimPulse * 0.6);
+        this.drawStreamLineVerts(gl.LINES, this.lineScratch, 2);
+      }
+    }
+
+    // 4b18. V10/V11.2 Train Routes Endless Twin Steel/Maglev Rails & 32 Rushing Crossties (batched into 3 stream draws!)
+    if (isTrainArenaId(state.arenaId)) {
+      const isOrbital = state.arenaId === 'train-orbital';
+      const isFoundry = state.arenaId === 'train-foundry';
+      const railY = isOrbital ? -2.2 : -2.44;
+      // Primary twin gleaming steel / maglev rail tracks (1 batched draw)
+      const ls = this.lineScratch;
+      ls[0] = -3.8; ls[1] = railY; ls[2] = -165;
+      ls[3] = -3.8; ls[4] = railY; ls[5] = 65;
+      ls[6] = 3.8; ls[7] = railY; ls[8] = -165;
+      ls[9] = 3.8; ls[10] = railY; ls[11] = 65;
+      if (isOrbital) {
+        gl.uniform3f(this.creaseU.uInkColor, 0.0, 0.92, 1.0);
+      } else if (isFoundry) {
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.42, 0.16);
+      } else {
+        gl.uniform3f(this.creaseU.uInkColor, 0.92, 0.86, 0.72);
+      }
+      gl.uniform1f(this.creaseU.uAlpha, 0.92);
+      this.drawStreamLineVerts(gl.LINES, ls, 4);
+
+      // Twin hot friction spark / maglev flux rail edge strands (1 batched draw)
+      ls[0] = -3.66; ls[1] = railY + 0.04; ls[2] = -165;
+      ls[3] = -3.66; ls[4] = railY + 0.04; ls[5] = 65;
+      ls[6] = 3.66; ls[7] = railY + 0.04; ls[8] = -165;
+      ls[9] = 3.66; ls[10] = railY + 0.04; ls[11] = 65;
+      if (isOrbital) {
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.28, 0.72);
+      } else if (isFoundry) {
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.72, 0.16);
+      } else {
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.62, 0.18);
+      }
+      gl.uniform1f(this.creaseU.uAlpha, 0.68);
+      this.drawStreamLineVerts(gl.LINES, ls, 4);
+
+      // All 32 rushing crossties / maglev energy pulse bars packed into 1 single batched gl.LINES draw call!
+      const tieSpan = 200;
+      const tieMin = -150;
+      const tieCount = 32;
+      let tiePtr = 0;
+      for (let t = 0; t < tieCount; t++) {
+        const tz = tieMin + ((((t * (tieSpan / tieCount) + state.trainScrollDist) % tieSpan) + tieSpan) % tieSpan);
+        ls[tiePtr++] = -4.65;
+        ls[tiePtr++] = railY - 0.08;
+        ls[tiePtr++] = tz;
+        ls[tiePtr++] = 4.65;
+        ls[tiePtr++] = railY - 0.08;
+        ls[tiePtr++] = tz;
+      }
+      if (isOrbital) {
+        gl.uniform3f(this.creaseU.uInkColor, 0.0, 0.76, 1.0);
+      } else if (isFoundry) {
+        gl.uniform3f(this.creaseU.uInkColor, 0.88, 0.26, 0.14);
+      } else {
+        gl.uniform3f(this.creaseU.uInkColor, 0.76, 0.56, 0.34);
+      }
+      gl.uniform1f(this.creaseU.uAlpha, 0.55);
+      this.drawStreamLineVerts(gl.LINES, ls, tieCount * 2);
+    }
+
+    // 4b. Volumetric Camera-Facing Billboard Bullet Beams & Chain Lightning Ribbons (zero-GC)
+    if (state.tracers.length > 0) {
+      const drawTracerQuad = (
+        x0: number,
+        y0: number,
+        z0: number,
+        x1: number,
+        y1: number,
+        z1: number,
+        sx: number,
+        sy: number,
+        sz: number,
+        halfW: number,
+        r: number,
+        g: number,
+        b: number,
+        alpha: number
+      ) => {
+        const w0 = halfW * 0.45;
+        const w1 = halfW;
+        const ls = this.lineScratch;
+        // Tri 1: p0L, p0R, p1R
+        ls[0] = x0 - sx * w0;
+        ls[1] = y0 - sy * w0;
+        ls[2] = z0 - sz * w0;
+        ls[3] = x0 + sx * w0;
+        ls[4] = y0 + sy * w0;
+        ls[5] = z0 + sz * w0;
+        ls[6] = x1 + sx * w1;
+        ls[7] = y1 + sy * w1;
+        ls[8] = z1 + sz * w1;
+        // Tri 2: p0L, p1R, p1L
+        ls[9] = x0 - sx * w0;
+        ls[10] = y0 - sy * w0;
+        ls[11] = z0 - sz * w0;
+        ls[12] = x1 + sx * w1;
+        ls[13] = y1 + sy * w1;
+        ls[14] = z1 + sz * w1;
+        ls[15] = x1 - sx * w1;
+        ls[16] = y1 - sy * w1;
+        ls[17] = z1 - sz * w1;
+
+        gl.uniform3f(this.creaseU.uInkColor, r, g, b);
+        gl.uniform1f(this.creaseU.uAlpha, alpha);
+        this.drawStreamLineVerts(gl.TRIANGLES, ls, 6);
+      };
+
+      for (const tr of state.tracers) {
+        const lifeT = Math.max(0, Math.min(1, tr.life / Math.max(0.01, tr.maxLife)));
+        const fullDx = tr.x1 - tr.x0;
+        const fullDy = tr.y1 - tr.y0;
+        const fullDz = tr.z1 - tr.z0;
+        if (fullDx * fullDx + fullDy * fullDy + fullDz * fullDz < 0.0004) continue;
+
+        // Short-lived gunfire tracers render as sleek traveling bolts instead of frozen full-length lines
+        const isTravelingBolt = tr.maxLife <= 0.075;
+        const prog = 1 - lifeT;
+        const t0 = isTravelingBolt ? Math.min(0.86, prog * 1.08) : 0;
+        const t1 = isTravelingBolt ? Math.min(1.0, 0.34 + prog * 1.65) : 1;
+        const x0 = tr.x0 + fullDx * t0;
+        const y0 = tr.y0 + fullDy * t0;
+        const z0 = tr.z0 + fullDz * t0;
+        const x1 = tr.x0 + fullDx * t1;
+        const y1 = tr.y0 + fullDy * t1;
+        const z1 = tr.z0 + fullDz * t1;
+
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const dz = z1 - z0;
+        if (dx * dx + dy * dy + dz * dz < 0.0004) continue;
+
+        const mx = (x0 + x1) * 0.5;
+        const my = (y0 + y1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const vx = eye[0] - mx;
+        const vy = eye[1] - my;
+        const vz = eye[2] - mz;
+
+        let sx = dy * vz - dz * vy;
+        let sy = dz * vx - dx * vz;
+        let sz = dx * vy - dy * vx;
+        const sLen = Math.hypot(sx, sy, sz);
+        if (sLen > 1e-4) {
+          sx /= sLen;
+          sy /= sLen;
+          sz /= sLen;
+        } else {
+          sx = right[0];
+          sy = right[1];
+          sz = right[2];
+        }
+
+        // Smooth near-eye attenuation so strafing past a fresh tracer never flashes a fat bar across the camera
+        const tailEyeDist = Math.hypot(x0 - eye[0], y0 - eye[1], z0 - eye[2]);
+        const nearFade = Math.max(0.18, Math.min(1.0, (tailEyeDist - 0.65) / 1.9));
+        const baseW = (tr.width ?? 0.03) * (0.55 + 0.45 * lifeT) * (0.65 + 0.35 * nearFade);
+        const alphaScale = lifeT * nearFade;
+
+        // Layer 1: Crisp outer elemental glow ribbon
+        drawTracerQuad(
+          x0,
+          y0,
+          z0,
+          x1,
+          y1,
+          z1,
+          sx,
+          sy,
+          sz,
+          baseW * 1.45,
+          tr.rgb[0],
+          tr.rgb[1],
+          tr.rgb[2],
+          alphaScale * 0.46
+        );
+        // Layer 2: Bright white-hot plasma core streak
+        drawTracerQuad(
+          x0,
+          y0,
+          z0,
+          x1,
+          y1,
+          z1,
+          sx,
+          sy,
+          sz,
+          baseW * 0.62,
+          lerp(tr.rgb[0], 1.0, 0.78),
+          lerp(tr.rgb[1], 1.0, 0.78),
+          lerp(tr.rgb[2], 1.0, 0.78),
+          alphaScale * 0.9
+        );
+      }
+    }
+
+    // 4c. 3D Shockwave Nova Rings
+    if (state.rings.length > 0) {
+      for (const rg of state.rings) {
+        const t = 1 - Math.max(0, rg.life / Math.max(0.01, rg.maxLife));
+        const r = lerp(0.5, rg.maxRadius, t);
+        const alpha = 1 - t;
+        for (let i = 0; i <= RING_SEGS; i++) {
+          const a = (i / RING_SEGS) * Math.PI * 2;
+          this.ringVerts[i * 3] = rg.x + Math.cos(a) * r;
+          this.ringVerts[i * 3 + 1] = rg.y + 0.15;
+          this.ringVerts[i * 3 + 2] = rg.z + Math.sin(a) * r;
+        }
+        gl.uniform3fv(this.creaseU.uInkColor, rg.rgb);
+        gl.uniform1f(this.creaseU.uAlpha, alpha);
+        this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+      }
+    }
+
+    // 4d. 3D Diamond-Star Spark Particles
+    const pCount = Math.min(state.particles.length, MAX_PARTICLES);
+    if (pCount > 0) {
+      for (let i = 0; i < pCount; i++) {
+        const p = state.particles[i];
+        const o = i * 8;
+        this.particleStaging[o] = p.x;
+        this.particleStaging[o + 1] = p.y;
+        this.particleStaging[o + 2] = p.z;
+        this.particleStaging[o + 3] = p.rgb[0];
+        this.particleStaging[o + 4] = p.rgb[1];
+        this.particleStaging[o + 5] = p.rgb[2];
+        this.particleStaging[o + 6] = p.size;
+        this.particleStaging[o + 7] = Math.max(0, p.life / Math.max(0.01, p.maxLife));
+      }
+      gl.useProgram(this.particleProg);
+      gl.uniformMatrix4fv(this.particleU.uViewProj, false, viewProj);
+      gl.uniform1f(this.particleU.uDpr, Math.min(window.devicePixelRatio || 1, 2));
+      gl.bindVertexArray(this.particleVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, MAX_PARTICLES * 8 * 4, gl.STREAM_DRAW);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.particleStaging.subarray(0, pCount * 8));
+      gl.drawArrays(gl.POINTS, 0, pCount);
+    }
+
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    // =========================================================================
+    // PASS 5: Depth-Cleared 3D First-Person Held ViewModel (4th-Slot Knife OR Gun)
+    // =========================================================================
+    const hideScopedTube =
+      !state.isKnifeActive &&
+      Boolean(state.activeWeapon) &&
+      state.activeWeapon?.optic === 'thermal' &&
+      state.viewModel.adsAlpha > 0.52;
+
+    if (state.phase !== 'title' && state.isKnifeActive) {
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      const vm = state.viewModel;
+      const vmFov = (54 * Math.PI) / 180;
+      const vmProj = mat4Perspective(vmFov, aspect, 0.03, 12);
+      const knifeScale = 0.245;
+
+      const breathX = Math.sin(state.elapsed * 2.1) * 0.005;
+      const breathY = Math.cos(state.elapsed * 4.2) * 0.004;
+      const bobX = Math.cos(vm.walkPhase) * 0.017 * vm.walkSpeedNorm;
+      const bobY = Math.abs(Math.sin(vm.walkPhase)) * 0.018 * vm.walkSpeedNorm;
+
+      let tx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025;
+      let ty =
+        -0.205 +
+        breathY -
+        bobY +
+        vm.swayY * 1.15 -
+        vm.swapDip * 0.32 -
+        vm.slideTilt * 0.05 -
+        vm.crouchAlpha * 0.018;
+      let tz = -0.455 + vm.sprintAlpha * 0.02;
+
+      let rotX = -0.14 - vm.swapDip * 0.95 - vm.sprintAlpha * 0.16;
+      let rotY = 0.28 + vm.swapDip * 1.6 + vm.sprintAlpha * 0.12;
+      let rotZ = 0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06;
+      let flashAmt = vm.swapDip * 0.22;
+
+      // Melee Light Slash / Heavy Stab Animation
+      if (vm.meleeSwingProgress > 0) {
+        const p = vm.meleeSwingProgress;
+        if (vm.meleeSwingHeavy) {
+          if (p < 0.26) {
+            const w = p / 0.26;
+            tx += 0.06 * w;
+            ty -= 0.04 * w;
+            tz += 0.1 * w;
+            rotX += 0.35 * w;
+          } else {
+            const thrust = Math.sin(((p - 0.26) / 0.74) * Math.PI);
+            tx -= 0.2 * thrust;
+            ty += 0.04 * thrust;
+            tz -= 0.3 * thrust;
+            rotX -= 1.25 * thrust;
+            rotY -= 0.32 * thrust;
+            flashAmt = Math.max(flashAmt, thrust * 0.42);
+          }
+        } else {
+          const arc = Math.sin(p * Math.PI);
+          const sweep = Math.sin((p - 0.18) * Math.PI);
+          tx += 0.14 * (1 - p) - 0.52 * arc;
+          ty += 0.09 * Math.sin(p * Math.PI * 2) - 0.05 * arc;
+          tz -= 0.16 * arc;
+          rotX -= 0.55 * arc;
+          rotY += 1.05 * sweep;
+          rotZ += 1.38 * arc;
+          flashAmt = Math.max(flashAmt, arc * 0.3);
+        }
+      }
+
+      // 4 Distinct Signature F-Key Knife Skin Inspect Animations
+      if (vm.inspectProgress > 0 && vm.inspectKind !== 'none' && vm.inspectKind !== 'weapon') {
+        const p = vm.inspectProgress;
+        const envIn = Math.min(1, p / 0.14);
+        const envOut = Math.min(1, (1 - p) / 0.16);
+        const env = Math.sin(envIn * Math.PI * 0.5) * Math.sin(envOut * Math.PI * 0.5);
+
+        if (state.knifeSkin === 'butterfly') {
+          // Balisong twin-axis trick flip + crisp palm showcase freeze
+          tx -= 0.14 * env;
+          ty += 0.09 * env;
+          tz += 0.05 * env;
+          const flipT = Math.min(1, p / 0.68);
+          const settle = p > 0.68 ? Math.sin(((p - 0.68) / 0.32) * Math.PI) : 0;
+          rotZ += flipT * Math.PI * 4 + Math.sin(flipT * Math.PI * 4) * 0.55;
+          rotX += Math.sin(flipT * Math.PI * 3) * 0.95 * env;
+          rotY += (0.55 * env + 0.32 * settle);
+          flashAmt = Math.max(flashAmt, Math.abs(Math.sin(p * Math.PI * 6)) * 0.22);
+        } else if (state.knifeSkin === 'karambit') {
+          // Iconic 720deg+ finger-ring twirl + curved edge highlight sweep
+          tx -= 0.13 * env;
+          ty += 0.08 * env;
+          tz += 0.04 * env;
+          const easeSpin = 1 - Math.pow(1 - p, 2.2);
+          rotX += easeSpin * Math.PI * 6;
+          rotY += 0.38 * env + Math.sin(p * Math.PI * 2) * 0.36 * env;
+          rotZ += Math.sin(p * Math.PI * 2) * 0.34 * env;
+          flashAmt = Math.max(flashAmt, 0.18 * env);
+        } else if (state.knifeSkin === 'katana') {
+          // Reverse-grip horizontal thermal edge showcase pan
+          tx += (-0.17 + Math.sin(p * Math.PI * 1.5) * 0.09) * env;
+          ty += 0.06 * env;
+          tz += 0.04 * env;
+          rotZ += 1.24 * env;
+          rotY += (-0.65 + p * 1.45) * env;
+          rotX += Math.sin(p * Math.PI * 2) * 0.25 * env;
+          flashAmt = Math.max(flashAmt, (0.14 + 0.16 * Math.sin(p * Math.PI * 4)) * env);
+        } else {
+          // Order Phase Blade: zero-G floating levitation spin & phase pulse!
+          tx -= 0.15 * env;
+          ty += (0.11 + Math.sin(p * Math.PI * 5) * 0.025) * env;
+          tz += 0.04 * env;
+          rotY += p * Math.PI * 4;
+          rotZ += Math.sin(p * Math.PI * 2) * 0.38 * env;
+          rotX += Math.sin(p * Math.PI * 3) * 0.28 * env;
+          flashAmt = Math.max(flashAmt, (0.2 + 0.25 * Math.abs(Math.sin(p * Math.PI * 5))) * env);
+        }
+      }
+
+      let km = mat4Translate(tx, ty, tz);
+      km = mat4Multiply(km, mat4RotateY(rotY));
+      km = mat4Multiply(km, mat4RotateX(rotX));
+      km = mat4Multiply(km, mat4RotateZ(rotZ));
+      km = mat4Multiply(km, mat4Scale(knifeScale, knifeScale, knifeScale));
+
+      const skinMeta = KNIFE_SKIN_MAP[state.knifeSkin];
+      const riftA = Math.max(0, Math.min(1, state.riftStormAlpha));
+      const knifeFlash = Math.min(
+        0.85,
+        Math.max(
+          flashAmt,
+          riftA > 0.02
+            ? riftA * (0.28 + 0.18 * Math.sin(state.elapsed * 22)) + state.slashArcFlash * 0.42
+            : 0
+        )
+      );
+      const knifeRim: Vec3 =
+        riftA > 0.02
+          ? [
+              lerp(skinMeta.glowRgb[0], 1.0, riftA * 0.65),
+              lerp(skinMeta.glowRgb[1], 0.26, riftA * 0.35),
+              lerp(skinMeta.glowRgb[2], 0.96, riftA * 0.72),
+            ]
+          : skinMeta.glowRgb;
+      this.drawCelObject({
+        gpu: this.knifeGpus[state.knifeSkin],
+        model: km,
+        viewProj: vmProj,
+        cameraPos: [0, 0, 0],
+        inkRgb,
+        outline: true,
+        outlineWidth: state.linework === 'comic' ? 0.0044 : 0.0022,
+        outlineDistFactor: 1.0,
+        outlineMinClamp: 0.72,
+        outlineMaxClamp: 1.2,
+        depthBias: 0.0007,
+        flashAmt: knifeFlash,
+        rimRgb: knifeRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+    } else if (this.weaponGpu && state.activeWeapon && state.phase !== 'title' && !hideScopedTube) {
+      const activeGun = state.activeWeapon;
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      const vm = state.viewModel;
+      const ads = vm.adsAlpha;
+      const vmFov = (lerp(56, 42, ads) * Math.PI) / 180;
+      const vmProj = mat4Perspective(vmFov, aspect, 0.03, 12);
+      const vmScale = 0.202;
+
+      // Seat every weapon cleanly BELOW center crosshair during ADS (even under rapid recoil!)
+      const opticAdsY =
+        activeGun.optic === 'vault'
+          ? -0.174
+          : activeGun.optic === 'thermal'
+            ? -0.18
+            : activeGun.optic === 'reflex'
+              ? -0.168
+              : -0.164;
+
+      const swayScale = lerp(1.0, 0.1, ads);
+      const bobDamp = lerp(1.0, 0.55, vm.crouchAlpha);
+      const breathX = Math.sin(state.elapsed * 1.9) * 0.004 * swayScale;
+      const breathY = Math.cos(state.elapsed * 3.8) * 0.003 * swayScale;
+      const bobX = Math.cos(vm.walkPhase) * 0.014 * vm.walkSpeedNorm * swayScale * bobDamp;
+      const bobY = Math.abs(Math.sin(vm.walkPhase)) * 0.015 * vm.walkSpeedNorm * swayScale * bobDamp;
+
+      const reloadCurve = vm.reloadProgress > 0 ? Math.sin(vm.reloadProgress * Math.PI) : 0;
+      const swapY = -vm.swapDip * 0.34;
+      const slideY = -vm.slideTilt * 0.055;
+      const scopeDrop =
+        activeGun.optic === 'thermal' && ads > 0.28 ? ((ads - 0.28) / 0.24) * -0.11 : 0;
+
+      // F-key weapon inspection showcase curve + Maliwan C-key element switch dip
+      let inspTx = 0;
+      let inspTy = 0;
+      let inspTz = 0;
+      let inspYaw = 0;
+      let inspPitch = 0;
+      let inspRoll = 0;
+      if (vm.inspectProgress > 0 && vm.inspectKind === 'weapon') {
+        const p = vm.inspectProgress;
+        const env =
+          Math.sin(Math.min(1, p / 0.16) * Math.PI * 0.5) *
+          Math.sin(Math.min(1, (1 - p) / 0.18) * Math.PI * 0.5);
+        inspTx = -0.11 * env;
+        inspTy = 0.055 * env;
+        inspTz = 0.055 * env;
+        inspYaw = 0.72 * Math.sin(p * Math.PI);
+        inspPitch = 0.18 * Math.sin(p * Math.PI * 2) * env;
+        inspRoll = 0.52 * Math.sin(p * Math.PI * 2) * env;
+      }
+      const elemDipY = -vm.elementSwitchDip * 0.055;
+      const elemDipRoll = vm.elementSwitchDip * 0.5;
+
+      const sprintCant = vm.sprintAlpha * (1 - ads);
+      const tx = lerp(0.28, 0.0, ads) + breathX + bobX + vm.swayX * swayScale + inspTx - sprintCant * 0.032;
+      const ty =
+        lerp(-0.22, opticAdsY, ads) +
+        breathY -
+        bobY +
+        vm.swayY * swayScale -
+        reloadCurve * 0.16 +
+        swapY +
+        slideY +
+        scopeDrop +
+        inspTy +
+        elemDipY -
+        sprintCant * 0.024 -
+        vm.crouchAlpha * 0.014 * (1 - ads);
+      const tz = lerp(-0.47, -0.42, ads) + vm.recoilPos * lerp(0.1, 0.045, ads) + inspTz;
+
+      const hipYawCant = lerp(-0.045, 0.0, ads) + inspYaw + sprintCant * 0.16;
+      const pitchKick =
+        vm.recoilPitch * lerp(0.18, 0.042, ads) -
+        reloadCurve * 0.38 -
+        vm.swapDip * 0.45 +
+        inspPitch -
+        sprintCant * 0.06;
+      const rollTilt =
+        vm.recoilRoll * 0.1 -
+        reloadCurve * 0.58 +
+        vm.slideTilt * 0.24 +
+        inspRoll +
+        elemDipRoll +
+        sprintCant * 0.14 -
+        vm.crouchAlpha * 0.05 * (1 - ads);
+
+      let vmModel = mat4Translate(tx, ty, tz);
+      vmModel = mat4Multiply(vmModel, mat4RotateY(hipYawCant));
+      vmModel = mat4Multiply(vmModel, mat4RotateX(pitchKick));
+      vmModel = mat4Multiply(vmModel, mat4RotateZ(rollTilt));
+      // Map weapon +X barrel -> -Z downrange, +Z ejection -> +X right, -Z elemental core -> -X toward player!
+      vmModel = mat4Multiply(vmModel, mat4RotateY(Math.PI / 2));
+      vmModel = mat4Multiply(vmModel, mat4Scale(vmScale, vmScale, vmScale));
+
+      const elemCol = ELEMENT_TABLE[activeGun.element].rgb;
+      const rarCol = RARITY_TABLE[activeGun.rarity].rgb;
+      let vmRim: Vec3 = activeGun.element === 'kinetic' ? rarCol : elemCol;
+      if (state.ampCrosshairActive) {
+        vmRim = [1.0, 0.82, 0.16];
+      } else if (state.orderCharge > 0.2) {
+        const oc = Math.min(1, state.orderCharge);
+        vmRim = [lerp(vmRim[0], 0.0, oc * 0.6), lerp(vmRim[1], 0.92, oc * 0.6), lerp(vmRim[2], 1.0, oc * 0.6)];
+      } else if (state.ripperHeat > 0.25) {
+        const rh = Math.min(1, state.ripperHeat);
+        vmRim = [lerp(vmRim[0], 1.0, rh * 0.7), lerp(vmRim[1], 0.42, rh * 0.7), lerp(vmRim[2], 0.08, rh * 0.7)];
+      }
+
+      this.drawCelObject({
+        gpu: this.weaponGpu,
+        model: vmModel,
+        viewProj: vmProj,
+        cameraPos: [0, 0, 0],
+        inkRgb,
+        outline: true,
+        outlineWidth: state.linework === 'comic' ? lerp(0.0048, 0.0028, ads) : 0.0024,
+        outlineDistFactor: 1.0,
+        outlineMinClamp: 0.72,
+        outlineMaxClamp: 1.2,
+        depthBias: 0.0007,
+        flashAmt: Math.min(
+          0.8,
+          vm.muzzleFlash * 0.28 +
+            vm.elementSwitchDip * 0.45 +
+            (state.ripperHeat > 0.75 ? (state.ripperHeat - 0.75) * 0.65 : 0) +
+            (state.orderCharge > 0.85 ? 0.14 : 0)
+        ),
+        rimRgb: vmRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+      });
+
+      // Multi-Petal 3D Star Muzzle Flash at ViewModel barrel tip (compact in ADS, punchy in hip-fire!)
+      if (vm.muzzleFlash > 0.02) {
+        const muzzleVmPos = transformPoint(vmModel, this.muzzleLocalPos);
+        const flashA = Math.min(1, vm.muzzleFlash);
+        const starScale = lerp(0.118, 0.048, ads) * (0.36 + flashA * 0.78);
+        const mx = muzzleVmPos[0];
+        const my = muzzleVmPos[1] - 0.008;
+        const mz = muzzleVmPos[2] - 0.024;
+        const spin = state.elapsed * 54 + Math.floor(state.elapsed * 24) * 1.37;
+
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+
+        gl.useProgram(this.creaseProg);
+        gl.uniformMatrix4fv(this.creaseU.uModel, false, identity);
+        gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
+        gl.uniform1f(this.creaseU.uDepthBias, 0.0);
+        gl.bindVertexArray(this.lineVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
+
+        // Layer 1: 6-petal element-tinted outer comic star blades (36 verts <= MAX_LINE_VERTS)
+        const ls = this.lineScratch;
+        const outerPetals = 6;
+        let ptr = 0;
+        for (let i = 0; i < outerPetals; i++) {
+          const a = spin + (i / outerPetals) * Math.PI * 2;
+          const tipR = starScale * (i % 2 === 0 ? 1.08 : 0.74);
+          const sideR = starScale * 0.21;
+          const lx = mx + Math.cos(a - 0.34) * sideR;
+          const ly = my + Math.sin(a - 0.34) * sideR;
+          const rx = mx + Math.cos(a + 0.34) * sideR;
+          const ry = my + Math.sin(a + 0.34) * sideR;
+          const tx = mx + Math.cos(a) * tipR;
+          const ty = my + Math.sin(a) * tipR;
+          const midZ = mz - starScale * 0.08;
+          const tipZ = mz - starScale * 0.24;
+
+          ls[ptr++] = mx; ls[ptr++] = my; ls[ptr++] = mz;
+          ls[ptr++] = lx; ls[ptr++] = ly; ls[ptr++] = midZ;
+          ls[ptr++] = tx; ls[ptr++] = ty; ls[ptr++] = tipZ;
+
+          ls[ptr++] = mx; ls[ptr++] = my; ls[ptr++] = mz;
+          ls[ptr++] = tx; ls[ptr++] = ty; ls[ptr++] = tipZ;
+          ls[ptr++] = rx; ls[ptr++] = ry; ls[ptr++] = midZ;
+        }
+        const outerR = state.activeWeapon.element === 'kinetic' ? 1.0 : elemCol[0];
+        const outerG = state.activeWeapon.element === 'kinetic' ? 0.78 : elemCol[1];
+        const outerB = state.activeWeapon.element === 'kinetic' ? 0.24 : elemCol[2];
+        gl.uniform3f(this.creaseU.uInkColor, outerR, outerG, outerB);
+        gl.uniform1f(this.creaseU.uAlpha, flashA * 0.8);
+        this.drawStreamLineVerts(gl.TRIANGLES, ls, outerPetals * 6);
+
+        // Layer 2: 4-petal blazing white-gold inner core cross star (24 verts)
+        const innerPetals = 4;
+        ptr = 0;
+        const innerSpin = -spin * 0.65 + Math.PI * 0.25;
+        for (let i = 0; i < innerPetals; i++) {
+          const a = innerSpin + (i / innerPetals) * Math.PI * 2;
+          const tipR = starScale * 0.68;
+          const sideR = starScale * 0.14;
+          const lx = mx + Math.cos(a - 0.36) * sideR;
+          const ly = my + Math.sin(a - 0.36) * sideR;
+          const rx = mx + Math.cos(a + 0.36) * sideR;
+          const ry = my + Math.sin(a + 0.36) * sideR;
+          const tx = mx + Math.cos(a) * tipR;
+          const ty = my + Math.sin(a) * tipR;
+          const midZ = mz - starScale * 0.06;
+          const tipZ = mz - starScale * 0.18;
+
+          ls[ptr++] = mx; ls[ptr++] = my; ls[ptr++] = mz;
+          ls[ptr++] = lx; ls[ptr++] = ly; ls[ptr++] = midZ;
+          ls[ptr++] = tx; ls[ptr++] = ty; ls[ptr++] = tipZ;
+
+          ls[ptr++] = mx; ls[ptr++] = my; ls[ptr++] = mz;
+          ls[ptr++] = tx; ls[ptr++] = ty; ls[ptr++] = tipZ;
+          ls[ptr++] = rx; ls[ptr++] = ry; ls[ptr++] = midZ;
+        }
+        gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.97, 0.84);
+        gl.uniform1f(this.creaseU.uAlpha, Math.min(1, flashA * 1.12));
+        this.drawStreamLineVerts(gl.TRIANGLES, ls, innerPetals * 6);
+        gl.bindVertexArray(null);
+
+        // Layer 3: Compact 3D volumetric muzzle flash core spark (strict uniform scale)
+        if (flashA > 0.25) {
+          const coreScale = lerp(0.068, 0.032, ads) * (0.45 + flashA * 0.55);
+          let flashM = mat4Translate(mx, my, mz - 0.015);
+          flashM = mat4Multiply(flashM, mat4RotateZ(spin));
+          flashM = mat4Multiply(flashM, mat4Scale(coreScale, coreScale, coreScale));
+          this.drawCelObject({
+            gpu: this.muzzleStarGpu,
+            model: flashM,
+            viewProj: vmProj,
+            cameraPos: [0, 0, 0],
+            inkRgb,
+            outline: false,
+            outlineWidth: 0,
+            outlineDistFactor: 1,
+            outlineMinClamp: 1,
+            outlineMaxClamp: 1,
+            depthBias: 0,
+            flashAmt: 0.9,
+            rimRgb: elemCol,
+            lineStrength: 0,
+            creaseAlpha: 0,
+            lightMode,
+            elapsed: state.elapsed,
+          });
+        }
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
+    }
+
+    return viewProj;
+  }
+
+  public destroy(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    if (this.onWindowResize) {
+      window.removeEventListener('resize', this.onWindowResize);
+      this.onWindowResize = null;
+    }
+    const gl = this.gl;
+    this.disposeMesh(this.arenaArchGpu);
+    this.disposeMesh(this.arenaPropsGpu);
+    this.disposeMesh(this.weaponGpu);
+    Object.values(this.enemyGpus).forEach((m) => this.disposeMesh(m));
+    this.disposeMesh(this.trooperShieldGpu);
+    this.disposeMesh(this.bossShieldGpu);
+    this.disposeMesh(this.archonShieldGpu);
+    this.disposeMesh(this.crateGpu);
+    this.disposeMesh(this.jumpPadGpu);
+    this.disposeMesh(this.crystalGpu);
+    this.disposeMesh(this.swordWaveGpu);
+    this.disposeMesh(this.barrierFrameGpu);
+    Object.values(this.energyOrbGpus).forEach((m) => this.disposeMesh(m));
+    this.disposeMesh(this.missileGpu);
+    Object.values(this.grenadeGpus).forEach((m) => this.disposeMesh(m));
+    this.disposeMesh(this.singularityCoreGpu);
+    this.disposeMesh(this.grappleAnchorGpu);
+    this.disposeMesh(this.vaultPortalGpu);
+    this.disposeMesh(this.slotMachineGpu);
+    this.disposeMesh(this.upgradeStationGpu);
+    this.disposeMesh(this.coinGpu);
+    this.disposeMesh(this.pylonGpu);
+    this.disposeMesh(this.shrineMountainGpu);
+    this.disposeMesh(this.shrineBloodGpu);
+    Object.values(this.objectiveNodeGpus).forEach((m) => this.disposeMesh(m));
+    this.disposeMesh(this.desertSpireGpu);
+    this.disposeMesh(this.mineGpu);
+    this.disposeMesh(this.projRedGpu);
+    this.disposeMesh(this.projCyanGpu);
+    this.disposeMesh(this.projGoldGpu);
+    this.disposeMesh(this.muzzleStarGpu);
+    Object.values(this.lootPickupGpus).forEach((m) => this.disposeMesh(m));
+    Object.values(this.knifeGpus).forEach((m) => this.disposeMesh(m));
+    Object.values(this.thrownWeaponGpus).forEach((m) => this.disposeMesh(m));
+
+    gl.deleteVertexArray(this.skyVao);
+    gl.deleteVertexArray(this.beamVao);
+    gl.deleteBuffer(this.beamBuf);
+    gl.deleteVertexArray(this.shieldQuadVao);
+    gl.deleteBuffer(this.shieldQuadBuf);
+    gl.deleteVertexArray(this.particleVao);
+    gl.deleteBuffer(this.particleBuf);
+    gl.deleteVertexArray(this.lineVao);
+    gl.deleteBuffer(this.lineBuf);
+
+    gl.deleteProgram(this.skyProg);
+    gl.deleteProgram(this.outlineProg);
+    gl.deleteProgram(this.celProg);
+    gl.deleteProgram(this.creaseProg);
+    gl.deleteProgram(this.beamProg);
+    gl.deleteProgram(this.shieldWallProg);
+    gl.deleteProgram(this.particleProg);
+  }
+}

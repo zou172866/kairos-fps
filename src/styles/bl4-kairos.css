@@ -1,0 +1,585 @@
+/* ============================================================================
+ * KAIROS VAULT FPS — Borderlands 4 (Kairos) Comic-Ink Design System
+ *
+ * Calibrated from e:\work\docs\styles\borderlands\borderlands-ui.css:
+ *   - BL4 Kairos palette x Mocha Dark (default) & Light Comic Paper
+ *   - Official 7-tier Loot Rarity + Shield / Armor / Flesh Battle HUD tokens
+ *   - 45deg chamfered double-ink cards + diagonal cross-hatching shadow plates
+ *   - Ben-Day halftone backdrop + ECHO-4 scanlines + hazard warning stripe
+ *   - BL4 colorblind-friendly upward triangle rarity pips
+ *   - Strictly open-source font locked to 'Source Han Sans CN', sans-serif
+ * ============================================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Source Han Sans CN', sans-serif;
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.bl-scope,
+.bl-scope button,
+.bl-scope input,
+.bl-scope select,
+.bl-scope textarea,
+.bl-scope code,
+.bl-scope pre,
+.bl-scope svg text {
+  font-family: 'Source Han Sans CN', sans-serif;
+  font-synthesis-weight: none;
+}
+
+.bl-tabular {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* ----------------------------------------------------------------------------
+   1. BL4 Kairos Tokens — Mocha Dark (default) & Light Comic Paper
+   ---------------------------------------------------------------------------- */
+.bl-scope[data-bl-mode="mocha"],
+.bl-scope:not([data-bl-mode]) {
+  color-scheme: dark;
+  --bl-canvas: #0E1117;
+  --bl-shell: #131720;
+  --bl-panel: #191F2B;
+  --bl-header-bg: #202838;
+  --bl-subtle: #232C3D;
+  --bl-inset: #12161F;
+  --bl-hover: #2C374C;
+  --bl-ink: #07090D;
+  --bl-border: #3B4C69;
+  --bl-text: #E8EEF5;
+  --bl-text-sec: #B4C2D4;
+  --bl-text-muted: #8D9DB5;
+  --bl-accent: #FFB900;
+  --bl-accent-hover: #FFC933;
+  --bl-accent-fg: #121214;
+  --bl-accent-soft: rgba(255, 185, 0, 0.16);
+  --bl-echo: #00D2FF;
+  --bl-ok-text: #6BE858;
+  --bl-warn-text: #F7DC6F;
+  --bl-danger-text: #FF8585;
+  --bl-stripe-a: #FFB900;
+  --bl-stripe-b: #131720;
+  --bl-shadow-color: #050609;
+  --bl-dot-color: rgba(232, 238, 245, 0.08);
+  --bl-scanline: rgba(0, 210, 255, 0.038);
+  --bl-strip-default: #00D2FF;
+
+  /* 7-Tier Official Loot Rarity & Battle HUD Semantics */
+  --bl-rarity-common: #EAEAEA;
+  --bl-rarity-uncommon: #3EC427;
+  --bl-rarity-rare: #4FA1D9;
+  --bl-rarity-epic: #AE4FCE;
+  --bl-rarity-legendary: #FCB100;
+  --bl-rarity-legendary-deep: #E7820B;
+  --bl-rarity-pearl: #09C5C1;
+  --bl-rarity-seraph: #E298A7;
+  --bl-shield: #00D2FF;
+  --bl-shield-soft: rgba(0, 210, 255, 0.14);
+  --bl-armor: #F4D03F;
+  --bl-armor-soft: rgba(244, 208, 63, 0.16);
+  --bl-flesh: #FF4D4D;
+  --bl-flesh-soft: rgba(255, 77, 77, 0.18);
+  --bl-red-text: #FF5959;
+  --bl-delta-up: #3EC427;
+  --bl-delta-down: #FF4D4D;
+  --bl-ink-stroke: #050608;
+  --bl-hatch-line: rgba(5, 6, 8, 0.72);
+  --bl-hatch-accent: rgba(0, 210, 255, 0.22);
+  --bl-btn-text-fill: #F6FAFF;
+  --bl-btn-primary-fill: #FFFDF2;
+  --bl-chaos-bg: linear-gradient(155deg, #271219 0%, #161018 58%, #21160E 100%);
+  --bl-chaos-penalty-bg: rgba(255, 77, 77, 0.16);
+  --bl-chaos-stripe-a: #FF4D4D;
+  --bl-chaos-stripe-b: #FFB900;
+  --bl-shard-bg: rgba(255, 185, 0, 0.14);
+  --bl-shard-border: #FFB900;
+  --bl-citadel-bg: linear-gradient(145deg, rgba(255, 77, 77, 0.14) 0%, #161019 65%, rgba(255, 185, 0, 0.08) 100%);
+  --bl-lowgrav-bg: linear-gradient(135deg, #27174A 0%, #0E344A 100%);
+  --bl-lowgrav-fg: #C5F5FF;
+}
+
+.bl-scope[data-bl-mode="light"] {
+  color-scheme: light;
+  --bl-canvas: #E9EDF3;
+  --bl-shell: #F2F5F9;
+  --bl-panel: #FFFFFF;
+  --bl-header-bg: #E4EAF2;
+  --bl-subtle: #E4EAF2;
+  --bl-inset: #F0F4F9;
+  --bl-hover: #D6E0EC;
+  --bl-ink: #12161E;
+  --bl-border: #5E708C;
+  --bl-text: #12161E;
+  --bl-text-sec: #334155;
+  --bl-text-muted: #475569;
+  --bl-accent: #FFB900;
+  --bl-accent-hover: #FFCA2C;
+  --bl-accent-fg: #12161E;
+  --bl-accent-soft: #FFF4D6;
+  --bl-echo: #007DA8;
+  --bl-ok-text: #13661E;
+  --bl-warn-text: #7C4A00;
+  --bl-danger-text: #9E1414;
+  --bl-stripe-a: #FFB900;
+  --bl-stripe-b: #12161E;
+  --bl-shadow-color: #12161E;
+  --bl-dot-color: rgba(18, 22, 30, 0.075);
+  --bl-scanline: rgba(0, 125, 168, 0.025);
+  --bl-strip-default: #007DA8;
+
+  --bl-rarity-common: #6E7480;
+  --bl-rarity-uncommon: #239618;
+  --bl-rarity-rare: #1B75BC;
+  --bl-rarity-epic: #852EA8;
+  --bl-rarity-legendary: #D97A00;
+  --bl-rarity-legendary-deep: #B85F00;
+  --bl-rarity-pearl: #068F8C;
+  --bl-rarity-seraph: #BD4B6B;
+  --bl-shield: #007DA8;
+  --bl-shield-soft: rgba(0, 125, 168, 0.14);
+  --bl-armor: #C97A00;
+  --bl-armor-soft: rgba(201, 122, 0, 0.16);
+  --bl-flesh: #D42626;
+  --bl-flesh-soft: rgba(212, 38, 38, 0.14);
+  --bl-red-text: #C91D1D;
+  --bl-delta-up: #1C8714;
+  --bl-delta-down: #CC1E1E;
+  --bl-ink-stroke: #12161E;
+  --bl-hatch-line: rgba(18, 22, 30, 0.22);
+  --bl-hatch-accent: rgba(18, 22, 30, 0.16);
+  --bl-btn-text-fill: #FFFFFF;
+  --bl-btn-primary-fill: #FFFDF2;
+  --bl-chaos-bg: linear-gradient(155deg, #FFF0F0 0%, #FFF8EA 58%, #FDE8E8 100%);
+  --bl-chaos-penalty-bg: rgba(212, 38, 38, 0.12);
+  --bl-chaos-stripe-a: #D42626;
+  --bl-chaos-stripe-b: #FFB900;
+  --bl-shard-bg: #FFF4D6;
+  --bl-shard-border: #C97A00;
+  --bl-citadel-bg: linear-gradient(145deg, #FFF0F0 0%, #F8F1F6 65%, #FFF7E6 100%);
+  --bl-lowgrav-bg: linear-gradient(135deg, #4B2A94 0%, #0A6C8F 100%);
+  --bl-lowgrav-fg: #FFFFFF;
+}
+
+/* ----------------------------------------------------------------------------
+   2. Linework Intensity Modes (comic default vs clean vector)
+   ---------------------------------------------------------------------------- */
+.bl-scope[data-bl-linework="comic"],
+.bl-scope:not([data-bl-linework]) {
+  --bl-bw: 2.5px;
+  --bl-shadow-card: 4px 4px 0 var(--bl-shadow-color);
+  --bl-shadow-sm: 2.5px 2.5px 0 var(--bl-shadow-color);
+  --bl-radius: 3px;
+  --bl-dot-opacity: 0.88;
+  --bl-stripe-h: 6px;
+  --bl-strip-h: 4px;
+}
+
+.bl-scope[data-bl-linework="clean"] {
+  --bl-bw: 1.5px;
+  --bl-shadow-card: 2px 2px 0 var(--bl-shadow-color);
+  --bl-shadow-sm: 1.5px 1.5px 0 var(--bl-shadow-color);
+  --bl-radius: 6px;
+  --bl-dot-opacity: 0.32;
+  --bl-stripe-h: 4px;
+  --bl-strip-h: 3px;
+}
+
+/* Ben-Day Halftone Surface Plate (Title / Modals / HUD Cards) */
+.bl-stage {
+  position: relative;
+  overflow: hidden;
+}
+
+.bl-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--bl-dot-opacity);
+  background-image: radial-gradient(circle, var(--bl-dot-color) 1.3px, transparent 1.4px);
+  background-size: 11px 11px;
+}
+
+.bl-scope[data-bl-scan="on"] .fps-scanlines {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 42;
+  background: repeating-linear-gradient(
+    180deg,
+    transparent 0 3px,
+    var(--bl-scanline) 3px 4px
+  );
+}
+
+.bl-hazard-bar {
+  height: var(--bl-stripe-h);
+  width: 100%;
+  flex-shrink: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--bl-stripe-a) 0 10px,
+    var(--bl-stripe-b) 10px 20px
+  );
+  border-bottom: 1.5px solid var(--bl-ink);
+}
+
+/* ----------------------------------------------------------------------------
+   3. 45deg Chamfered Double-Ink Cards + Diagonal Cross-Hatching Shadow Plates
+   ---------------------------------------------------------------------------- */
+.bl-card-wrap {
+  position: relative;
+  z-index: 1;
+}
+
+.bl-scope[data-bl-linework="comic"] .bl-card-wrap::before,
+.bl-scope:not([data-bl-linework]) .bl-card-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 5px -5px -5px 5px;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--bl-ink) 0 2px,
+    var(--bl-hatch-accent) 2px 5px
+  );
+  clip-path: polygon(
+    0 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% 100%,
+    14px 100%,
+    0 calc(100% - 14px)
+  );
+  opacity: 0.92;
+}
+
+.bl-scope[data-bl-linework="comic"] .bl-card-wrap::after,
+.bl-scope:not([data-bl-linework]) .bl-card-wrap::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 12px;
+  width: 28px;
+  height: 2px;
+  background: var(--bl-accent);
+  box-shadow: 0 1px 0 var(--bl-ink);
+  pointer-events: none;
+}
+
+.bl-card {
+  background: var(--bl-panel);
+  border: var(--bl-bw) solid var(--bl-ink);
+  border-radius: var(--bl-radius);
+  box-shadow: var(--bl-shadow-card);
+  overflow: hidden;
+}
+
+.bl-scope[data-bl-linework="comic"] .bl-card,
+.bl-scope:not([data-bl-linework]) .bl-card {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bl-ink);
+  padding: 2.5px;
+  clip-path: polygon(
+    0 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% 100%,
+    14px 100%,
+    0 calc(100% - 14px)
+  );
+}
+
+.bl-card-inner {
+  background: var(--bl-panel);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.bl-scope[data-bl-linework="comic"] .bl-card-inner,
+.bl-scope:not([data-bl-linework]) .bl-card-inner {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 12.5px) 0,
+    100% 12.5px,
+    100% 100%,
+    12.5px 100%,
+    0 calc(100% - 12.5px)
+  );
+  box-shadow: inset 0 0 0 1px var(--bl-border);
+}
+
+.bl-card-head {
+  background: var(--bl-header-bg);
+  padding: 8px 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1.5px solid var(--bl-ink);
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+}
+
+.bl-scope[data-bl-linework="comic"] .bl-card-head,
+.bl-scope:not([data-bl-linework]) .bl-card-head {
+  background-image: repeating-linear-gradient(
+    -52deg,
+    transparent 0 7px,
+    var(--bl-hatch-line) 7px 8px
+  );
+  background-size: 96px 100%;
+  background-position: right center;
+  background-repeat: no-repeat;
+}
+
+.bl-rarity-strip {
+  height: var(--bl-strip-h);
+  width: 100%;
+  background: var(--card-strip-color, var(--bl-strip-default));
+  box-shadow: 0 0 10px var(--card-strip-color, var(--bl-strip-default));
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+}
+
+.bl-scope[data-bl-mode="light"] .bl-rarity-strip {
+  box-shadow: none;
+  border-bottom: 1.5px solid var(--bl-ink);
+}
+
+/* ----------------------------------------------------------------------------
+   4. Comic-Inked Buttons, Badges, Triangle Pips, Battle Bars & Red Text
+   ---------------------------------------------------------------------------- */
+.bl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  border-radius: var(--bl-radius);
+  border: var(--bl-bw) solid var(--bl-ink);
+  background: var(--bl-subtle);
+  color: var(--bl-btn-text-fill);
+  -webkit-text-stroke: 2.4px var(--bl-ink-stroke);
+  paint-order: stroke fill;
+  text-shadow: 1.4px 1.4px 0 var(--bl-ink-stroke);
+  box-shadow:
+    inset 0 0 0 1px var(--bl-border),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.32),
+    2.5px 2.5px 0 var(--bl-shadow-color);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: transform 90ms ease, box-shadow 90ms ease, background-color 110ms ease;
+}
+
+.bl-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  background-color: var(--bl-hover);
+  box-shadow: 3.5px 3.5px 0 var(--bl-shadow-color);
+}
+
+.bl-btn:active:not(:disabled) {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: none;
+}
+
+.bl-btn:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.bl-btn:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 2.5px solid var(--bl-accent);
+  outline-offset: 2px;
+}
+
+.bl-btn.is-primary {
+  background-color: var(--bl-accent);
+  color: var(--bl-btn-primary-fill);
+  -webkit-text-stroke: 2.9px var(--bl-ink-stroke);
+}
+
+.bl-btn.is-primary:hover:not(:disabled) {
+  background-color: var(--bl-accent-hover);
+}
+
+.bl-btn.is-shield {
+  background-color: var(--bl-shield-soft);
+  color: #A8F2FF;
+  box-shadow: inset 0 0 0 1.5px var(--bl-shield), var(--bl-shadow-sm);
+}
+
+.bl-scope[data-bl-mode="light"] .bl-btn.is-shield {
+  background-color: var(--bl-shield);
+  color: #FFFFFF;
+}
+
+.bl-btn.is-danger {
+  background-color: var(--bl-flesh);
+  color: #FFFDF2;
+}
+
+.bl-btn.is-compact {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+.bl-btn.is-large {
+  padding: 11px 28px;
+  font-size: 16px;
+  letter-spacing: 0.06em;
+}
+
+.bl-hero-ink {
+  font-weight: 900;
+  font-variant-numeric: lining-nums tabular-nums;
+  -webkit-text-stroke: 3.2px var(--bl-ink-stroke);
+  paint-order: stroke fill;
+  text-shadow: 2.2px 2.2px 0 var(--bl-ink-stroke);
+  color: var(--bl-text);
+}
+
+.bl-scope[data-bl-mode="light"] .bl-hero-ink {
+  color: var(--bl-accent);
+}
+
+.bl-skew-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px;
+  background: var(--bl-accent);
+  color: var(--bl-btn-primary-fill);
+  -webkit-text-stroke: 2.6px var(--bl-ink-stroke);
+  paint-order: stroke fill;
+  text-shadow: 1.6px 1.6px 0 var(--bl-ink-stroke);
+  border: var(--bl-bw) solid var(--bl-ink);
+  box-shadow: var(--bl-shadow-sm);
+  font-weight: 900;
+  font-size: 12.5px;
+  letter-spacing: 0.05em;
+  transform: skewX(-8deg);
+}
+
+.bl-skew-badge > * {
+  transform: skewX(8deg);
+}
+
+.bl-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: var(--bl-radius);
+  border: 1.5px solid var(--bl-ink);
+  background: var(--bl-subtle);
+  color: var(--bl-text-sec);
+  white-space: nowrap;
+}
+
+.bl-tag.is-shield { background: var(--bl-shield-soft); border-color: var(--bl-shield); color: var(--bl-shield); }
+.bl-tag.is-armor  { background: var(--bl-armor-soft);  border-color: var(--bl-armor);  color: var(--bl-warn-text); }
+.bl-tag.is-flesh  { background: var(--bl-flesh-soft);  border-color: var(--bl-flesh);  color: var(--bl-danger-text); }
+.bl-tag.is-ok     { background: rgba(62, 196, 39, 0.14); border-color: var(--bl-rarity-uncommon); color: var(--bl-ok-text); }
+
+/* BL4 Colorblind-Friendly Upward Triangle Rarity Pips */
+.bl-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.bl-pip {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 9px solid var(--bl-border);
+  opacity: 0.28;
+}
+
+.bl-pip.is-filled {
+  opacity: 1;
+  border-bottom-color: var(--pip-color, var(--bl-accent));
+}
+
+/* Segmented Battle HUD Track */
+.bl-track {
+  height: 12px;
+  background: rgba(0, 0, 0, 0.56);
+  border: var(--bl-bw) solid var(--bl-ink);
+  border-radius: calc(var(--bl-radius) - 1px);
+  overflow: hidden;
+  position: relative;
+}
+
+.bl-scope[data-bl-mode="light"] .bl-track {
+  background: #23262E;
+}
+
+.bl-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(0, 0, 0, 0.36) 18px 20px);
+}
+
+.bl-fill {
+  height: 100%;
+  background: var(--bl-shield);
+  background-image: repeating-linear-gradient(-55deg, transparent 0 7px, rgba(0, 0, 0, 0.16) 7px 9px);
+  transition: width 90ms linear;
+}
+
+.bl-fill.is-armor { background-color: var(--bl-armor); }
+.bl-fill.is-flesh { background-color: var(--bl-flesh); }
+.bl-fill.is-accent { background-color: var(--bl-accent); }
+.bl-fill.is-ok { background-color: var(--bl-rarity-uncommon); }
+
+.bl-red-text {
+  font-style: italic;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--bl-red-text);
+  padding-top: 6px;
+  border-top: 1px dashed var(--bl-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-btn,
+  .bl-fill {
+    transition: none !important;
+  }
+}

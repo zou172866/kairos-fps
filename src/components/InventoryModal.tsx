@@ -1,0 +1,827 @@
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { KNIFE_SKINS, KNIFE_SKIN_MAP } from '../engine/knifeGeometry';
+import { formatKeyCode } from '../game/keybinds';
+import {
+  ELEMENT_TABLE,
+  ENCHANT_SHARD_COST,
+  GRENADE_MODS,
+  HUNTER_CLASSES,
+  MANUFACTURER_STYLES,
+  RARITY_TABLE,
+  UPGRADE_POOL,
+  WEAPON_ENCHANT_LIST,
+  WEAPON_ENCHANT_META,
+} from '../game/lootGenerator';
+import type {
+  GrenadeModId,
+  HudSnapshot,
+  KnifeSkinId,
+  ThemeMode,
+  UpgradeDef,
+  WeaponEnchantId,
+  WeaponItem,
+} from '../game/types';
+
+type InventoryTabId = 'backpack' | 'ground' | 'build';
+
+interface InventoryModalProps {
+  hud: HudSnapshot;
+  theme: ThemeMode;
+  onSelectSlot: (slotIdx: number) => void;
+  onSwapSlots: (slotA: number, slotB: number) => void;
+  onToggleSlotElement: (slotIdx: number) => void;
+  onEnchantWeaponSlot: (slotIdx: number, enchantId: WeaponEnchantId) => void;
+  onEquipFromBackpack: (backpackIndex: number, targetSlot: number) => void;
+  onSalvageFromBackpack: (backpackIndex: number) => void;
+  onDropFromBackpack: (backpackIndex: number) => void;
+  onStowGroundLoot: (lootId: number) => void;
+  onEquipGroundLootDirect: (lootId: number, targetSlot: number) => void;
+  onSalvageGroundLoot: (lootId: number) => void;
+  onSelectKnifeSkin: (skin: KnifeSkinId) => void;
+  onSelectGrenadeMod: (mod: GrenadeModId) => void;
+  onClose: () => void;
+}
+
+const UPGRADE_MAP: Record<string, UpgradeDef> = Object.fromEntries(
+  UPGRADE_POOL.map((u) => [u.id, u])
+);
+
+export function InventoryModal({
+  hud,
+  theme,
+  onSelectSlot,
+  onSwapSlots,
+  onToggleSlotElement,
+  onEnchantWeaponSlot,
+  onEquipFromBackpack,
+  onSalvageFromBackpack,
+  onDropFromBackpack,
+  onStowGroundLoot,
+  onEquipGroundLootDirect,
+  onSalvageGroundLoot,
+  onSelectKnifeSkin,
+  onSelectGrenadeMod,
+  onClose,
+}: InventoryModalProps) {
+  const [activeTab, setActiveTab] = useState<InventoryTabId>(() =>
+    hud.backpack.length === 0 && hud.nearbyGroundLoots.length > 0 ? 'ground' : 'backpack'
+  );
+
+  const kb = hud.controlPrefs.keybinds;
+  const kInv = formatKeyCode(kb.inventory);
+  const slotLabels = [
+    formatKeyCode(kb.slot1),
+    formatKeyCode(kb.slot2),
+    formatKeyCode(kb.slot3),
+    formatKeyCode(kb.slot4),
+  ];
+  const hunterDef = HUNTER_CLASSES.find((h) => h.id === hud.hunterId) ?? HUNTER_CLASSES[0];
+  const compareSlot = hud.isKnifeActive ? hud.lastGunSlot : hud.activeSlot;
+  const compareWeapon = hud.weapons[compareSlot] ?? hud.weapons[0] ?? null;
+  const knifeMeta = KNIFE_SKIN_MAP[hud.knifeSkin];
+  const knifeRarity = RARITY_TABLE[knifeMeta.rarity];
+  const knifeCol = theme === 'light' ? knifeRarity.lightHex : knifeMeta.accentHex;
+  const isBackpackFull = hud.backpack.length >= hud.backpackCapacity;
+  const isCitadel = hud.arenaId === 'citadel';
+
+  // Count applied upgrades (preserving pick order)
+  const upgradeCounts: Array<{ def: UpgradeDef; count: number }> = [];
+  const seenUpgrades = new Map<string, number>();
+  for (const id of hud.appliedUpgrades) {
+    const idx = seenUpgrades.get(id);
+    if (idx !== undefined) {
+      upgradeCounts[idx].count += 1;
+    } else {
+      const def = UPGRADE_MAP[id];
+      if (def) {
+        seenUpgrades.set(id, upgradeCounts.length);
+        upgradeCounts.push({ def, count: 1 });
+      }
+    }
+  }
+
+  const renderDelta = (diff: number) => (
+    <span
+      className="inv-delta"
+      style={{ color: diff >= 0 ? 'var(--bl-delta-up)' : 'var(--bl-delta-down)' }}
+    >
+      {diff >= 0 ? `▲+${diff}` : `▼${diff}`}
+    </span>
+  );
+
+  const renderWeaponCard = (
+    w: WeaponItem,
+    opts: {
+      badgeText: string;
+      extraHeaderRight?: ReactNode;
+      compareTo?: WeaponItem | null;
+      isEquippedActive?: boolean;
+      enchantSlotIdx?: number;
+      actions: ReactNode;
+    }
+  ) => {
+    const rar = RARITY_TABLE[w.rarity];
+    const col = theme === 'light' ? rar.lightHex : rar.hex;
+    const elem = ELEMENT_TABLE[w.element];
+    const altElem = w.altElement ? ELEMENT_TABLE[w.altElement] : null;
+    const mfg = MANUFACTURER_STYLES[w.manufacturer];
+    const isInfinity = w.legendaryId === 'infinity';
+    const ref = opts.compareTo ?? null;
+
+    const scoreDiff = ref ? w.itemScore - ref.itemScore : null;
+    const dmgDiff = ref ? w.damage * w.pellets - ref.damage * ref.pellets : null;
+    const rofDiff = ref ? Number((w.fireRate - ref.fireRate).toFixed(1)) : null;
+    const magDiff =
+      ref && !isInfinity && ref.legendaryId !== 'infinity'
+        ? w.baseMagSize - ref.baseMagSize
+        : null;
+
+    return (
+      <div
+        className={`inv-gun-card ${opts.isEquippedActive ? 'is-equipped-active' : ''}`}
+        style={{ '--gun-color': col } as CSSProperties}
+      >
+        <div className="inv-gun-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+            <span className="inv-slot-badge bl-tabular">{opts.badgeText}</span>
+            <span className="bl-tag" style={{ borderColor: col, color: col, fontSize: 10.5, padding: '1px 6px' }}>
+              {rar.name}
+            </span>
+            <div className="bl-pips" aria-label={`稀有度 ${rar.pips} 阶`}>
+              {[0, 1, 2, 3, 4].map((p) => (
+                <span
+                  key={p}
+                  className={`bl-pip ${p < rar.pips ? 'is-filled' : ''}`}
+                  style={{
+                    '--pip-color': col,
+                    borderLeftWidth: 3.5,
+                    borderRightWidth: 3.5,
+                    borderBottomWidth: 6.5,
+                  } as CSSProperties}
+                />
+              ))}
+            </div>
+            <span
+              className="codex-mfg-badge"
+              style={{ borderColor: mfg.accentHex, color: mfg.accentHex }}
+            >
+              {w.mfgCode}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {opts.extraHeaderRight}
+            <span className="inv-score-tag bl-tabular">
+              战力 {w.itemScore} {scoreDiff !== null && renderDelta(scoreDiff)}
+            </span>
+          </div>
+        </div>
+
+        <div className="inv-gun-title-row">
+          <span className="inv-gun-name" style={{ color: col }}>
+            {w.name}
+          </span>
+          <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>
+            LV.{w.level} · {w.archetypeName}
+          </span>
+        </div>
+
+        <div className="inv-gun-stats bl-tabular">
+          <span>
+            伤害 <strong>{w.damage}{w.pellets > 1 ? `×${w.pellets}` : ''}</strong>
+            {dmgDiff !== null && renderDelta(dmgDiff)}
+          </span>
+          <span>
+            射速 <strong>{w.fireRate}/s</strong>
+            {rofDiff !== null && renderDelta(rofDiff)}
+          </span>
+          <span>
+            弹容{' '}
+            <strong>
+              {isInfinity
+                ? '∞'
+                : ref
+                  ? `${w.baseMagSize}`
+                  : `${w.ammo}/${w.magSize}`}
+            </strong>
+            {magDiff !== null && renderDelta(magDiff)}
+          </span>
+          <span>换弹 <strong>{w.reloadTime}s</strong></span>
+          <span>
+            暴击 <strong>{Math.round(w.critChance * 100)}% · ×{w.critMult}</strong>
+          </span>
+          <span style={{ color: elem.id === 'kinetic' ? 'var(--bl-text)' : elem.hex }}>
+            ● {elem.shortName}
+            {altElem ? ` ⇄ ${altElem.shortName}` : ''}
+          </span>
+          {w.pierce > 0 && <span style={{ color: 'var(--bl-echo)' }}>穿透×{w.pierce}</span>}
+          {w.chainCount > 0 && <span style={{ color: 'var(--bl-accent)' }}>连锁×{w.chainCount}</span>}
+        </div>
+
+        {mfg.perkLabel && (
+          <div className="inv-perk-row">
+            <span style={{ color: mfg.accentHex, fontWeight: 900 }}>
+              ◆ {mfg.name} · {mfg.perkLabel}
+            </span>
+            {mfg.perkDetail && (
+              <span style={{ color: 'var(--bl-text-muted)' }}>{mfg.perkDetail}</span>
+            )}
+          </div>
+        )}
+
+        {w.legendaryId && w.legendaryTag && (
+          <div
+            className="loot-legendary-box"
+            style={{ '--legendary-color': col } as CSSProperties}
+          >
+            <span className="loot-legendary-tag" style={{ color: col }}>
+              ★ {w.legendaryTag}
+            </span>
+            {w.legendaryDesc && (
+              <span className="loot-legendary-desc">{w.legendaryDesc}</span>
+            )}
+          </div>
+        )}
+
+        {w.enchant && (
+          <div
+            className="inv-enchant-active"
+            style={{ '--enchant-color': WEAPON_ENCHANT_META[w.enchant].hex } as CSSProperties}
+          >
+            <span style={{ fontWeight: 900, color: WEAPON_ENCHANT_META[w.enchant].hex }}>
+              ✨ 已铭刻：{WEAPON_ENCHANT_META[w.enchant].name}
+            </span>
+            <span style={{ color: 'var(--bl-text-sec)' }}>
+              {WEAPON_ENCHANT_META[w.enchant].desc}
+            </span>
+          </div>
+        )}
+
+        {w.redText && <div className="bl-red-text">{w.redText}</div>}
+
+        <div className="inv-actions">{opts.actions}</div>
+
+        {opts.enchantSlotIdx !== undefined && (
+          <div className="inv-enchant-bar">
+            <div className="inv-enchant-bar-head bl-tabular">
+              <span>✨ 武器机制附魔改造</span>
+              <span style={{ color: hud.enchantScrolls > 0 ? 'var(--bl-echo)' : 'var(--bl-accent)' }}>
+                {hud.enchantScrolls > 0
+                  ? `优先消耗 1 卷轴（现有 ×${hud.enchantScrolls}）`
+                  : `消耗 ${ENCHANT_SHARD_COST} 碎片（现有 💎${hud.meta.vaultShards}）`}
+              </span>
+            </div>
+            <div className="inv-enchant-pills">
+              {WEAPON_ENCHANT_LIST.map((eid) => {
+                const em = WEAPON_ENCHANT_META[eid];
+                const isInstalled = w.enchant === eid;
+                const canAfford = hud.enchantScrolls > 0 || hud.meta.vaultShards >= ENCHANT_SHARD_COST;
+                return (
+                  <button
+                    key={eid}
+                    type="button"
+                    className={`inv-enchant-pill ${isInstalled ? 'is-active' : ''}`}
+                    style={{ '--enchant-color': em.hex } as CSSProperties}
+                    disabled={isInstalled || !canAfford}
+                    onClick={() => onEnchantWeaponSlot(opts.enchantSlotIdx!, eid)}
+                    title={`${em.name}：${em.desc}`}
+                  >
+                    <span>{isInstalled ? '✓ ' : ''}{em.shortTag}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="overlay-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="ECHO-4 独立背包与武器管理"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bl-card-wrap inv-shell">
+        <section className="bl-card">
+          <div className="bl-card-inner bl-stage modal-scroll-card">
+            <div className="bl-hazard-bar" aria-hidden="true" />
+            <header className="bl-card-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className="bl-skew-badge">
+                  <span>ECHO-4 // BACKPACK 独立背包</span>
+                </span>
+                <span
+                  className="bl-tag"
+                  style={{ borderColor: hunterDef.accentHex, color: hunterDef.accentHex }}
+                >
+                  {hunterDef.name}
+                </span>
+                <span className={`bl-tag bl-tabular ${isCitadel ? 'is-flesh' : 'is-shield'}`}>
+                  {hud.arenaName}
+                  {hud.gameMode === 'arena' ? ` W${hud.wave}` : ''}
+                </span>
+                <span className="shard-balance-pill bl-tabular">
+                  💎 {hud.meta.vaultShards}
+                </span>
+                <span className="scroll-balance-pill bl-tabular">
+                  ✨ 附魔卷轴 ×{hud.enchantScrolls}
+                </span>
+                <span className="bl-tag is-warn bl-tabular">
+                  风格 {hud.styleRank} · {hud.score.toLocaleString()}分
+                </span>
+                <span className="bl-tag bl-tabular">
+                  行囊 {hud.backpack.length} / {hud.backpackCapacity}
+                </span>
+              </div>
+
+              <button type="button" className="bl-btn is-compact is-primary" onClick={onClose}>
+                <span>▶ 返回战斗 [{kInv}/Esc]</span>
+              </button>
+            </header>
+
+            <div
+              className="bl-rarity-strip"
+              style={{ '--card-strip-color': 'var(--bl-echo)' } as CSSProperties}
+            />
+
+            <div className="inv-layout modal-scroll-body">
+              {/* LEFT COLUMN: Equipped Loadout (Slots 1-3 Guns + Slot 4 Melee Knife) */}
+              <div className="inv-col">
+                <div className="inv-col-head">
+                  <span>🔫 已装备武器（1–3 号枪械槽 + 4 号近战刀槽）</span>
+                  <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>战局已安全暂停</span>
+                </div>
+
+                <div className="inv-list">
+                  {hud.weapons.map((w, idx) => {
+                    const isHolding = !hud.isKnifeActive && hud.activeSlot === idx;
+                    const altElem = w.altElement ? ELEMENT_TABLE[w.altElement] : null;
+                    return (
+                      <div key={w.id}>
+                        {renderWeaponCard(w, {
+                          badgeText: `${idx + 1} 号位 [${slotLabels[idx]}]`,
+                          isEquippedActive: isHolding,
+                          enchantSlotIdx: idx,
+                          actions: (
+                            <>
+                              <button
+                                type="button"
+                                className={`bl-btn is-compact ${isHolding ? 'is-shield' : 'is-primary'}`}
+                                disabled={isHolding}
+                                onClick={() => onSelectSlot(idx)}
+                              >
+                                <span>{isHolding ? '✓ 手持中' : '设为手持'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="bl-btn is-compact"
+                                disabled={idx === 0}
+                                onClick={() => onSwapSlots(idx, idx - 1)}
+                                title="与上一槽位互换"
+                              >
+                                <span>← 上移</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="bl-btn is-compact"
+                                disabled={idx === hud.weapons.length - 1}
+                                onClick={() => onSwapSlots(idx, idx + 1)}
+                                title="与下一槽位互换"
+                              >
+                                <span>→ 下移</span>
+                              </button>
+                              {altElem && (
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-shield"
+                                  onClick={() => onToggleSlotElement(idx)}
+                                >
+                                  <span>⇄ 切元素 ({altElem.shortName})</span>
+                                </button>
+                              )}
+                            </>
+                          ),
+                        })}
+                      </div>
+                    );
+                  })}
+
+                  {/* Slot 4: Dedicated Melee Knife Skin Card */}
+                  <div
+                    className={`inv-gun-card ${hud.isKnifeActive ? 'is-equipped-active' : ''}`}
+                    style={{ '--gun-color': knifeCol } as CSSProperties}
+                  >
+                    <div className="inv-gun-head">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="inv-slot-badge bl-tabular">4 号近战 [{slotLabels[3]}]</span>
+                        <span className="bl-tag" style={{ borderColor: knifeCol, color: knifeCol, fontSize: 10.5, padding: '1px 6px' }}>
+                          {knifeRarity.name}
+                        </span>
+                        <span className="bl-tag is-ok" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                          持刀移速 +14%
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`bl-btn is-compact ${hud.isKnifeActive ? 'is-shield' : 'is-primary'}`}
+                        disabled={hud.isKnifeActive}
+                        onClick={() => onSelectSlot(3)}
+                      >
+                        <span>{hud.isKnifeActive ? '✓ 手持中' : '设为手持'}</span>
+                      </button>
+                    </div>
+
+                    <div className="inv-gun-title-row">
+                      <span className="inv-gun-name" style={{ color: knifeCol }}>{knifeMeta.name}</span>
+                      <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>左斩 / 右重刺 · 真背刺暴击</span>
+                    </div>
+
+                    <div style={{ fontSize: 11.5, color: 'var(--bl-text-sec)' }}>
+                      检视动作：{knifeMeta.inspectStyle}
+                    </div>
+
+                    <div className="knife-pill-row">
+                      {KNIFE_SKINS.map((k) => {
+                        const active = k.id === hud.knifeSkin;
+                        const col = theme === 'light' ? RARITY_TABLE[k.rarity].lightHex : k.accentHex;
+                        return (
+                          <button
+                            key={k.id}
+                            type="button"
+                            className={`knife-pill ${active ? 'is-selected' : ''}`}
+                            style={{ '--knife-color': col } as CSSProperties}
+                            onClick={() => onSelectKnifeSkin(k.id)}
+                          >
+                            <span style={{ color: col, fontWeight: 900 }}>{k.name.split(' · ')[0]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="bl-red-text">{knifeMeta.flavor}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT COLUMN: Tabbed Management Panel */}
+              <div className="inv-col">
+                <div className="inv-tabs" role="tablist" aria-label="背包管理分区">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'backpack'}
+                    className={`inv-tab ${activeTab === 'backpack' ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab('backpack')}
+                  >
+                    <span>🎒 备用行囊</span>
+                    <span className="codex-tab-count bl-tabular">
+                      {hud.backpack.length}/{hud.backpackCapacity}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'ground'}
+                    className={`inv-tab ${activeTab === 'ground' ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab('ground')}
+                  >
+                    <span>✦ 附近掉落</span>
+                    <span className="codex-tab-count bl-tabular">{hud.nearbyGroundLoots.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'build'}
+                    className={`inv-tab ${activeTab === 'build' ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab('build')}
+                  >
+                    <span>⚙ 构筑与属性</span>
+                    <span className="codex-tab-count bl-tabular">{hud.appliedUpgrades.length}</span>
+                  </button>
+                </div>
+
+                {activeTab === 'backpack' && (
+                  <div className="inv-list">
+                    {compareWeapon && (
+                      <div className="inv-compare-banner">
+                        <span>对比基准（{compareSlot + 1} 号位）：</span>
+                        <strong style={{ color: theme === 'light' ? RARITY_TABLE[compareWeapon.rarity].lightHex : RARITY_TABLE[compareWeapon.rarity].hex }}>
+                          {compareWeapon.name}
+                        </strong>
+                        <span className="bl-tabular">（战力 {compareWeapon.itemScore}）</span>
+                      </div>
+                    )}
+
+                    {hud.backpack.length === 0 ? (
+                      <div className="inv-empty">
+                        <div style={{ fontSize: 14, fontWeight: 900, color: 'var(--bl-text)' }}>
+                          备用行囊空空如也（0 / {hud.backpackCapacity}）
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--bl-text-sec)', lineHeight: 1.5 }}>
+                          切换到上方「✦ 附近掉落」标签，即可将 14m 内的地面光柱安全收入行囊，随时替换或批量拆解换护盾与秘藏碎片！
+                        </div>
+                        {hud.nearbyGroundLoots.length > 0 && (
+                          <button
+                            type="button"
+                            className="bl-btn is-compact is-primary"
+                            onClick={() => setActiveTab('ground')}
+                          >
+                            <span>查看附近 {hud.nearbyGroundLoots.length} 件掉落光柱 ▶</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      hud.backpack.map((w, bIdx) => (
+                        <div key={w.id}>
+                          {renderWeaponCard(w, {
+                            badgeText: `行囊 #${bIdx + 1}`,
+                            compareTo: compareWeapon,
+                            actions: (
+                              <>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-primary"
+                                  onClick={() => onEquipFromBackpack(bIdx, 0)}
+                                >
+                                  <span>装到 1</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-primary"
+                                  onClick={() => onEquipFromBackpack(bIdx, 1)}
+                                >
+                                  <span>装到 2</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-primary"
+                                  onClick={() => onEquipFromBackpack(bIdx, 2)}
+                                >
+                                  <span>装到 3</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-shield"
+                                  onClick={() => onSalvageFromBackpack(bIdx)}
+                                >
+                                  <span>💎 拆解</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-danger"
+                                  onClick={() => onDropFromBackpack(bIdx)}
+                                >
+                                  <span>丢弃</span>
+                                </button>
+                              </>
+                            ),
+                          })}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {activeTab === 'ground' && (
+                  <div className="inv-list">
+                    {compareWeapon && (
+                      <div className="inv-compare-banner">
+                        <span>对比基准（{compareSlot + 1} 号位）：</span>
+                        <strong style={{ color: theme === 'light' ? RARITY_TABLE[compareWeapon.rarity].lightHex : RARITY_TABLE[compareWeapon.rarity].hex }}>
+                          {compareWeapon.name}
+                        </strong>
+                        <span className="bl-tabular">（14m 内战利品已自动扫描）</span>
+                      </div>
+                    )}
+
+                    {hud.nearbyGroundLoots.length === 0 ? (
+                      <div className="inv-empty">
+                        <div style={{ fontSize: 14, fontWeight: 900, color: 'var(--bl-text)' }}>
+                          附近 14m 内暂无地面战利品
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--bl-text-sec)', lineHeight: 1.5 }}>
+                          清波中央空投、波次悬赏、Boss、黄金哥布林或莫西老虎机产出精选光柱后，走近并按 [{kInv}] 即可在这里安心对比详细属性、收入行囊或直接装配！
+                        </div>
+                      </div>
+                    ) : (
+                      hud.nearbyGroundLoots.map((entry) => (
+                        <div key={entry.id}>
+                          {renderWeaponCard(entry.weapon, {
+                            badgeText: `地面 · ${entry.distance.toFixed(1)}m`,
+                            compareTo: compareWeapon,
+                            actions: (
+                              <>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-shield"
+                                  disabled={isBackpackFull}
+                                  onClick={() => onStowGroundLoot(entry.id)}
+                                >
+                                  <span>{isBackpackFull ? '行囊已满' : '🎒 收入行囊'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-primary"
+                                  onClick={() => onEquipGroundLootDirect(entry.id, 0)}
+                                >
+                                  <span>装到 1</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-primary"
+                                  onClick={() => onEquipGroundLootDirect(entry.id, 1)}
+                                >
+                                  <span>装到 2</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-primary"
+                                  onClick={() => onEquipGroundLootDirect(entry.id, 2)}
+                                >
+                                  <span>装到 3</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-danger"
+                                  onClick={() => onSalvageGroundLoot(entry.id)}
+                                >
+                                  <span>💎 拆解</span>
+                                </button>
+                              </>
+                            ),
+                          })}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {activeTab === 'build' && (
+                  <div className="inv-list">
+                    <div className="inv-build-box">
+                      <div className="inv-col-head" style={{ marginBottom: 6 }}>
+                        <span>💣 战术手雷实时切换（[{formatKeyCode(kb.grenade)}] 投掷）</span>
+                      </div>
+                      <div className="grenade-pill-row">
+                        {GRENADE_MODS.map((g) => {
+                          const active = g.id === hud.grenadeMod;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              className={`grenade-pill ${active ? 'is-selected' : ''}`}
+                              style={{ '--grenade-color': g.accentHex } as CSSProperties}
+                              onClick={() => onSelectGrenadeMod(g.id)}
+                              title={g.desc}
+                            >
+                              <span style={{ color: g.accentHex, fontWeight: 900 }}>💣 {g.name}</span>
+                              <span style={{ fontSize: 10, color: 'var(--bl-text-muted)' }}>
+                                {g.tag} · {g.cooldown}s
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="inv-build-box">
+                      <div className="inv-col-head" style={{ marginBottom: 6 }}>
+                        <span>📊 角色实战属性面板</span>
+                        <span className="bl-tabular" style={{ fontSize: 11, color: 'var(--bl-accent)' }}>
+                          风格评级 {hud.styleRank} (×{hud.styleScoreMult.toFixed(2)})
+                        </span>
+                      </div>
+                      <div className="inv-stats-grid bl-tabular">
+                        <div className="inv-stat-cell">
+                          <span>护盾上限</span>
+                          <strong style={{ color: 'var(--bl-shield)' }}>
+                            {hud.shield} / {hud.maxShield}
+                          </strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>生命上限</span>
+                          <strong style={{ color: 'var(--bl-danger-text)' }}>
+                            {hud.hp} / {hud.maxHp}
+                          </strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>移动速度</span>
+                          <strong>{hud.playerStats.moveSpeed.toFixed(1)} m/s</strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>全伤害倍率</span>
+                          <strong style={{ color: 'var(--bl-accent)' }}>
+                            ×{hud.playerStats.damageMult.toFixed(2)}
+                          </strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>射速倍率</span>
+                          <strong>×{hud.playerStats.fireRateMult.toFixed(2)}</strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>换弹倍率</span>
+                          <strong>×{hud.playerStats.reloadSpeedMult.toFixed(2)}</strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>暴击加成</span>
+                          <strong style={{ color: 'var(--bl-warn-text)' }}>
+                            +{Math.round(hud.playerStats.critChanceBonus * 100)}% / +{hud.playerStats.critMultBonus.toFixed(2)}×
+                          </strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>元素倍率 / 穿透</span>
+                          <strong style={{ color: 'var(--bl-echo)' }}>
+                            ×{hud.playerStats.elementBonus.toFixed(2)} / +{hud.playerStats.pierceBonus}穿
+                          </strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>⚔ 风格增伤</span>
+                          <strong style={{ color: 'var(--bl-accent)' }}>
+                            ×{hud.styleDamageMult.toFixed(2)}
+                            {hud.styleDamageMult > 1 && (
+                              <span style={{ fontSize: 10.5, marginLeft: 4 }}>
+                                (+{Math.round((hud.styleDamageMult - 1) * 100)}%)
+                              </span>
+                            )}
+                          </strong>
+                        </div>
+                        <div className="inv-stat-cell">
+                          <span>⚡ 技能加速</span>
+                          <strong style={{ color: 'var(--bl-ok-text)' }}>
+                            ×{hud.styleCooldownRate.toFixed(2)}
+                            {hud.styleCooldownRate > 1 && (
+                              <span style={{ fontSize: 10.5, marginLeft: 4 }}>
+                                (+{Math.round((hud.styleCooldownRate - 1) * 100)}%)
+                              </span>
+                            )}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="inv-tactical-callout">
+                        <div className="inv-tactical-callout-title">
+                          ✦ V7 技能与战术博弈核心乘区
+                        </div>
+                        <div className="inv-tactical-callout-body">
+                          爆头 1.55× + 回CD · 滑铲/滞空 +25% 火力 · 残血近战处决回盾减CD · 清波/悬赏/Boss 精选掉落 · 升阶台 3 碎片
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="inv-build-box">
+                      <div className="inv-col-head" style={{ marginBottom: 6 }}>
+                        <span>✦ 本局已装配强化模组（{hud.appliedUpgrades.length}）</span>
+                      </div>
+                      {upgradeCounts.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--bl-text-muted)', padding: '6px 2px' }}>
+                          尚未装配强化模组，清空当前波次即可三选一强化你的秘藏构筑！
+                        </div>
+                      ) : (
+                        <div className="inv-mod-grid">
+                          {upgradeCounts.map(({ def, count }) => {
+                            const rar = RARITY_TABLE[def.rarity];
+                            const col = theme === 'light' ? rar.lightHex : rar.hex;
+                            return (
+                              <div
+                                key={def.id}
+                                className={`inv-mod-chip ${def.isChaos ? 'is-chaos' : ''}`}
+                                style={{ '--mod-color': col } as CSSProperties}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 900, color: def.isChaos ? 'var(--bl-accent)' : col }}>
+                                    {def.isChaos ? '⚠ ' : ''}{def.name}
+                                    {count > 1 ? ` ×${count}` : ''}
+                                  </span>
+                                  <span className="bl-tag" style={{ fontSize: 10, padding: '0 5px' }}>
+                                    {def.tag}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: 11, color: 'var(--bl-text-sec)', lineHeight: 1.38 }}>
+                                  {def.desc}
+                                </div>
+                                {def.isChaos && def.penaltyDesc && (
+                                  <div style={{ fontSize: 10.5, fontWeight: 900, color: 'var(--bl-danger-text)' }}>
+                                    ⚠ {def.penaltyDesc}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -15,12 +15,12 @@ export interface GraphicsPresetMeta {
 
 export const GRAPHICS_PRESETS: readonly GraphicsPresetMeta[] = [
   { id: 'ultra', label: '原生高清', shortLabel: '高清', desc: '原生全分辨率（最高 4K）· 满血漫画描边与细节' },
-  { id: 'balanced', label: '高帧均衡', shortLabel: '均衡', desc: '原生 2K 1:1 清晰度 · 保留英雄与枪刀描边，兼顾锐度与高刷' },
-  { id: 'esports', label: '电竞 300Hz', shortLabel: '300Hz', desc: '原生 2K 清晰度 · 去远景杂边直冲 300 帧' },
+  { id: 'balanced', label: '高帧均衡', shortLabel: '均衡', desc: '清晰 1080p 渲染 · 轻快顺滑，兼顾画质与高帧' },
+  { id: 'esports', label: '电竞 300Hz', shortLabel: '300Hz', desc: '900p 极速渲染 · 去远景杂边直冲超高帧' },
   { id: 'potato', label: '低配流畅', shortLabel: '流畅', desc: '720p 轻量渲染 · 集显/老机稳 60-120 FPS' },
 ];
 
-export const FPS_LIMIT_OPTIONS: readonly FpsLimitOption[] = [300, 240, 180, 144, 120, 60, 0];
+export const FPS_LIMIT_OPTIONS: readonly FpsLimitOption[] = [0, 300, 240, 180, 144, 120, 60];
 
 export type MusicTrackId =
   | 'lobby-horizon'

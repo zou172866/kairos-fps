@@ -354,14 +354,11 @@ export class FpsWebGLRenderer {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const baseAttrs: WebGLContextAttributes = {
+    const gl = canvas.getContext('webgl2', {
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
-    };
-    const gl =
-      canvas.getContext('webgl2', { ...baseAttrs, desynchronized: true } as WebGLContextAttributes) ??
-      canvas.getContext('webgl2', baseAttrs);
+    });
     if (!gl) {
       throw new Error('WebGL2 is unavailable in this browser context');
     }
@@ -710,8 +707,13 @@ export class FpsWebGLRenderer {
 
   public resize(): void {
     const rawDpr = window.devicePixelRatio || 1;
-    // Keep 1:1 native physical sharpness on 1080p/2K/Retina screens for ultra/balanced/esports; only potato downscales to 720p!
-    const dpr = this.graphicsPreset === 'potato' ? Math.min(rawDpr, 1.0) : Math.min(rawDpr, 2.0);
+    // Prioritize silky high FPS: balanced hits clean 1080p, esports 900p, potato 720p, ultra full native!
+    const dpr =
+      this.graphicsPreset === 'ultra'
+        ? Math.min(rawDpr, 2.0)
+        : this.graphicsPreset === 'potato'
+          ? Math.min(rawDpr, 1.0)
+          : Math.min(rawDpr, 1.25);
     if (!this.sizeDirty && dpr === this.lastDpr) {
       return;
     }
@@ -722,9 +724,11 @@ export class FpsWebGLRenderer {
     const maxPixels =
       this.graphicsPreset === 'ultra'
         ? 0
-        : this.graphicsPreset === 'potato'
-          ? 1280 * 720
-          : 2560 * 1440;
+        : this.graphicsPreset === 'balanced'
+          ? 1920 * 1080
+          : this.graphicsPreset === 'esports'
+            ? 1600 * 900
+            : 1280 * 720;
     if (maxPixels > 0 && w * h > maxPixels) {
       const scale = Math.sqrt(maxPixels / (w * h));
       w = Math.max(1, Math.round(w * scale));

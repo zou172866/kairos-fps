@@ -153,7 +153,7 @@ export function renderOverlay2D(
   const ctx = surface.ctx;
   if (!ctx) return;
 
-  const maxDpr = graphicsPreset === 'ultra' ? 2.0 : graphicsPreset === 'potato' ? 1.0 : 1.5;
+  const maxDpr = graphicsPreset === 'ultra' ? 1.5 : 1.0;
   const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   const cssW = surface.cssW;
   const cssH = surface.cssH;

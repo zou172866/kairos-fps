@@ -23,7 +23,7 @@ export type TouchModePref = 'auto' | 'on' | 'off';
 
 const TOUCH_MODE_STORAGE_KEY = 'kairos-fps-touch-mode-v1';
 const GRAPHICS_PRESET_STORAGE_KEY = 'kairos-fps-gfx-preset-v1';
-const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v2';
+const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v3';
 const SHOW_FPS_STORAGE_KEY = 'kairos-fps-show-fps-v1';
 
 function loadGraphicsPreset(): GraphicsPresetId {
@@ -47,7 +47,7 @@ function saveGraphicsPreset(preset: GraphicsPresetId): void {
 }
 
 function loadFpsLimit(): FpsLimitOption {
-  if (typeof window === 'undefined') return 300;
+  if (typeof window === 'undefined') return 0;
   try {
     const rawStr = window.localStorage.getItem(FPS_LIMIT_STORAGE_KEY);
     if (rawStr !== null && rawStr.trim() !== '') {
@@ -59,7 +59,7 @@ function loadFpsLimit(): FpsLimitOption {
   } catch {
     // ignore storage errors
   }
-  return 300;
+  return 0;
 }
 
 function saveFpsLimit(limit: FpsLimitOption): void {
@@ -241,11 +241,12 @@ export function App() {
       const limit = fpsLimitRef.current;
       if (limit > 0) {
         const minFrameMs = 1000 / limit;
-        const tolMs = Math.min(0.22, minFrameMs * 0.04);
+        // Generous tolerance avoids ever halving hardware VSync cadence when RAF arrives slightly early
+        const tolMs = Math.min(0.85, minFrameMs * 0.16);
         if (now - frameGateTime < minFrameMs - tolMs) {
           return;
         }
-        frameGateTime = now - frameGateTime > minFrameMs * 2 ? now : frameGateTime + minFrameMs;
+        frameGateTime = now - frameGateTime > minFrameMs * 1.8 ? now : frameGateTime + minFrameMs;
       } else {
         frameGateTime = now;
       }

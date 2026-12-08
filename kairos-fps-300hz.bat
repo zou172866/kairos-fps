@@ -8,9 +8,14 @@ set "ONLINE_URL=https://zou172866.github.io/kairos-fps/"
 set "SCRIPT_DIR=%~dp0"
 set "PROFILE_DIR=%LOCALAPPDATA%\KairosFPS-300Hz-Profile"
 set "DRY_RUN=0"
+set "UNCAPPED=0"
 set "RAW_ARG=%~1"
 if /i "%~1"=="--dry-run" (
   set "DRY_RUN=1"
+  set "RAW_ARG=%~2"
+)
+if /i "%~1"=="--uncapped" (
+  set "UNCAPPED=1"
   set "RAW_ARG=%~2"
 )
 
@@ -67,14 +72,16 @@ if not defined BROWSER (
 
 if not exist "%PROFILE_DIR%" mkdir "%PROFILE_DIR%" >nul 2>&1
 
-rem 3. Launch dedicated borderless game window with frame-rate & VSync limits unlocked
-rem    Dedicated --user-data-dir ensures flags take effect even when Chrome/Edge is already running
-rem    and preserves localStorage saves (Meta ranks, Speedrun records, keybinds & graphics presets).
+rem 3. Launch dedicated borderless game window synced to native monitor refresh (up to 300Hz+ hardware VSync).
+rem    Avoid passing --disable-frame-rate-limit/--disable-gpu-vsync by default because Chromium's unthrottled
+rem    BeginFrameSource wastes 200%+ CPU spinning empty frames and can trigger 55-60 FPS no-damage Viz backoffs
+rem    when an in-game FPS cap is active. Pass --uncapped explicitly only for synthetic >300 FPS benchmarks.
+set "VSYNC_FLAGS="
+if "%UNCAPPED%"=="1" set "VSYNC_FLAGS=--disable-frame-rate-limit --disable-gpu-vsync"
 start "" "%BROWSER%" ^
   --app="%TARGET_URL%" ^
   --user-data-dir="%PROFILE_DIR%" ^
-  --disable-frame-rate-limit ^
-  --disable-gpu-vsync ^
+  %VSYNC_FLAGS% ^
   --ignore-gpu-blocklist ^
   --autoplay-policy=no-user-gesture-required ^
   --no-first-run ^

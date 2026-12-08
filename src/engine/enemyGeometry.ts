@@ -130,21 +130,23 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
   }
 
   if (kind === 'drone') {
-    // Flying Kamikaze Drone centered at spec.headOffsetY (0.48)
+    // Flying Kamikaze Drone centered at spec.headOffsetY (0.48) — bold distant #FF3B5C threat core & twin beacons
     const cy = spec.headOffsetY;
-    // Glowing volatile crit core sphere/octahedron + #FF3B5C threat collar
-    mb.addOctahedron(0.36, DRONE_PURPLE, { pos: [0, cy, 0], emissive: 1.0 });
-    mb.addOctahedron(0.2, CRIT_GOLD, { pos: [0, cy, 0.26], emissive: 1.0 });
-    // Armored equatorial chassis ring + #FF3B5C threat halo + 2 side thruster nacelles + twin rotor hoops
+    // Glowing volatile crit core + bright front/rear #FF3B5C threat beacons visible across Plaza
+    mb.addOctahedron(0.38, THREAT_CORAL, { pos: [0, cy, 0], emissive: 1.0 });
+    mb.addOctahedron(0.22, CRIT_GOLD, { pos: [0, cy, 0.28], emissive: 1.0 });
+    // Armored equatorial chassis ring + bold #FF3B5C threat halo + side threat wingtips
     mb.addHoop(0.52, 0.055, 12, 'xz', DARK_STEEL, { pos: [0, cy, 0] });
-    mb.addHoop(0.56, 0.044, 12, 'xz', THREAT_CORAL, { pos: [0, cy + 0.06, 0], emissive: 1.0 });
-    mb.addBox(1.18, 0.14, 0.22, GUNMETAL, { pos: [0, cy, 0] });
-    mb.addBox(0.26, 0.2, 0.24, THREAT_CORAL, { pos: [0, cy + 0.14, -0.28], emissive: 0.95 });
-    mb.addHoop(0.28, 0.032, 10, 'xz', SHIELD_CYAN, { pos: [-0.62, cy + 0.12, 0], emissive: 0.95 });
-    mb.addHoop(0.28, 0.032, 10, 'xz', SHIELD_CYAN, { pos: [0.62, cy + 0.12, 0], emissive: 0.95 });
+    mb.addHoop(0.57, 0.054, 12, 'xz', THREAT_CORAL, { pos: [0, cy + 0.06, 0], emissive: 1.0 });
+    mb.addBox(1.2, 0.14, 0.22, GUNMETAL, { pos: [0, cy, 0] });
+    mb.addBox(0.34, 0.24, 0.28, THREAT_CORAL, { pos: [0, cy + 0.15, -0.26], emissive: 1.0 });
+    mb.addBox(0.18, 0.16, 0.24, THREAT_CORAL, { pos: [-0.62, cy + 0.02, 0], emissive: 1.0 });
+    mb.addBox(0.18, 0.16, 0.24, THREAT_CORAL, { pos: [0.62, cy + 0.02, 0], emissive: 1.0 });
+    mb.addHoop(0.28, 0.032, 10, 'xz', THREAT_CORAL, { pos: [-0.62, cy + 0.13, 0], emissive: 0.95 });
+    mb.addHoop(0.28, 0.032, 10, 'xz', THREAT_CORAL, { pos: [0.62, cy + 0.13, 0], emissive: 0.95 });
     // Forward #FF3B5C spike prongs (+Z)
-    mb.addBox(0.1, 0.1, 0.48, THREAT_CORAL, { pos: [-0.22, cy - 0.1, 0.36], emissive: 1.0 });
-    mb.addBox(0.1, 0.1, 0.48, THREAT_CORAL, { pos: [0.22, cy - 0.1, 0.36], emissive: 1.0 });
+    mb.addBox(0.11, 0.11, 0.5, THREAT_CORAL, { pos: [-0.22, cy - 0.1, 0.36], emissive: 1.0 });
+    mb.addBox(0.11, 0.11, 0.5, THREAT_CORAL, { pos: [0.22, cy - 0.1, 0.36], emissive: 1.0 });
     return mb.build();
   }
 

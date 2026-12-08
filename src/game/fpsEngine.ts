@@ -405,7 +405,13 @@ export class FpsGameEngine {
   private jiahaoFootC4BeepAccum = 0;
   private inFootSelfC4Detonation = false;
   private jiahaoJetBoostTimer = 0;
-  private readonly jiahaoJetBoostDuration = 0.28;
+  private readonly jiahaoJetBoostDuration = 0.25;
+  private jiahaoJetStallTimer = 0;
+  private readonly jiahaoJetStallDuration = 0.32;
+  private jiahaoJetLockTimer = 0;
+  private readonly jiahaoJetLockDuration = 0.22;
+  private jiahaoJetBufferedFireTimer = 0;
+  private jiahaoJetStallHissPlayed = false;
   private awmBoltDelayTimer = 0;
   private awmBoltTimer = 0;
   private awmBoltCurDuration = 0.94;
@@ -923,13 +929,48 @@ export class FpsGameEngine {
     this.prevSprintHeld = false;
   }
 
+  private clearJiahaoJetFlightState(): void {
+    this.jiahaoJetBoostTimer = 0;
+    this.jiahaoJetStallTimer = 0;
+    this.jiahaoJetLockTimer = 0;
+    this.jiahaoJetBufferedFireTimer = 0;
+    this.jiahaoJetStallHissPlayed = false;
+  }
+
+  private stepJiahaoJetTimers(dt: number): void {
+    if (this.jiahaoJetLockTimer > 0) {
+      this.jiahaoJetLockTimer = Math.max(0, this.jiahaoJetLockTimer - dt);
+    }
+    if (this.jiahaoJetBufferedFireTimer > 0) {
+      this.jiahaoJetBufferedFireTimer = Math.max(0, this.jiahaoJetBufferedFireTimer - dt);
+    }
+    if (this.jiahaoJetBoostTimer > 0) {
+      const prevBoost = this.jiahaoJetBoostTimer;
+      this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+      if (prevBoost > 0 && this.jiahaoJetBoostTimer <= 0) {
+        if (!this.grounded && this.hunterId === 'jiahao' && !this.ffylActive) {
+          const overshoot = Math.max(0, dt - prevBoost);
+          this.jiahaoJetStallTimer = Math.max(0, this.jiahaoJetStallDuration - overshoot);
+          if (!this.jiahaoJetStallHissPlayed) {
+            this.jiahaoJetStallHissPlayed = true;
+            this.sound.playJetStallBrake();
+          }
+        } else {
+          this.jiahaoJetStallTimer = 0;
+        }
+      }
+    } else if (this.jiahaoJetStallTimer > 0) {
+      this.jiahaoJetStallTimer = Math.max(0, this.jiahaoJetStallTimer - dt);
+    }
+  }
+
   private resetJiahaoState(): void {
     this.clearJiahaoDragonStepStance();
     this.proneAlpha = 0;
     this.jiahaoFootC4Timer = 0;
     this.jiahaoFootC4BeepAccum = 0;
     this.inFootSelfC4Detonation = false;
-    this.jiahaoJetBoostTimer = 0;
+    this.clearJiahaoJetFlightState();
     this.awmBoltDelayTimer = 0;
     this.awmBoltTimer = 0;
     this.awmBoltCurDuration = this.awmBoltDuration;
@@ -3728,6 +3769,11 @@ export class FpsGameEngine {
       this.fireTriggerFresh = true;
       if (this.isKnifeActive()) {
         this.triggerMeleeAttack(false);
+      } else if (this.hunterId === 'jiahao' && this.jiahaoJetLockTimer > 0) {
+        this.jiahaoJetBufferedFireTimer = Math.max(
+          this.jiahaoJetBufferedFireTimer,
+          this.jiahaoJetLockTimer + 0.1
+        );
       }
     } else {
       this.fireHeld = false;
@@ -3855,6 +3901,7 @@ export class FpsGameEngine {
     this.touchSlideTimer = 0;
     this.fireHeld = false;
     this.adsHeld = false;
+    this.jiahaoJetBufferedFireTimer = 0;
     this.clearTriggerFlow();
   }
 
@@ -3872,6 +3919,11 @@ export class FpsGameEngine {
         this.fireTriggerFresh = true;
         if (this.isKnifeActive()) {
           this.triggerMeleeAttack(false);
+        } else if (this.hunterId === 'jiahao' && this.jiahaoJetLockTimer > 0) {
+          this.jiahaoJetBufferedFireTimer = Math.max(
+            this.jiahaoJetBufferedFireTimer,
+            this.jiahaoJetLockTimer + 0.1
+          );
         }
       } else if (e.button === 2) {
         if (this.isKnifeActive()) {
@@ -4058,6 +4110,7 @@ export class FpsGameEngine {
       this.pendingMouseDx = 0;
       this.pendingMouseDy = 0;
       this.fireHeld = false;
+      this.jiahaoJetBufferedFireTimer = 0;
       this.clearTriggerFlow();
       this.adsHeld = false;
       this.sprintToggleActive = false;
@@ -7325,22 +7378,30 @@ export class FpsGameEngine {
     this.dashMaxCooldown = 6.0;
     this.dashCooldown = 6.0;
     this.jiahaoJetBoostTimer = this.jiahaoJetBoostDuration;
+    this.jiahaoJetStallTimer = 0;
+    this.jiahaoJetLockTimer = this.jiahaoJetLockDuration;
+    this.jiahaoJetBufferedFireTimer = 0;
+    this.jiahaoJetStallHissPlayed = false;
     this.isProne = false;
     this.isCrouching = false;
     this.isSliding = false;
     this.crouchToggleActive = false;
     this.touchCrouchHeld = false;
 
-    this.playerVx = jx * 22.5;
-    this.playerVz = jz * 22.5;
-    this.playerVy = Math.min(11.5, Math.max(0, this.playerVy) + 4.8);
+    // V12.2.3 Weilong 2-stage jet: Stage 1 crisp directional thrust surge -> Stage 2 mid-air brake & hover stall
+    this.playerVx = jx * 23.0;
+    this.playerVz = jz * 23.0;
+    this.playerVy = Math.min(10.5, Math.max(0, this.playerVy) + 5.6);
     this.grounded = false;
     this.coyoteTimer = 0;
     this.slideJumpBoostTimer = Math.max(this.slideJumpBoostTimer, 0.75);
     this.slideSpeedLines = 1.0;
-    this.fovKickVel += 34;
-    this.fovKick = clamp(this.fovKick + 1.2, -3.2, 4.2);
-    this.shakeMag = Math.max(this.shakeMag, 0.35);
+    this.fovKickVel += 36;
+    this.fovKick = clamp(this.fovKick + 1.35, -3.2, 4.2);
+    const jetRight = cameraRight(this.yaw);
+    const lateralJetDot = jx * jetRight[0] + jz * jetRight[2];
+    this.camPunchRollVel += -lateralJetDot * 0.26;
+    this.shakeMag = Math.max(this.shakeMag, 0.36);
     this.pulseBulletTime(0.28);
 
     this.spawnRing(this.playerX, this.playerY + 0.35, this.playerZ, [0.13, 0.9, 0.54], 3.4);
@@ -7536,6 +7597,13 @@ export class FpsGameEngine {
     }
     const w = this.getActiveWeapon();
     if (!w || this.reloading || this.swapTimer > 0) return;
+    if (this.hunterId === 'jiahao' && this.jiahaoJetLockTimer > 0) {
+      this.jiahaoJetBufferedFireTimer = Math.max(
+        this.jiahaoJetBufferedFireTimer,
+        this.jiahaoJetLockTimer + 0.1
+      );
+      return;
+    }
 
     if (w.isAwm) {
       w.magSize = 999;
@@ -11531,6 +11599,7 @@ export class FpsGameEngine {
 
   public enterFightForYourLife(): void {
     this.ffylActive = true;
+    this.clearJiahaoJetFlightState();
     this.grappleAirKillWindow = 0;
     this.waveFfylCount += 1;
     const baseDur = [6.0, 4.2, 2.8, 1.8][Math.min(3, this.waveFfylCount - 1)];
@@ -11823,12 +11892,13 @@ export class FpsGameEngine {
         this.yaw = Math.atan2(0 - this.playerX, -(lookZ - this.playerZ));
         this.pitch = -0.26;
       } else {
-        this.playerX = Math.cos(a) * 20;
-        this.playerZ = Math.sin(a) * 20;
-        this.playerY = 6.2;
+        // V12.3 Unobstructed scenic elevated title sweep facing the central Vault dais & North-East Twin Moons
+        this.playerX = Math.sin(a * 0.72) * 6.5;
+        this.playerZ = 14.5 + Math.cos(a * 0.72) * 2.2;
+        this.playerY = 9.2;
         this.eyeHeight = 0;
-        this.yaw = Math.atan2(-this.playerX, this.playerZ);
-        this.pitch = -0.26;
+        this.yaw = Math.atan2(-this.playerX * 0.45, 20.5) * 0.65;
+        this.pitch = -0.1;
       }
       for (const pad of this.jumpPads) {
         pad.pulse = (pad.pulse + dt * 2.5) % (Math.PI * 2);
@@ -11963,10 +12033,13 @@ export class FpsGameEngine {
       this.vmSwayX = lerp(this.vmSwayX, 0, dampAlpha(10, dt));
       this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(10, dt));
       this.shakeMag = Math.max(0, this.shakeMag - dt * 4.5);
-      this.slideSpeedLines = Math.max(0, this.slideSpeedLines - dt * 3.2);
+      this.slideSpeedLines = Math.max(
+        0,
+        this.slideSpeedLines - dt * (this.jiahaoJetStallTimer > 0 ? 5.2 : 3.2)
+      );
       this.stepQuickSwitchAndDrawTimers(dt);
       this.stepAwmBolt(dt);
-      this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+      this.stepJiahaoJetTimers(dt);
       this.dragonLungeTimer = Math.max(0, this.dragonLungeTimer - dt);
       this.dragonDiveDipTimer = Math.max(0, this.dragonDiveDipTimer - dt);
       if (this.dragonStepDecayTimer > 0) {
@@ -11976,8 +12049,15 @@ export class FpsGameEngine {
       this.stepDualRecoilSprings(dt);
 
       const hsWantAds =
-        !this.isKnifeActive() && this.adsHeld && !this.reloading && this.swapTimer <= 0 && this.inspectTimer <= 0;
-      this.adsAlpha = lerp(this.adsAlpha, hsWantAds ? 1 : 0, dampAlpha(16, dt));
+        !this.isKnifeActive() &&
+        this.adsHeld &&
+        !this.reloading &&
+        this.swapTimer <= 0 &&
+        this.inspectTimer <= 0 &&
+        this.jiahaoJetLockTimer <= 0;
+      const hsAdsRate =
+        this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0 && hsWantAds ? 26 : 16;
+      this.adsAlpha = lerp(this.adsAlpha, hsWantAds ? 1 : 0, dampAlpha(hsAdsRate, dt));
       this.updateCameraFov(dt);
 
       if (this.updatePlayerPhysics(dt)) {
@@ -12020,7 +12100,7 @@ export class FpsGameEngine {
       const novaRate = this.hunterId === 'jiahao' ? 1.0 : styleCdRate;
       this.novaCooldown = Math.max(0, this.novaCooldown - dt * novaRate);
     }
-    this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+    this.stepJiahaoJetTimers(dt);
     this.dragonLungeTimer = Math.max(0, this.dragonLungeTimer - dt);
     this.dragonDiveDipTimer = Math.max(0, this.dragonDiveDipTimer - dt);
     if (this.dragonStepDecayTimer > 0) {
@@ -12202,7 +12282,10 @@ export class FpsGameEngine {
     this.hitFlash = Math.max(0, this.hitFlash - dt * 1.8);
     this.shieldBreakFlash = Math.max(0, this.shieldBreakFlash - dt * 2.2);
     this.killFlashTimer = Math.max(0, this.killFlashTimer - dt);
-    this.slideSpeedLines = Math.max(0, this.slideSpeedLines - dt * 3.2);
+    this.slideSpeedLines = Math.max(
+      0,
+      this.slideSpeedLines - dt * (this.jiahaoJetStallTimer > 0 ? 5.2 : 3.2)
+    );
     this.shakeMag = Math.max(0, this.shakeMag - dt * 4.5);
     this.crosshairBloom = Math.max(0, this.crosshairBloom - dt * 44);
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
@@ -12266,8 +12349,14 @@ export class FpsGameEngine {
 
     // ADS interpolation & FOV zoom (frame-rate independent damping + continuous fast-air FOV)
     const wantAds =
-      !this.isKnifeActive() && this.adsHeld && !this.reloading && this.swapTimer <= 0 && this.inspectTimer <= 0;
-    this.adsAlpha = lerp(this.adsAlpha, wantAds ? 1 : 0, dampAlpha(16, dt));
+      !this.isKnifeActive() &&
+      this.adsHeld &&
+      !this.reloading &&
+      this.swapTimer <= 0 &&
+      this.inspectTimer <= 0 &&
+      this.jiahaoJetLockTimer <= 0;
+    const adsRate = this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0 && wantAds ? 26 : 16;
+    this.adsAlpha = lerp(this.adsAlpha, wantAds ? 1 : 0, dampAlpha(adsRate, dt));
     const activeW = this.getActiveWeapon();
 
     // Ripper heat & Order ADS charge ticks
@@ -12340,13 +12429,26 @@ export class FpsGameEngine {
     // Firing / melee slash tick
     this.fireTimer = Math.max(0, this.fireTimer - dt);
     if (this.isKnifeActive()) {
+      this.jiahaoJetBufferedFireTimer = 0;
       if (this.fireHeld && this.meleeCooldown <= 0 && this.swapTimer <= 0) {
         this.triggerMeleeAttack(false);
       }
-    } else if (this.fireHeld && this.fireTimer <= 0 && !this.reloading && this.swapTimer <= 0) {
-      const isFresh = this.fireTriggerFresh;
-      this.fireTriggerFresh = false;
-      this.fireActiveWeapon(!isFresh);
+    } else {
+      const jetLocked = this.hunterId === 'jiahao' && this.jiahaoJetLockTimer > 0;
+      const wantBufferedJetFire =
+        this.hunterId === 'jiahao' && !jetLocked && this.jiahaoJetBufferedFireTimer > 0;
+      if (
+        !jetLocked &&
+        (this.fireHeld || wantBufferedJetFire) &&
+        this.fireTimer <= 0 &&
+        !this.reloading &&
+        this.swapTimer <= 0
+      ) {
+        const isFresh = this.fireTriggerFresh || wantBufferedJetFire;
+        this.fireTriggerFresh = false;
+        this.jiahaoJetBufferedFireTimer = 0;
+        this.fireActiveWeapon(!isFresh);
+      }
     }
 
     // Wave spawning & Pitfall #4: classic arena wave lifecycle (skip in V10 Sky Islands / Train Heist / Speedrun!)
@@ -12852,6 +12954,7 @@ export class FpsGameEngine {
           this.playerVz *= capScale;
         }
         this.grounded = false;
+        this.clearJiahaoJetFlightState();
         this.doubleJumpAvailable = true;
         this.coyoteTimer = 0;
         this.isSliding = false;
@@ -13662,8 +13765,10 @@ export class FpsGameEngine {
     const smoothSpeedFov = t * t * (3 - 2 * t) * 8.5;
     const jetFovBonus =
       this.hunterId === 'jiahao' && this.jiahaoJetBoostTimer > 0
-        ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1) * 4.8
-        : 0;
+        ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1) * 5.2
+        : this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0
+          ? -clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1) * 1.2 * (1 - this.adsAlpha)
+          : 0;
     const movementFovBonus =
       smoothSpeedFov +
       this.slideTilt * 3.0 +
@@ -13863,6 +13968,7 @@ export class FpsGameEngine {
         this.sound.playJump();
       } else if (!this.grounded && this.coyoteTimer <= 0 && this.doubleJumpAvailable) {
         this.doubleJumpAvailable = false;
+        this.clearJiahaoJetFlightState();
         this.isCrouching = false;
         this.isSliding = false;
         this.crouchToggleActive = false;
@@ -13968,7 +14074,34 @@ export class FpsGameEngine {
       const maxAirSpd = Math.max(24.0, this.moveSpeed * knifeSpeedMult * 2.25 * skillSpeedMult);
       const curAirSpd = Math.hypot(this.playerVx, this.playerVz);
 
-      if (mLen > 0.05) {
+      if (this.hunterId === 'jiahao' && !this.ffylActive && this.jiahaoJetBoostTimer > 0) {
+        // V12.2.3 Stage 1 Weilong jet burst: preserve explosive horizontal surge with gentle directional carving
+        const burstSpd = Math.min(maxAirSpd, curAirSpd * Math.exp(-0.35 * dt));
+        if (mLen > 0.05 && curAirSpd > 0.5) {
+          const steerBlend = dampAlpha(2.0, dt);
+          const curNx = this.playerVx / curAirSpd;
+          const curNz = this.playerVz / curAirSpd;
+          let dirX = curNx + (moveX - curNx) * steerBlend;
+          let dirZ = curNz + (moveZ - curNz) * steerBlend;
+          const dLen = Math.hypot(dirX, dirZ) || 1;
+          dirX /= dLen;
+          dirZ /= dLen;
+          this.playerVx = dirX * burstSpd;
+          this.playerVz = dirZ * burstSpd;
+        } else {
+          const drag = Math.exp(-0.35 * dt);
+          this.playerVx *= drag;
+          this.playerVz *= drag;
+        }
+      } else if (this.hunterId === 'jiahao' && !this.ffylActive && this.jiahaoJetStallTimer > 0) {
+        // V12.2.3 Stage 2 Weilong mid-air stall: sharp aerodynamic air-brake into slow steerable hover drift!
+        const stallDriftSpd = 4.4 * cryoPlayerMult;
+        const brakeAlpha = dampAlpha(mLen > 0.05 ? 11.5 : 10.5, dt);
+        const targetVx = mLen > 0.05 ? moveX * stallDriftSpd : 0;
+        const targetVz = mLen > 0.05 ? moveZ * stallDriftSpd : 0;
+        this.playerVx = lerp(this.playerVx, targetVx, brakeAlpha);
+        this.playerVz = lerp(this.playerVz, targetVz, brakeAlpha);
+      } else if (mLen > 0.05) {
         if (curAirSpd > wishSpd + 0.4) {
           // High-speed airborne flight: smooth directional air-strafe carving with minimal aerodynamic drag
           const steerBlend = dampAlpha(3.4, dt);
@@ -14102,8 +14235,18 @@ export class FpsGameEngine {
         }
       }
 
-      // d) Vertical gravity, ceiling bonk clamp & downhill slope ground-snap
-      this.playerVy += gravityEff * subDt;
+      // d) Vertical gravity, V12.2.3 Weilong jet burst/stall hover curve, ceiling bonk clamp & downhill slope ground-snap
+      let subGravityEff = gravityEff;
+      if (this.hunterId === 'jiahao' && !this.grounded && !this.ffylActive) {
+        if (this.jiahaoJetBoostTimer > 0) {
+          subGravityEff = gravityEff * 0.58;
+        } else if (this.jiahaoJetStallTimer > 0) {
+          const stallFrac = clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1);
+          this.playerVy *= Math.exp(-12.0 * subDt);
+          subGravityEff = gravityEff * lerp(0.45, 0.1, stallFrac);
+        }
+      }
+      this.playerVy += subGravityEff * subDt;
       this.playerY += this.playerVy * subDt;
 
       const ceilingY = sampleCeilingHeight(this.playerX, this.playerZ, subPrevY, PLAYER_RADIUS);
@@ -14120,6 +14263,12 @@ export class FpsGameEngine {
         this.playerVy = 0;
         if (!subWasGrounded) {
           landedThisFrame = true;
+          if (this.hunterId === 'jiahao') {
+            this.jiahaoJetBoostTimer = 0;
+            this.jiahaoJetStallTimer = 0;
+            this.jiahaoJetLockTimer = 0;
+            this.jiahaoJetStallHissPlayed = false;
+          }
         }
         this.grounded = true;
         this.doubleJumpAvailable = true;
@@ -14190,6 +14339,7 @@ export class FpsGameEngine {
           this.playerVx = 0;
           this.playerVy = 5.5;
           this.playerVz = 0;
+          this.clearJiahaoJetFlightState();
           this.grounded = false;
           this.doubleJumpAvailable = true;
           this.camStepOffsetY = 0;
@@ -14225,6 +14375,7 @@ export class FpsGameEngine {
           this.playerVy = 21.5;
           this.playerVx = ((bestX - this.playerX) / pullLen) * 13.5;
           this.playerVz = ((bestZ - this.playerZ) / pullLen) * 13.5;
+          this.clearJiahaoJetFlightState();
           this.grounded = false;
           this.doubleJumpAvailable = true;
           this.grappleCooldown = 0;
@@ -15498,6 +15649,10 @@ export class FpsGameEngine {
       jiahaoJetBoostAlpha:
         this.phase === 'playing'
           ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1)
+          : 0,
+      jiahaoJetStallAlpha:
+        this.phase === 'playing'
+          ? clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1)
           : 0,
     };
   }

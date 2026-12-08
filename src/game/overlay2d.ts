@@ -251,6 +251,59 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
+  // 1a. V12.2.3 Jiahao Weilong Jet Pressurized Air-Blast Vapor (burst) & Subtle Hover Rim (stall)
+  if (allowAmbientFx && state.jiahaoJetBoostAlpha > 0.02) {
+    const jb = clamp(state.jiahaoJetBoostAlpha, 0, 1);
+    const minDim = Math.min(cssW, cssH);
+    const maxR = Math.hypot(cx, cy);
+    ctx.save();
+    // Perimeter pressurized steam/air-shock mist (center 44% strictly clear for crosshair readability!)
+    const vaporGrad = ctx.createRadialGradient(cx, cy, minDim * 0.44, cx, cy, maxR * 0.98);
+    if (isLight) {
+      vaporGrad.addColorStop(0, 'rgba(190, 206, 214, 0)');
+      vaporGrad.addColorStop(0.55, `rgba(176, 196, 206, ${0.12 * jb})`);
+      vaporGrad.addColorStop(0.86, `rgba(148, 178, 186, ${0.24 * jb})`);
+      vaporGrad.addColorStop(1, `rgba(42, 168, 126, ${0.26 * jb})`);
+    } else {
+      vaporGrad.addColorStop(0, 'rgba(226, 236, 242, 0)');
+      vaporGrad.addColorStop(0.52, `rgba(218, 232, 238, ${0.12 * jb})`);
+      vaporGrad.addColorStop(0.85, `rgba(228, 240, 244, ${0.25 * jb})`);
+      vaporGrad.addColorStop(1, `rgba(182, 244, 222, ${0.3 * jb})`);
+    }
+    ctx.fillStyle = vaporGrad;
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    // Outer pressurized blast streaks (vanish instantaneously upon entering air-stall!)
+    const blastRays = 14;
+    ctx.strokeStyle = isLight
+      ? `rgba(26, 46, 54, ${0.2 * jb})`
+      : `rgba(232, 248, 244, ${0.32 * jb})`;
+    for (let i = 0; i < blastRays; i++) {
+      const a = (i / blastRays) * Math.PI * 2 + 0.19 + Math.sin(state.elapsed * 4.0 + i) * 0.015;
+      const innerR = maxR * (0.74 + ((i * 29) % 5) * 0.02);
+      ctx.lineWidth = i % 2 === 0 ? 2.4 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * innerR, cy + Math.sin(a) * innerR);
+      ctx.lineTo(cx + Math.cos(a) * maxR * 1.05, cy + Math.sin(a) * maxR * 1.05);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (allowAmbientFx && state.jiahaoJetStallAlpha > 0.02) {
+    const js = clamp(state.jiahaoJetStallAlpha, 0, 1);
+    const stallEdge = Math.sin(js * Math.PI) * 0.08;
+    if (stallEdge > 0.004) {
+      const minDim = Math.min(cssW, cssH);
+      const maxR = Math.hypot(cx, cy);
+      ctx.save();
+      const hoverGrad = ctx.createRadialGradient(cx, cy, minDim * 0.64, cx, cy, maxR);
+      hoverGrad.addColorStop(0, 'rgba(34, 229, 138, 0)');
+      hoverGrad.addColorStop(1, `rgba(34, 229, 138, ${stallEdge})`);
+      ctx.fillStyle = hoverGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+      ctx.restore();
+    }
+  }
+
   // 1b. RIFT Blade Storm High-Speed Magenta-Cyan Radial Rift Lines (skipped on esports/potato)
   if (allowAmbientFx && state.riftStormAlpha > 0.02) {
     const rA = clamp(state.riftStormAlpha, 0, 1);
@@ -1363,10 +1416,11 @@ export function renderOverlay2D(
 
   // 7. Sleek ECHO-4 Custom 4-Shape Crosshair Workshop (Melee Diamond OR Gun Crosshair) + Reload Bar + Hitmarker
   if (state.phase === 'playing') {
-    const outlineBacking = isLight ? 'rgba(18,22,30,0.72)' : 'rgba(5,6,8,0.78)';
+    const outlineBacking = isLight ? 'rgba(18,22,32,0.95)' : 'rgba(5,6,8,0.78)';
+    const outlineBoost = isLight ? 2.1 : 1.6;
     const drawCrispHairline = (x1: number, y1: number, x2: number, y2: number, color: string, w: number) => {
       ctx.strokeStyle = outlineBacking;
-      ctx.lineWidth = w + 1.6;
+      ctx.lineWidth = w + outlineBoost;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -2045,7 +2099,7 @@ function renderRadar(
   const radarRange = maxSpan <= 66 ? 36 : state.arenaId === 'sky-islands' ? 68 : 54;
 
   ctx.save();
-  ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.72)' : 'rgba(15, 19, 28, 0.72)';
+  ctx.fillStyle = isLight ? 'rgba(216, 224, 235, 0.90)' : 'rgba(15, 19, 28, 0.72)';
   ctx.strokeStyle = ink;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
@@ -2058,7 +2112,7 @@ function renderRadar(
   ctx.arc(rcx, rcy, radius, 0, Math.PI * 2);
   ctx.clip();
 
-  ctx.strokeStyle = isLight ? 'rgba(18, 22, 30, 0.14)' : 'rgba(0, 210, 255, 0.14)';
+  ctx.strokeStyle = isLight ? 'rgba(18, 22, 32, 0.26)' : 'rgba(0, 210, 255, 0.14)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(rcx, rcy, radius * 0.5, 0, Math.PI * 2);
@@ -2080,14 +2134,14 @@ function renderRadar(
   ctx.fillStyle =
     state.arenaId === 'citadel'
       ? isLight
-        ? 'rgba(138, 86, 94, 0.30)'
+        ? 'rgba(138, 72, 84, 0.52)'
         : 'rgba(104, 48, 64, 0.45)'
       : isTrainArenaId(state.arenaId)
         ? isLight
-          ? 'rgba(156, 114, 62, 0.32)'
+          ? 'rgba(148, 98, 44, 0.52)'
           : 'rgba(116, 78, 38, 0.48)'
         : isLight
-          ? 'rgba(94, 112, 140, 0.28)'
+          ? 'rgba(68, 84, 108, 0.52)'
           : 'rgba(59, 76, 105, 0.42)';
   ctx.beginPath();
   for (const b of arenaBoxes) {

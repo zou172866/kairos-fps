@@ -461,6 +461,97 @@ export class MeshBuilder {
   }
 
   /**
+   * Closed outward-wound 8-sided chamfered/elliptical tapered limb between arbitrary endpoints p0 -> p1.
+   * Uses a strictly right-handed (u, v, axis) frame with optional domed cap bevels so anatomical
+   * forearms, palms, and 3-phalanx fingers sculpt cleanly without blocky right-angle brick seams.
+   */
+  addTaperedLimb(
+    p0: Vec3,
+    p1: Vec3,
+    rx0: number,
+    rz0: number,
+    rx1: number,
+    rz1: number,
+    color: Vec3,
+    opts?: { upHint?: Vec3; cap0?: number; cap1?: number; emissive?: number; segments?: number }
+  ): void {
+    const dx = p1[0] - p0[0];
+    const dy = p1[1] - p0[1];
+    const dz = p1[2] - p0[2];
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-5) return;
+
+    const ax = dx / len;
+    const ay = dy / len;
+    const az = dz / len;
+
+    let refX = opts?.upHint ? opts.upHint[0] : 0;
+    let refY = opts?.upHint ? opts.upHint[1] : 1;
+    let refZ = opts?.upHint ? opts.upHint[2] : 0;
+    const refLen = Math.hypot(refX, refY, refZ) || 1;
+    refX /= refLen;
+    refY /= refLen;
+    refZ /= refLen;
+    if (Math.abs(ax * refX + ay * refY + az * refZ) > 0.94) {
+      if (Math.abs(ax) < 0.9) {
+        refX = 1;
+        refY = 0;
+        refZ = 0;
+      } else {
+        refX = 0;
+        refY = 0;
+        refZ = 1;
+      }
+    }
+
+    // u = normalize(cross(ref, axis)), v = cross(axis, u) => det([u, v, axis]) = +1 (right-handed)
+    let ux = refY * az - refZ * ay;
+    let uy = refZ * ax - refX * az;
+    let uz = refX * ay - refY * ax;
+    const uLen = Math.hypot(ux, uy, uz) || 1;
+    ux /= uLen;
+    uy /= uLen;
+    uz /= uLen;
+
+    const vx = ay * uz - az * uy;
+    const vy = az * ux - ax * uz;
+    const vz = ax * uy - ay * ux;
+
+    const segs = opts?.segments ?? 8;
+    const em = opts?.emissive ?? 0;
+    const cap0 = opts?.cap0 ?? 0;
+    const cap1 = opts?.cap1 ?? 0;
+
+    const ring0: Vec3[] = [];
+    const ring1: Vec3[] = [];
+    for (let i = 0; i < segs; i++) {
+      const theta = ((i + 0.5) / segs) * Math.PI * 2;
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
+      ring0.push([
+        p0[0] + ux * (rx0 * c) + vx * (rz0 * s),
+        p0[1] + uy * (rx0 * c) + vy * (rz0 * s),
+        p0[2] + uz * (rx0 * c) + vz * (rz0 * s),
+      ]);
+      ring1.push([
+        p1[0] + ux * (rx1 * c) + vx * (rz1 * s),
+        p1[1] + uy * (rx1 * c) + vy * (rz1 * s),
+        p1[2] + uz * (rx1 * c) + vz * (rz1 * s),
+      ]);
+    }
+
+    const tip0: Vec3 = [p0[0] - ax * cap0, p0[1] - ay * cap0, p0[2] - az * cap0];
+    const tip1: Vec3 = [p1[0] + ax * cap1, p1[1] + ay * cap1, p1[2] + az * cap1];
+
+    for (let i = 0; i < segs; i++) {
+      const next = (i + 1) % segs;
+      this.addQuad(ring0[i], ring0[next], ring1[next], ring1[i], color, em);
+      this.addTriangle(tip1, ring1[i], ring1[next], color, em);
+      this.addTriangle(tip0, ring0[next], ring0[i], color, em);
+    }
+  }
+
+  /**
    * Segmented polygonal torus hoop in YZ or XZ plane.
    */
   addHoop(

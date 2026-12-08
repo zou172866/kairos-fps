@@ -178,6 +178,7 @@ interface SkyUniforms {
   uTimeWarp: WebGLUniformLocation | null;
   uArenaMode: WebGLUniformLocation | null;
   uImpactFrame: WebGLUniformLocation | null;
+  uSkyTint: WebGLUniformLocation | null;
 }
 
 interface BeamUniforms {
@@ -412,7 +413,6 @@ export class FpsWebGLRenderer {
   private smearSkin: KnifeSkinId | null = null;
   private smearLastElapsed = -1;
   private smearStripVerts = new Float32Array(SMEAR_MAX_SAMPLES * 2 * 5);
-  private smearTipLineVerts = new Float32Array(SMEAR_MAX_SAMPLES * 3);
   private smearCurRoot = new Float32Array(3);
   private smearCurTip = new Float32Array(3);
   private knifePoseOut = {
@@ -533,6 +533,7 @@ export class FpsWebGLRenderer {
       uTimeWarp: gl.getUniformLocation(this.skyProg, 'uTimeWarp'),
       uArenaMode: gl.getUniformLocation(this.skyProg, 'uArenaMode'),
       uImpactFrame: gl.getUniformLocation(this.skyProg, 'uImpactFrame'),
+      uSkyTint: gl.getUniformLocation(this.skyProg, 'uSkyTint'),
     };
     this.outlineU = {
       uModel: gl.getUniformLocation(this.outlineProg, 'uModel'),
@@ -1332,6 +1333,7 @@ export class FpsWebGLRenderer {
 
     const aspect = this.canvas.width / Math.max(this.canvas.height, 1);
     const jetBoostAlpha = clamp01(state.jiahaoJetBoostAlpha ?? 0);
+    const jetStallAlpha = clamp01(state.jiahaoJetStallAlpha ?? 0);
     const jetFovKick =
       jetBoostAlpha > 0.001 ? easeOutQuart(jetBoostAlpha) * lerp(9.5, 3.8, state.viewModel.adsAlpha) : 0;
     const effFovDeg = Math.max(34, Math.min(116, state.fovDeg + state.fovKick + jetFovKick));
@@ -2464,14 +2466,31 @@ export class FpsWebGLRenderer {
       const popScale = 1 + (e.hitScalePop ?? 0) * 0.075;
       const totalScale = (e.eliteAffix ? 1.12 : 1.0) * popScale;
 
+      // P1-3 Zero-extra-draw procedural locomotion gait for moving ground enemies (bob + pursuit lean + stride roll)
+      let gaitBob = 0;
+      let gaitPitch = 0;
+      let gaitRoll = 0;
+      if (e.kind !== 'drone' && e.kind !== 'weaver' && e.kind !== 'archon' && e.kind !== 'goblin') {
+        const hSpeed = Math.hypot(e.vx, e.vz);
+        if (hSpeed > 0.35) {
+          const spdNorm = Math.min(1, hSpeed / 7.2);
+          const gaitPhase = state.elapsed * Math.max(4.6, hSpeed * 1.85) + e.id * 1.73;
+          gaitBob = Math.abs(Math.sin(gaitPhase)) * 0.045 * spdNorm;
+          gaitPitch = 0.095 * spdNorm;
+          gaitRoll = Math.sin(gaitPhase) * 0.045 * spdNorm;
+        }
+      }
+      const finalPitch = (Math.abs(flinchPitch) > 0.0005 ? -flinchPitch : 0) + gaitPitch;
+      const finalRoll = (Math.abs(flinchRoll) > 0.0005 ? flinchRoll : 0) + gaitRoll;
+
       const model = mat4SetTRSUniformInto(
         this.mWork,
         e.x,
-        e.y + bob,
+        e.y + bob + gaitBob,
         e.z,
         e.yaw,
-        Math.abs(flinchPitch) > 0.0005 ? -flinchPitch : 0,
-        Math.abs(flinchRoll) > 0.0005 ? flinchRoll : 0,
+        finalPitch,
+        finalRoll,
         totalScale
       );
 
@@ -2620,13 +2639,14 @@ export class FpsWebGLRenderer {
             ? 0.85
             : state.arenaId === 'speedrun-3'
               ? 0.65
-              : state.arenaId === 'train-heist'
-                ? 0.35
+              : state.arenaId === 'sky-islands'
+                ? 0.45
                 : 0.0;
     gl.uniform1f(this.skyU.uTime, state.elapsed);
     gl.uniform1f(this.skyU.uTimeWarp, effTimeWarp);
     gl.uniform1f(this.skyU.uArenaMode, arenaSkyMode);
     gl.uniform1f(this.skyU.uImpactFrame, this.frameImpactAlpha);
+    gl.uniform3f(this.skyU.uSkyTint, this.frameGradeTint[0], this.frameGradeTint[1], this.frameGradeTint[2]);
     gl.bindVertexArray(this.skyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -4104,8 +4124,9 @@ export class FpsWebGLRenderer {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const vm = state.viewModel;
       const knifeJetCurve = jetBoostAlpha > 0.001 ? Math.sin(jetBoostAlpha * Math.PI * 0.5) : 0;
+      const knifeStallCurve = jetStallAlpha > 0.001 ? Math.sin(jetStallAlpha * Math.PI) : 0;
       const knifeProne = clamp01(vm.proneAlpha ?? 0);
-      const vmFov = ((54 + knifeJetCurve * 5.0) * Math.PI) / 180;
+      const vmFov = ((54 + knifeJetCurve * 5.8) * Math.PI) / 180;
       const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const knifeScale = 0.245;
 
@@ -4119,7 +4140,8 @@ export class FpsWebGLRenderer {
         const drawActive = drawP > 0;
         const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
 
-        const baseTx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.026 - knifeProne * 0.022;
+        const baseTx =
+          0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.026 - knifeProne * 0.022 - knifeJetCurve * 0.026;
         const baseTy =
           -0.205 +
           breathY -
@@ -4129,13 +4151,20 @@ export class FpsWebGLRenderer {
           vm.slideTilt * 0.05 -
           vm.crouchAlpha * 0.018 -
           knifeProne * 0.048 -
-          knifeJetCurve * 0.018;
-        const baseTz = -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.03 + knifeJetCurve * 0.048;
+          knifeJetCurve * 0.064 +
+          knifeStallCurve * 0.012;
+        const baseTz = -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.03 + knifeJetCurve * 0.072;
         const baseRotX =
-          -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16 - knifeProne * 0.15 - knifeJetCurve * 0.1;
-        const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12 + knifeProne * 0.08;
+          -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16 - knifeProne * 0.15 - knifeJetCurve * 0.24;
+        const baseRotY =
+          0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12 + knifeProne * 0.08 + knifeJetCurve * 0.12;
         const baseRotZ =
-          0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06 - knifeProne * 0.13;
+          0.14 +
+          vm.slideTilt * 0.26 +
+          vm.sprintAlpha * 0.14 -
+          vm.crouchAlpha * 0.06 -
+          knifeProne * 0.13 +
+          knifeJetCurve * 0.14;
 
         let tx = baseTx;
         let ty = baseTy;
@@ -4343,12 +4372,12 @@ export class FpsWebGLRenderer {
               spinRotX += sX;
               tx += -0.115 * env + wristBreatheX;
               ty += (0.082 + Math.sin(introSpin * Math.PI) * 0.018) * env + wristBreatheY;
-              heroTx = 0.116;
-              heroTy = 0.008;
+              heroTx = 0.118;
+              heroTy = 0.004;
               heroTz = -0.50;
-              heroRotX = -0.26;
+              heroRotX = -0.14;
               heroRotY = 1.38 + glintWave * 0.04;
-              heroRotZ = 0.05;
+              heroRotZ = 0.16;
               sheenRimBoost = Math.max(sheenRimBoost, (0.3 + 0.22 * glintWave) * env);
               flashAmt = Math.max(flashAmt, (0.08 + 0.16 * glintWave) * env);
             } else if (state.knifeSkin === 'katana') {
@@ -4361,9 +4390,9 @@ export class FpsWebGLRenderer {
               heroTx = 0.132;
               heroTy = -0.032;
               heroTz = -0.58;
-              heroRotX = -0.78;
+              heroRotX = -0.84;
               heroRotY = 1.35 + glintWave * 0.05;
-              heroRotZ = 0.06;
+              heroRotZ = -0.06;
               sheenRimBoost = Math.max(sheenRimBoost, (0.32 + 0.24 * glintWave) * env);
               flashAmt = Math.max(flashAmt, (0.08 + 0.18 * glintWave) * env);
             } else if (state.knifeSkin === 'phase') {
@@ -4396,9 +4425,9 @@ export class FpsWebGLRenderer {
               heroTx = 0.098;
               heroTy = -0.042;
               heroTz = -0.56;
-              heroRotX = -0.5;
+              heroRotX = -0.34;
               heroRotY = 1.37 + glintWave * 0.045;
-              heroRotZ = 0.05;
+              heroRotZ = -0.08;
               sheenRimBoost = Math.max(sheenRimBoost, (0.32 + 0.24 * glintWave) * env);
               flashAmt = Math.max(flashAmt, (0.1 + 0.18 * glintWave + 0.16 * exitArc) * env);
             } else {
@@ -4409,12 +4438,12 @@ export class FpsWebGLRenderer {
               tx += -0.11 * env + wristBreatheX;
               ty += (0.068 + Math.sin(introSpin * Math.PI) * 0.025) * env + wristBreatheY;
               tz += -0.05 * env;
-              heroTx = 0.155;
-              heroTy = -0.012;
+              heroTx = 0.132;
+              heroTy = -0.044;
               heroTz = -0.59;
-              heroRotX = -0.22;
+              heroRotX = -0.26;
               heroRotY = 1.37 + glintWave * 0.045;
-              heroRotZ = 0.06;
+              heroRotZ = -0.08;
               sheenRimBoost = Math.max(sheenRimBoost, (0.34 + 0.24 * glintWave) * env);
               flashAmt = Math.max(flashAmt, (0.1 + 0.18 * glintWave) * env);
             }
@@ -4810,7 +4839,7 @@ export class FpsWebGLRenderer {
               this.smearCount -= 2;
             }
           } else {
-            // Subdivide wide angular/spatial steps with 1 zero-GC arc midpoint so fast spins stay curved
+            // Clean linear midpoint subdivision on wide steps (zero spike overshoot during swing reversals!)
             if (stepDist > 0.11) {
               const prevRx = this.smearRoots[prevOff];
               const prevRy = this.smearRoots[prevOff + 1];
@@ -4818,32 +4847,14 @@ export class FpsWebGLRenderer {
               const prevTx = this.smearTips[prevOff];
               const prevTy = this.smearTips[prevOff + 1];
               const prevTz = this.smearTips[prevOff + 2];
-              const midRx = (prevRx + this.smearCurRoot[0]) * 0.5;
-              const midRy = (prevRy + this.smearCurRoot[1]) * 0.5;
-              const midRz = (prevRz + this.smearCurRoot[2]) * 0.5;
-              let midDx = (prevTx + this.smearCurTip[0]) * 0.5 - midRx;
-              let midDy = (prevTy + this.smearCurTip[1]) * 0.5 - midRy;
-              let midDz = (prevTz + this.smearCurTip[2]) * 0.5 - midRz;
-              const curBladeLen = Math.hypot(
-                this.smearCurTip[0] - this.smearCurRoot[0],
-                this.smearCurTip[1] - this.smearCurRoot[1],
-                this.smearCurTip[2] - this.smearCurRoot[2]
-              );
-              const midLen = Math.hypot(midDx, midDy, midDz);
-              if (midLen > 0.01 && curBladeLen > 0.01) {
-                const scaleOut = curBladeLen / midLen;
-                midDx *= scaleOut;
-                midDy *= scaleOut;
-                midDz *= scaleOut;
-              }
               this.smearHead = (this.smearHead + 1) % SMEAR_MAX_SAMPLES;
               const mo = this.smearHead * 3;
-              this.smearRoots[mo] = midRx;
-              this.smearRoots[mo + 1] = midRy;
-              this.smearRoots[mo + 2] = midRz;
-              this.smearTips[mo] = midRx + midDx;
-              this.smearTips[mo + 1] = midRy + midDy;
-              this.smearTips[mo + 2] = midRz + midDz;
+              this.smearRoots[mo] = (prevRx + this.smearCurRoot[0]) * 0.5;
+              this.smearRoots[mo + 1] = (prevRy + this.smearCurRoot[1]) * 0.5;
+              this.smearRoots[mo + 2] = (prevRz + this.smearCurRoot[2]) * 0.5;
+              this.smearTips[mo] = (prevTx + this.smearCurTip[0]) * 0.5;
+              this.smearTips[mo + 1] = (prevTy + this.smearCurTip[1]) * 0.5;
+              this.smearTips[mo + 2] = (prevTz + this.smearCurTip[2]) * 0.5;
               if (this.smearCount < SMEAR_MAX_SAMPLES) {
                 this.smearCount++;
               }
@@ -4866,13 +4877,11 @@ export class FpsWebGLRenderer {
           const cnt = this.smearCount;
           const denom = Math.max(1, cnt - 1);
           const sv = this.smearStripVerts;
-          const tv = this.smearTipLineVerts;
           let arcLen = 0;
           let prevTx = 0;
           let prevTy = 0;
           let prevTz = 0;
           let sPtr = 0;
-          let tPtr = 0;
 
           for (let i = 0; i < cnt; i++) {
             const idx = (this.smearHead - i + SMEAR_MAX_SAMPLES) % SMEAR_MAX_SAMPLES;
@@ -4903,10 +4912,6 @@ export class FpsWebGLRenderer {
             sv[sPtr++] = tzp;
             sv[sPtr++] = 1.0;
             sv[sPtr++] = age;
-            // Outer tip ink contour vertex
-            tv[tPtr++] = txp;
-            tv[tPtr++] = typ;
-            tv[tPtr++] = tzp;
           }
 
           const smearIntensity =
@@ -4918,7 +4923,7 @@ export class FpsWebGLRenderer {
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-            // Single TRIANGLE_STRIP pass for hard-cut 2-band comic smear ribbon
+            // V12.3 Single-pass hard-cut 2-band comic smear ribbon + baked 3-4px #090B12 ink outer border
             gl.useProgram(this.smearProg);
             gl.uniformMatrix4fv(this.smearU.uViewProj, false, vmProj);
             gl.uniform3f(this.smearU.uColor, knifeRim[0], knifeRim[1], knifeRim[2]);
@@ -4927,20 +4932,6 @@ export class FpsWebGLRenderer {
             gl.bindBuffer(gl.ARRAY_BUFFER, this.smearBuf);
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, sv.subarray(0, cnt * 10));
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, cnt * 2);
-
-            // Outer blade-tip comic ink edge contour (#090B12) via creaseProg (uFogScale = 0.0)
-            gl.useProgram(this.creaseProg);
-            gl.uniformMatrix4fv(this.creaseU.uModel, false, identity);
-            gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
-            gl.uniform1f(this.creaseU.uDepthBias, -0.0005);
-            gl.uniform3f(this.creaseU.uInkColor, 0.035, 0.043, 0.071);
-            gl.uniform1f(this.creaseU.uAlpha, Math.min(0.92, 0.86 * smearIntensity));
-            gl.uniform3f(this.creaseU.uFogColor, this.frameFogColor[0], this.frameFogColor[1], this.frameFogColor[2]);
-            gl.uniform3f(this.creaseU.uFogParams, this.frameFogParams[0], this.frameFogParams[1], this.frameFogParams[2]);
-            gl.uniform1f(this.creaseU.uFogScale, 0.0);
-            gl.bindVertexArray(this.lineVao);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
-            this.drawStreamLineVerts(gl.LINE_STRIP, tv, cnt);
 
             gl.bindVertexArray(null);
             gl.disable(gl.BLEND);
@@ -4957,10 +4948,13 @@ export class FpsWebGLRenderer {
       const isSidearm = activeGun.archetype === 'sidearm';
       const isAwm = Boolean(activeGun.isAwm);
       const jetCurve = jetBoostAlpha > 0.001 ? Math.sin(jetBoostAlpha * Math.PI * 0.5) : 0;
+      const jetStallCurve = jetStallAlpha > 0.001 ? Math.sin(jetStallAlpha * Math.PI) : 0;
+      const jetHip = jetCurve * (1 - ads);
+      const stallHip = jetStallCurve * (1 - ads);
       const prone = clamp01(vm.proneAlpha ?? 0);
       const proneHip = prone * (1 - ads);
       const vmFov =
-        (lerp(56, isSidearm ? 46 : isAwm ? 40 : 42, ads) + jetCurve * lerp(5.5, 1.8, ads)) * (Math.PI / 180);
+        (lerp(56, isSidearm ? 46 : isAwm ? 40 : 42, ads) + jetCurve * lerp(6.2, 1.6, ads)) * (Math.PI / 180);
       const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const vmScale = isSidearm ? 0.212 : 0.202;
 
@@ -5255,7 +5249,8 @@ export class FpsWebGLRenderer {
         inspTx +
         boltTx -
         sprintCant * 0.032 -
-        proneHip * 0.012;
+        proneHip * 0.012 -
+        jetHip * 0.042;
       const ty =
         lerp(isSidearm ? -0.178 : isAwm ? -0.205 : -0.2, opticAdsY, ads) +
         breathY -
@@ -5273,7 +5268,9 @@ export class FpsWebGLRenderer {
         vm.crouchAlpha * 0.014 * (1 - ads) -
         proneHip * 0.044 -
         prone * ads * 0.004 -
-        jetCurve * lerp(0.018, 0.004, ads);
+        jetHip * 0.095 -
+        jetCurve * ads * 0.004 +
+        stallHip * 0.014;
       const tz = Math.min(
         -0.34,
         lerp(isSidearm ? -0.445 : isAwm ? -0.485 : -0.47, adsTargetZ, ads) +
@@ -5282,7 +5279,7 @@ export class FpsWebGLRenderer {
           inspTz +
           boltTz +
           proneHip * 0.024 +
-          jetCurve * lerp(0.056, 0.02, ads)
+          jetCurve * lerp(0.085, 0.018, ads)
       );
 
       const hipYawCant =
@@ -5291,7 +5288,8 @@ export class FpsWebGLRenderer {
         inspYaw +
         boltYaw +
         sprintCant * 0.16 +
-        proneHip * 0.045;
+        proneHip * 0.045 +
+        jetHip * 0.16;
       const pitchKick =
         vm.recoilPitch * lerp(isSidearm ? 0.22 : 0.18, 0.042, ads) -
         reloadCurve * 0.38 -
@@ -5301,7 +5299,9 @@ export class FpsWebGLRenderer {
         boltPitch -
         sprintCant * 0.06 -
         proneHip * 0.058 -
-        jetCurve * lerp(0.065, 0.015, ads);
+        jetHip * 0.25 -
+        jetCurve * ads * 0.012 +
+        stallHip * 0.018;
       const rollTilt =
         vm.recoilRoll * 0.1 -
         reloadCurve * 0.58 +
@@ -5313,7 +5313,7 @@ export class FpsWebGLRenderer {
         sprintCant * 0.14 -
         vm.crouchAlpha * 0.05 * (1 - ads) -
         prone * lerp(0.1, 0.0, ads) +
-        jetCurve * lerp(0.055, 0.0, ads);
+        jetHip * 0.24;
 
       // Map weapon +X barrel -> -Z downrange, +Z ejection -> +X right, -Z elemental core -> -X toward player!
       mat4SetTRSUniformInto(this.mVmModel, tx, ty, tz, hipYawCant, pitchKick, rollTilt, vmScale);
@@ -5323,10 +5323,11 @@ export class FpsWebGLRenderer {
       const elemCol = ELEMENT_TABLE[activeGun.element].rgb;
       const rarCol = RARITY_TABLE[activeGun.rarity].rgb;
       let vmRim: Vec3 = isAwm ? AWM_RIM : activeGun.element === 'kinetic' ? rarCol : elemCol;
-      if (jetCurve > 0.02) {
-        this.vmRimScratch[0] = lerp(vmRim[0], 0.13, jetCurve * 0.65);
-        this.vmRimScratch[1] = lerp(vmRim[1], 0.92, jetCurve * 0.65);
-        this.vmRimScratch[2] = lerp(vmRim[2], 0.56, jetCurve * 0.65);
+      if (jetCurve > 0.02 || jetStallCurve > 0.02) {
+        const jetGlow = Math.max(jetCurve * 0.7, jetStallCurve * 0.35);
+        this.vmRimScratch[0] = lerp(vmRim[0], 0.13, jetGlow);
+        this.vmRimScratch[1] = lerp(vmRim[1], 0.92, jetGlow);
+        this.vmRimScratch[2] = lerp(vmRim[2], 0.56, jetGlow);
         vmRim = this.vmRimScratch;
       } else if (state.ampCrosshairActive) {
         vmRim = [1.0, 0.82, 0.16];
@@ -5441,17 +5442,17 @@ export class FpsWebGLRenderer {
         const forendX = isAwm
           ? 0.94
           : activeGun.barrel === 'scatter'
-            ? 0.96
+            ? 0.99
             : activeGun.barrel === 'twin'
-              ? 0.88
-              : 0.92;
+              ? 0.91
+              : 0.95;
         const forendY = isAwm
-          ? -0.105
+          ? -0.095
           : activeGun.barrel === 'scatter'
-            ? -0.16
+            ? -0.135
             : activeGun.barrel === 'twin'
-              ? -0.1
-              : -0.095;
+              ? -0.078
+              : -0.07;
         mat4SetTRSUniformInto(
           this.mHandLocal,
           lerp(forendX, 1.08, pushupReach) - reloadCurve * 0.62,

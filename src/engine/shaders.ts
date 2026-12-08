@@ -41,6 +41,7 @@ uniform float uTime;
 uniform float uTimeWarp;
 uniform float uArenaMode;
 uniform float uImpactFrame;
+uniform vec3 uSkyTint;
 
 out vec4 fragColor;
 
@@ -54,12 +55,13 @@ void main() {
   float h = clamp(dir.y, -0.35, 1.0);
   float skyT = smoothstep(-0.04, 0.62, h);
 
-  // BL4 Kairos Mocha dark twilight vs Light comic-paper sky palette (Plaza vs Crimson Citadel)
-  float cit = clamp(uArenaMode, 0.0, 1.0);
-  vec3 mochaHorizon = vec3(0.11, 0.16, 0.24);
-  vec3 mochaZenith  = vec3(0.045, 0.058, 0.095);
-  vec3 lightHorizon = vec3(0.84, 0.88, 0.93);
-  vec3 lightZenith  = vec3(0.93, 0.95, 0.98);
+  // BL4 Kairos Mocha dark twilight vs Light comic-paper sky palette (Plaza vs Sky Islands vs Crimson Citadel)
+  float cit = smoothstep(0.65, 1.0, uArenaMode);
+  float skyIs = smoothstep(0.15, 0.50, uArenaMode) * (1.0 - cit);
+  vec3 mochaHorizon = mix(vec3(0.11, 0.16, 0.24), vec3(0.24, 0.14, 0.30), skyIs);
+  vec3 mochaZenith  = mix(vec3(0.045, 0.058, 0.095), vec3(0.075, 0.048, 0.155), skyIs);
+  vec3 lightHorizon = mix(vec3(0.84, 0.88, 0.93), vec3(0.90, 0.84, 0.93), skyIs);
+  vec3 lightZenith  = mix(vec3(0.93, 0.95, 0.98), vec3(0.86, 0.84, 0.96), skyIs);
 
   vec3 citMochaHorizon = vec3(0.28, 0.085, 0.09);
   vec3 citMochaZenith  = vec3(0.075, 0.032, 0.095);
@@ -78,42 +80,51 @@ void main() {
   );
   vec3 col = mix(horizonCol, zenithCol, skyT);
 
-  // Warm Kairos amber horizon glow ribbon (intensified molten amber-crimson in Citadel)
+  // Warm Kairos amber horizon glow ribbon (rose-gold in Sky Islands, molten amber-crimson in Citadel)
   float glowBand = (1.0 - smoothstep(0.0, 0.22, abs(dir.y - 0.02)));
   vec3 plazaAmber = mix(vec3(0.32, 0.22, 0.05), vec3(1.0, 0.86, 0.56), uLightMode);
+  vec3 skyRoseGold = mix(vec3(0.56, 0.24, 0.42), vec3(0.98, 0.72, 0.76), uLightMode);
+  vec3 baseAmber = mix(plazaAmber, skyRoseGold, skyIs);
   vec3 citMolten  = mix(vec3(0.68, 0.16, 0.06), vec3(0.98, 0.62, 0.36), uLightMode);
-  vec3 amberGlow  = mix(plazaAmber, citMolten, cit);
+  vec3 amberGlow  = mix(baseAmber, citMolten, cit);
   col = mix(col, amberGlow, glowBand * mix(0.28, 0.20, uLightMode) * mix(1.0, 1.35, cit));
 
   vec3 inkCol = mix(vec3(0.025, 0.032, 0.05), vec3(0.071, 0.086, 0.118), uLightMode);
+  vec3 skyTintSafe = dot(uSkyTint, uSkyTint) > 0.01 ? uSkyTint : vec3(1.0);
+  vec3 modeTint = skyTintSafe * 0.5 + 0.5;
 
   // Plaza celestial body vs Citadel Crimson Solar Eclipse & Rift Nebula
-  vec3 moonDir = normalize(vec3(0.46, 0.35, -0.82));
+  vec3 moonDir = normalize(vec3(0.46, 0.36, -0.81));
   float moonDot = dot(dir, moonDir);
   if (cit < 0.5) {
-    // Stylized Kairos Twin-Moon silhouette in upper North-East sky (creamy moon-white + cool-silver companion)
-    float moonDisc = smoothstep(0.9960, 0.9965, moonDot);
-    float moonRim  = smoothstep(0.9950, 0.9955, moonDot) * (1.0 - moonDisc);
-    vec3 moonFill  = mix(vec3(0.91, 0.85, 0.70), vec3(0.96, 0.90, 0.74), uLightMode) * 0.88;
+    // V12.3 Sculpted Twin-Moon silhouette: shrunk primary (3.5deg) & companion (1.6deg) with hard 2-tone cel terminator
+    float moonDisc = smoothstep(0.99805, 0.99825, moonDot);
+    float moonRim  = smoothstep(0.99768, 0.99792, moonDot) * (1.0 - moonDisc);
+    float moonLit  = step(0.99812, dot(dir, normalize(moonDir + vec3(-0.024, -0.014, 0.0))));
+    vec3 moonBase  = mix(vec3(0.91, 0.85, 0.70), vec3(0.95, 0.89, 0.75), uLightMode) * 0.88 * modeTint;
+    vec3 moonFill  = mix(moonBase * 0.64, moonBase, moonLit);
 
-    vec3 moon2Dir  = normalize(vec3(0.32, 0.44, -0.84));
-    float moon2Dot = dot(dir, moon2Dir);
-    float moon2Disc = smoothstep(0.9991, 0.9994, moon2Dot);
-    float moon2Rim  = smoothstep(0.9985, 0.9988, moon2Dot) * (1.0 - moon2Disc);
-    vec3 moon2Fill  = mix(vec3(0.62, 0.70, 0.78), vec3(0.76, 0.82, 0.88), uLightMode);
+    vec3 moon2Dir   = normalize(vec3(0.35, 0.43, -0.83));
+    float moon2Dot  = dot(dir, moon2Dir);
+    float moon2Disc = smoothstep(0.99956, 0.99966, moon2Dot);
+    float moon2Rim  = smoothstep(0.99940, 0.99952, moon2Dot) * (1.0 - moon2Disc);
+    float moon2Lit  = step(0.99960, dot(dir, normalize(moon2Dir + vec3(-0.011, -0.007, 0.0))));
+    vec3 moon2Base  = mix(vec3(0.64, 0.72, 0.82), vec3(0.76, 0.82, 0.88), uLightMode) * modeTint;
+    vec3 moon2Fill  = mix(moon2Base * 0.66, moon2Base, moon2Lit);
 
     // Tilted atmospheric sky-cyan Vault orbital arc masked cleanly behind BOTH moons (zero green-mud overlap)
     float arcCoord = abs(dir.y - 0.26 - dir.x * 0.22);
     float arcLine = (1.0 - smoothstep(0.004, 0.014, arcCoord)) * smoothstep(0.04, 0.28, dir.y);
-    float arcOcclude = (1.0 - smoothstep(0.9942, 0.9955, moonDot)) * (1.0 - smoothstep(0.9980, 0.9988, moon2Dot));
+    float arcOcclude = (1.0 - smoothstep(0.99725, 0.99785, moonDot)) * (1.0 - smoothstep(0.99915, 0.99948, moon2Dot));
     arcLine *= arcOcclude;
-    vec3 arcCol = mix(vec3(0.24, 0.72, 0.84), vec3(0.14, 0.52, 0.64), uLightMode);
-    col = mix(col, arcCol, arcLine * (0.36 + 0.06 * sin(uTime * 1.8)));
+    vec3 arcCol = mix(vec3(0.24, 0.72, 0.84), vec3(0.16, 0.50, 0.64), uLightMode) * modeTint;
+    col = mix(col, arcCol, arcLine * (0.34 + 0.06 * sin(uTime * 1.8)));
 
-    col = mix(col, moonFill, moonDisc * 0.96);
-    col = mix(col, inkCol, moonRim * 0.95);
-    col = mix(col, moon2Fill, moon2Disc * 0.94);
-    col = mix(col, inkCol, moon2Rim * 0.92);
+    float rimMix = mix(0.90, 0.55, uLightMode);
+    col = mix(col, moonFill, moonDisc * 0.95);
+    col = mix(col, inkCol, moonRim * rimMix);
+    col = mix(col, moon2Fill, moon2Disc * 0.93);
+    col = mix(col, inkCol, moon2Rim * rimMix);
   } else {
     // Crimson-Gold Rift Nebula ribbons sweeping across Orbital Citadel sky
     float nebCoord = dir.y * 3.8 + sin(dir.x * 4.5 + uTime * 0.24) * 0.35 + cos(dir.z * 3.6 - uTime * 0.18) * 0.28;
@@ -362,7 +373,7 @@ void main() {
     float minorFade = 1.0 - smoothstep(0.22, 0.48, max(floorFw1.x, floorFw1.y));
     float minorLine = (1.0 - min(min(g1.x, g1.y), 1.0)) * upMask * nearMask * minorFade * (1.0 - fogF);
 
-    float gridMix = clamp(majorLine * 0.22 + minorLine * 0.08, 0.0, 0.28);
+    float gridMix = clamp(majorLine * 0.22 + minorLine * 0.08, 0.0, 0.28) * mix(1.0, 0.58, uLightMode);
     baseCol = mix(baseCol, uInkColor, gridMix);
   }
 
@@ -386,6 +397,11 @@ void main() {
 
   // Per-mode subtle comic color grading (always 1.0 on ViewModel)
   baseCol *= uGradeTint;
+
+  // Light-theme architectural highlight ceiling (prevents bright walls blowing out to chalky lavender)
+  if (uLightMode > 0.5 && uViewmodel < 0.5) {
+    baseCol = min(baseCol, vec3(0.86));
+  }
 
   // Kill Impact Frame (<= 16ms): world flashes paper-white #F2EEE6, victim snaps silhouette-black; ViewModel excluded
   if (uImpactFrame > 0.01 && uViewmodel < 0.5) {
@@ -670,13 +686,15 @@ uniform float uIntensity;
 out vec4 fragColor;
 
 void main() {
-  // Hard-cut 2-band comic smear ribbon (vUv.x: 0=root -> 1=tip; vUv.y: 0=newest -> 1=oldest)
-  float coreBand = smoothstep(0.52, 0.56, vUv.x);
-  float tailFade = 1.0 - smoothstep(0.70, 1.0, vUv.y);
-  float alpha = mix(0.36, 0.86, coreBand) * tailFade * uIntensity;
+  // V12.3 True hard-cut 2-band comic smear ribbon + baked 3-4px outer tip ink edge (zero ANGLE 1px line fallback!)
+  float coreBand = step(0.55, vUv.x);
+  float inkEdge  = step(0.942, vUv.x);
+  float tailCut  = 1.0 - step(0.84, vUv.y);
+  float alpha    = mix(0.62, 0.92, coreBand) * tailCut * uIntensity;
   if (alpha < 0.05) discard;
-  vec3 col = mix(uColor, mix(uColor, vec3(1.0), 0.40), coreBand);
-  fragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.95));
+  vec3 col = mix(uColor, mix(uColor, vec3(1.0), 0.42), coreBand);
+  col = mix(col, vec3(0.035, 0.043, 0.071), inkEdge);
+  fragColor = vec4(clamp(col, 0.0, 1.0), clamp(max(alpha, inkEdge * tailCut * uIntensity * 0.96), 0.0, 0.96));
 }
 `;
 

@@ -1491,6 +1491,7 @@ export interface RenderFrameState {
   // V12.2 Hunter Jiahao visual state
   jiahaoFootC4Timer: number;
   jiahaoJetBoostAlpha: number;
+  jiahaoJetStallAlpha: number;
 }
 
 export interface InspectBannerInfo {

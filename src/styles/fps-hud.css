@@ -4947,7 +4947,7 @@
   border: 2px solid var(--bl-ink);
   border-right: 4px solid var(--inspect-color, var(--bl-accent));
   box-shadow: 2.5px 2.5px 0 var(--bl-shadow-color);
-  max-width: 290px;
+  max-width: 332px;
   pointer-events: none;
   opacity: 0;
   will-change: transform, opacity;
@@ -5010,8 +5010,8 @@
 }
 
 .inspect-banner-line2 {
-  max-width: 268px;
-  font-size: 10.5px;
+  max-width: 312px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--bl-text-sec);
   text-align: right;
@@ -5022,7 +5022,7 @@
 
 .inspect-banner-line2.is-red {
   font-style: italic;
-  color: var(--bl-red-text);
+  color: #FF6B81;
 }
 
 .bl-scope[data-bl-mode="light"] .inspect-banner-line2 {
@@ -5031,6 +5031,19 @@
 
 .bl-scope[data-bl-mode="light"] .inspect-banner-line2.is-red {
   color: #FF8DA1;
+}
+
+/* Light-theme crisp comic buttons: drop muddy dark text-shadow on bright button fills */
+.bl-scope[data-bl-mode="light"] .bl-btn:not(.is-primary):not(.is-danger) {
+  color: #121620;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+
+.bl-scope[data-bl-mode="light"] .bl-btn.is-primary {
+  color: #121620;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
 }
 
 /* Mobile Touch Inspect Banner: centered above ammo dock on landscape/CW rotated, right-cleared above action cluster on portrait */

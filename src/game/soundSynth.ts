@@ -3891,6 +3891,42 @@ export class FpsSoundSynth {
     spool.stop(now + 0.32);
   }
 
+  /** V12.2.3: Crisp pneumatic air-brake pressure release hiss upon entering Weilong mid-air stall */
+  public playJetStallBrake(): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(1680, now);
+      hp.frequency.exponentialRampToValueAtTime(620, now + 0.22);
+      hp.Q.setValueAtTime(1.8, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.15, now + 0.018);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
+      src.connect(hp).connect(ng).connect(out);
+      src.start(now);
+      src.stop(now + 0.26);
+    }
+
+    const bleed = ctx.createOscillator();
+    const bg = ctx.createGain();
+    bleed.type = 'triangle';
+    bleed.frequency.setValueAtTime(1180, now);
+    bleed.frequency.exponentialRampToValueAtTime(390, now + 0.19);
+    bg.gain.setValueAtTime(0.042, now);
+    bg.gain.exponentialRampToValueAtTime(0.0008, now + 0.21);
+    bleed.connect(bg).connect(out);
+    bleed.start(now);
+    bleed.stop(now + 0.22);
+  }
+
   /** V12.2: Sharp tactical 2.4kHz / 2.9kHz C4 LED beep */
   public playC4Beep(urgent = false): void {
     const audio = this.ensure();

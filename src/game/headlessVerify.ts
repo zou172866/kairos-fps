@@ -5315,10 +5315,11 @@ export function runHeadlessVerification(): VerificationReport {
 
   // 46. V12.1 Wave B: First-Person Hands, Dual-Layer Recoil, 16ms Impact Frame, Comic Onomatopoeia & Maliwan 2+1 Palette
   {
-    // 46a. All 4 First-Person Comic Mechanical Glove meshes have positive signed volume & crisp creases
+    // 46a. All 5 Anatomical Stylized First-Person Hand meshes have positive signed volume & crisp creases
     const handMeshes = [
       { name: 'gun-right', mesh: buildGunRightHandMesh() },
       { name: 'gun-left', mesh: buildGunLeftHandMesh() },
+      { name: 'gun-left-open', mesh: buildGunLeftOpenHandMesh() },
       { name: 'knife-closed', mesh: buildKnifeRightHandMesh('closed') },
       { name: 'knife-open', mesh: buildKnifeRightHandMesh('open') },
     ];
@@ -5328,6 +5329,28 @@ export function runHeadlessVerification(): VerificationReport {
         h.mesh.vertexCount > 0 && h.mesh.creaseVertexCount > 0 && Number.isFinite(vol) && vol > 0,
         `46a hand mesh ${h.name} invalid: verts=${h.mesh.vertexCount}, creases=${h.mesh.creaseVertexCount}, vol=${vol}`
       );
+    }
+    // Verify Plaza title camera remains strictly unobstructed across full title sweep (no wall/tower clipping!)
+    {
+      const titleEng = new FpsGameEngine(() => {});
+      titleEng.setStartArena('plaza');
+      const plazaBoxes = getArenaConfig('plaza').boxes;
+      for (let i = 0; i < 40; i++) {
+        titleEng.step(0.5);
+        const trs = titleEng.getRenderState();
+        const [tx, ty, tz] = trs.eyePos;
+        assert(ty >= 8.5, `46a title camera too low (risk clipping): y=${ty}`);
+        for (const b of plazaBoxes) {
+          const inside =
+            tx > b.minX - 0.6 &&
+            tx < b.maxX + 0.6 &&
+            ty > b.minY - 0.6 &&
+            ty < b.maxY + 0.6 &&
+            tz > b.minZ - 0.6 &&
+            tz < b.maxZ + 0.6;
+          assert(!inside, `46a title camera clipped collider ${b.id} at (${tx.toFixed(2)}, ${ty.toFixed(2)}, ${tz.toFixed(2)})`);
+        }
+      }
     }
 
     // 46b. Dual-Layer Snappy Recoil (Fast Kick k=900,c=42 + Sustained Climb k=135,c=18) snaps, recovers, stays bounded & clears on swap/reset
@@ -5664,24 +5687,129 @@ export function runHeadlessVerification(): VerificationReport {
     jh.parriedProjectiles = [];
     jh.enemies = [];
 
-    // 47d. [E] Jet Boost sets 6.0s cooldown, launches player, and killing an enemy immediately resets cooldown to 0 (+ kill/wipe callouts)
+    // 47d. [E] V12.2.3 Weilong 2-Stage Jet: 0.25s burst + 0.22s fire/ADS lock buffer -> 0.32s mid-air brake & hover stall -> touchdown + kill refresh
     jh.switchSlot(0);
-    for (let i = 0; i < 8; i++) jh.step(0.05);
+    jh.enemies = [];
+    jh.crates = [];
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.grounded = true;
+    for (let i = 0; i < 16; i++) jh.step(0.05); // finish prior 47b AWM bolt fireTimer (~1.05s)
     const jetStartZ = jh.playerZ;
     jh.yaw = 0;
-    jh.pitch = 0;
+    jh.pitch = -0.22;
+    const jetBufTarget = jh.spawnEnemy('loader', [0, 0, 2]);
+    jetBufTarget.shield = 500;
+    jetBufTarget.armor = 500;
+    jetBufTarget.flesh = 500;
+    const jetBufHp0 = jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh;
     assert(jh.triggerJiahaoJet(), '47d triggerJiahaoJet() returned false');
     assert(
       Math.abs(jh.novaCooldown - 6.0) < 0.05 &&
         jh.getRenderState().jiahaoJetBoostAlpha > 0.9 &&
+        jh.getRenderState().jiahaoJetStallAlpha === 0 &&
         jh.buildHudSnapshot().comicCallout?.text === '我来同你玩',
       `47d Jet cooldown/boost/callout mismatch: cd=${jh.novaCooldown}, boostAlpha=${jh.getRenderState().jiahaoJetBoostAlpha}`
     );
-    for (let i = 0; i < 6; i++) jh.step(0.04);
+    // During first 0.22s burst tuck: ADS is locked at 0 and LMB fire is buffered (does not fire yet, does not drop click)
+    jh.setTouchAds(true);
+    jh.step(0.04); // t=0.04s
+    jh.step(0.04); // t=0.08s
+    jh.fireActiveWeapon(); // buffered while lockTimer > 0
     assert(
-      Math.abs(jh.playerZ - jetStartZ) > 3.0,
-      `47d Jet boost did not propel player forward: dz=${(jh.playerZ - jetStartZ).toFixed(2)}`
+      jh.adsAlpha === 0 &&
+        jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh === jetBufHp0,
+      `47d Jet burst lock failed to defer ADS/fire: ads=${jh.adsAlpha.toFixed(3)}, hp=${jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh}/${jetBufHp0}`
     );
+    for (let i = 0; i < 4; i++) jh.step(0.04); // t=0.24s (lock just cleared at 0.22s!)
+    const burstEndSpeed = Math.hypot(jh.playerVx, jh.playerVz);
+    assert(
+      Math.abs(jh.playerZ - jetStartZ) > 3.5 &&
+        jh.adsAlpha > 0.25 &&
+        jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh < jetBufHp0 &&
+        jh.jiahaoFootC4Timer === 0,
+      `47d Jet burst displacement or buffered fire/ADS failed: dz=${(jh.playerZ - jetStartZ).toFixed(2)}, ads=${jh.adsAlpha.toFixed(2)}, hp=${jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh}/${jetBufHp0}, c4=${jh.jiahaoFootC4Timer}`
+    );
+    jh.setTouchAds(false);
+    // Enter Stage 2 mid-air stall (0.25s -> 0.57s): sharp horizontal air-brake + sustained hover hang
+    jh.step(0.04); // t=0.28s -> entered stall
+    const stallStartState = jh.getRenderState();
+    const stallStartY = jh.playerY;
+    assert(
+      stallStartState.jiahaoJetBoostAlpha === 0 &&
+        stallStartState.jiahaoJetStallAlpha > 0.7 &&
+        !jh.grounded &&
+        stallStartY > 0.6,
+      `47d Jet failed to enter mid-air stall: boostA=${stallStartState.jiahaoJetBoostAlpha.toFixed(2)}, stallA=${stallStartState.jiahaoJetStallAlpha.toFixed(2)}, y=${stallStartY.toFixed(2)}, grounded=${jh.grounded}`
+    );
+    for (let i = 0; i < 6; i++) jh.step(0.04); // t=0.52s (0.24s deep inside stall)
+    const stallEndSpeed = Math.hypot(jh.playerVx, jh.playerVz);
+    assert(
+      !jh.grounded &&
+        jh.playerY > 0.55 &&
+        Math.abs(jh.playerY - stallStartY) < 0.35 &&
+        stallEndSpeed < burstEndSpeed * 0.45,
+      `47d Jet mid-air stall brake/hover failed: y0=${stallStartY.toFixed(2)}->y1=${jh.playerY.toFixed(2)}, spd=${burstEndSpeed.toFixed(1)}->${stallEndSpeed.toFixed(1)}, grounded=${jh.grounded}`
+    );
+    // Finish stall & smoothly touch down
+    for (let i = 0; i < 16; i++) jh.step(0.04); // t=1.16s
+    assert(
+      jh.grounded && jh.getRenderState().jiahaoJetStallAlpha === 0,
+      `47d Jet failed smooth post-stall landing: grounded=${jh.grounded}, stallA=${jh.getRenderState().jiahaoJetStallAlpha}`
+    );
+    // 47d edge-case regressions: pause clears buffered shot (no accidental AWM self-C4 on resume), early touchdown unlocks immediately, FFYL clears jet flight state
+    jh.novaCooldown = 0;
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.grounded = true;
+    jh.pitch = 0.5;
+    for (let i = 0; i < 8; i++) jh.step(0.05); // finish AWM fireTimer
+    assert(jh.triggerJiahaoJet(), '47d edge-case jet #2 failed');
+    jh.step(0.04);
+    jh.fireActiveWeapon(); // buffered during 0.22s lock
+    jh.setPaused(true);
+    jh.setPaused(false);
+    for (let i = 0; i < 6; i++) jh.step(0.04); // past lock window — buffered shot must have been cleared by pause!
+    assert(
+      jh.jiahaoFootC4Timer === 0,
+      `47d Pause failed to clear buffered jet fire (would auto-shoot AWM on resume): c4=${jh.jiahaoFootC4Timer}`
+    );
+    // Early touchdown during <0.22s burst clears lock immediately & FFYL clears active jet/stall state
+    jh.novaCooldown = 0;
+    jh.playerY = 0;
+    jh.playerVy = 0;
+    jh.grounded = true;
+    assert(jh.triggerJiahaoJet(), '47d edge-case jet #3 failed');
+    jh.playerY = 0.01;
+    jh.playerVy = -5.0; // force immediate ground touchdown during <0.22s burst
+    jh.step(0.02);
+    jh.setTouchAds(true);
+    jh.step(0.04);
+    assert(
+      jh.grounded && jh.getRenderState().jiahaoJetBoostAlpha === 0 && jh.adsAlpha > 0.2,
+      `47d Early landing did not unlock jet lockTimer: grounded=${jh.grounded}, boostA=${jh.getRenderState().jiahaoJetBoostAlpha}, ads=${jh.adsAlpha.toFixed(2)}`
+    );
+    jh.setTouchAds(false);
+    jh.novaCooldown = 0;
+    assert(jh.triggerJiahaoJet(), '47d edge-case jet #4 failed');
+    jh.enterFightForYourLife();
+    assert(
+      jh.getRenderState().jiahaoJetBoostAlpha === 0 && jh.getRenderState().jiahaoJetStallAlpha === 0,
+      '47d enterFightForYourLife did not clear active jet flight state'
+    );
+    jh.ffylActive = false;
+    jh.ffylTimeLeft = 0;
+    jh.waveFfylCount = 0;
+    jh.enemies = [];
+    jh.pitch = 0;
     // Kill 1 of 2 enemies -> jet cooldown resets immediately to 0 & callout = '你不行，下一个'
     const jetKill1 = jh.spawnEnemy('raider', [0, 0, -4]);
     const jetKill2 = jh.spawnEnemy('raider', [8, 0, -14]);
@@ -5849,6 +5977,7 @@ export function runHeadlessVerification(): VerificationReport {
     sfx47.playJiahaoVoice('wipe');
     sfx47.playAwmBoltRack();
     sfx47.playJetBoost();
+    sfx47.playJetStallBrake();
     sfx47.playC4Beep(false);
     sfx47.playC4Beep(true);
     sfx47.playC4Detonate();

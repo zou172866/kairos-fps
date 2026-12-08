@@ -74,9 +74,9 @@ function buildSidearmMesh(
     rot: [0, 0, -0.32],
   });
   mb.addBox(0.055, 0.22, 0.208, mutedTrim, { pos: [-0.25, -0.33, 0], rot: [0, 0, -0.32] });
-  // Flared beveled tactical magwell / pommel basepad
-  mb.addBox(0.25, 0.082, 0.21, mutedTrim, { pos: [-0.35, -0.57, 0], rot: [0, 0, -0.32] });
-  mb.addBox(0.18, 0.035, 0.22, elemCol, { pos: [-0.36, -0.60, 0], rot: [0, 0, -0.32], emissive: 0.92 });
+  // Flared beveled tactical magwell / pommel basepad (Maliwan restrains glowing elemCol strictly to reactor coil <= 10%)
+  mb.addBox(0.25, 0.082, 0.21, isMaliwan ? DARK_STEEL : mutedTrim, { pos: [-0.35, -0.57, 0], rot: [0, 0, -0.32] });
+  mb.addBox(0.18, 0.035, 0.22, isMaliwan ? trimCol : elemCol, { pos: [-0.36, -0.60, 0], rot: [0, 0, -0.32], emissive: isMaliwan ? 0.65 : 0.92 });
 
   // Crisp enclosed trigger guard loop + curved metallic trigger
   mb.addBox(0.30, 0.038, 0.095, DARK_STEEL, { pos: [-0.02, -0.295, 0] });
@@ -129,10 +129,10 @@ function buildSidearmMesh(
 
   // 4. SHORT HEAVY VENTED BARREL + COMPENSATOR MUZZLE BRAKE + UNDER-BARREL NEON LASER RAIL
   mb.addChamferBeamX(0.76, 0.195, 0.185, 0.045, bodyDark, { pos: [0.84, 0.115, 0] });
-  mb.addBox(0.62, 0.045, 0.13, mutedTrim, { pos: [0.84, 0.215, 0] });
-  // 3 heavy barrel cooling vents (Maliwan confines elemCol to compact energy core/coil <= 15%)
+  mb.addBox(0.62, 0.045, 0.13, isMaliwan ? GUNMETAL : mutedTrim, { pos: [0.84, 0.215, 0] });
+  // 3 heavy barrel cooling vents (Maliwan keeps vents clean gunmetal so 2+1 violet/magenta + <=10% elem core pops)
   for (let i = 0; i < 3; i++) {
-    mb.addBox(0.10, 0.058, 0.202, isMaliwan ? mutedTrim : elemCol, {
+    mb.addBox(0.10, 0.058, 0.202, isMaliwan ? GUNMETAL : elemCol, {
       pos: [0.64 + i * 0.18, 0.125, 0],
       emissive: isMaliwan ? 0 : 0.95,
     });
@@ -140,16 +140,16 @@ function buildSidearmMesh(
   // Rifled gunmetal barrel bore & crisp ported muzzle brake
   mb.addCylinder(0.056, 0.06, 0.34, 10, 'x', GUNMETAL, { pos: [1.18, 0.115, 0] });
   mb.addChamferBeamX(0.22, 0.165, 0.165, 0.036, DARK_STEEL, { pos: [1.32, 0.115, 0] });
-  mb.addBox(0.08, 0.18, 0.175, mutedTrim, { pos: [1.26, 0.115, 0] });
-  mb.addBox(0.045, 0.075, 0.182, isMaliwan ? trimCol : elemCol, { pos: [1.34, 0.115, 0], emissive: 0.92 });
+  mb.addBox(0.08, 0.18, 0.175, isMaliwan ? GUNMETAL : mutedTrim, { pos: [1.26, 0.115, 0] });
+  mb.addBox(0.045, 0.075, 0.182, isMaliwan ? trimCol : elemCol, { pos: [1.34, 0.115, 0], emissive: 0.85 });
 
   // Under-barrel tactical laser / neon energy rail + glowing front lens
   mb.addChamferBeamX(0.62, 0.092, 0.135, 0.024, DARK_STEEL, { pos: [0.82, -0.045, 0] });
-  mb.addBox(0.52, 0.032, 0.15, isMaliwan ? mutedTrim : elemCol, {
+  mb.addBox(0.52, 0.032, 0.15, isMaliwan ? GUNMETAL : elemCol, {
     pos: [0.82, -0.045, 0],
     emissive: isMaliwan ? 0 : 1.0,
   });
-  mb.addCylinder(0.032, 0.036, 0.10, 8, 'x', elemCol, { pos: [1.15, -0.045, 0], emissive: 1.0 });
+  mb.addCylinder(0.028, 0.032, 0.09, 8, 'x', isMaliwan ? trimCol : elemCol, { pos: [1.15, -0.045, 0], emissive: 0.92 });
 
   // 5. COMPACT OPEN-CENTER PISTOL MICRO-OPTIC (zero crosshair occlusion!)
   if (weapon.optic === 'reflex') {
@@ -177,11 +177,11 @@ function buildSidearmMesh(
   }
 
   // 6. LEFT-FLANK (-Z) ELEMENTAL REACTOR CELL & RARITY CREST (directly visible to FPS player!)
-  mb.addBox(0.32, 0.085, 0.055, DARK_STEEL, { pos: [0.36, -0.05, -0.12] });
-  mb.addCylinder(0.036, 0.036, 0.26, 8, 'x', elemCol, { pos: [0.36, -0.05, -0.145], emissive: 1.0 });
+  mb.addBox(0.28, 0.078, 0.052, DARK_STEEL, { pos: [0.36, -0.05, -0.12] });
+  mb.addCylinder(0.028, 0.028, isMaliwan ? 0.18 : 0.26, 8, 'x', elemCol, { pos: [0.36, -0.05, -0.145], emissive: 1.0 });
   const sideCrestCol = isMaliwan ? trimCol : rarityCol;
-  mb.addBox(isMaliwan ? 0.16 : 0.24, 0.042, 0.045, sideCrestCol, { pos: [-0.14, 0.02, -0.125], emissive: 0.94 });
-  mb.addBox(isMaliwan ? 0.16 : 0.24, 0.042, 0.045, sideCrestCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.94 });
+  mb.addBox(isMaliwan ? 0.15 : 0.24, 0.038, 0.042, sideCrestCol, { pos: [-0.14, 0.02, -0.125], emissive: 0.9 });
+  mb.addBox(isMaliwan ? 0.15 : 0.24, 0.038, 0.042, sideCrestCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.9 });
 
   return {
     mesh: mb.build(),

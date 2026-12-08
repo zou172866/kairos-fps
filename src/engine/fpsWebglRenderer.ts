@@ -88,7 +88,12 @@ import {
   SMEAR_FRAG,
   SMEAR_VERT,
 } from './shaders';
-import { buildLootPickupMesh, buildThrownWeaponMesh, buildWeaponMesh } from './weaponGeometry';
+import {
+  buildC4Mesh,
+  buildLootPickupMesh,
+  buildThrownWeaponMesh,
+  buildWeaponMesh,
+} from './weaponGeometry';
 
 interface GpuMesh {
   vao: WebGLVertexArrayObject;
@@ -235,6 +240,7 @@ const SMEAR_MAX_SAMPLES = 14;
 
 const ZERO_VEC3: Vec3 = [0, 0, 0];
 const TRAIN_ENEMY_RIM: Vec3 = [0.12, 0.92, 1.0];
+const AWM_RIM: Vec3 = [0.15, 0.9, 0.65];
 
 /** Exact local-space blade root & tip endpoints for all 6 knives (drives P1-3 hard-cut comic smear ribbon) */
 const KNIFE_BLADE_ENDPOINTS: Record<KnifeSkinId, { root: Vec3; tip: Vec3 }> = {
@@ -354,6 +360,7 @@ export class FpsWebGLRenderer {
   private energyOrbGpus: Record<ElementId, GpuMesh>;
   private missileGpu: GpuMesh;
   private grenadeGpus: Record<GrenadeModId, GpuMesh>;
+  private c4Gpu: GpuMesh;
   private singularityCoreGpu: GpuMesh;
   private grappleAnchorGpu: GpuMesh;
   private vaultPortalGpu: GpuMesh;
@@ -382,6 +389,7 @@ export class FpsWebGLRenderer {
   private weaponGpu: GpuMesh | null = null;
   private weaponCacheId = '';
   private muzzleLocalPos: Vec3 = [2.1, 0.1, 0];
+  private weaponAdsOffset: Vec3 | null = null;
 
   // V11.5.3 C1-Continuous 6-DOF ViewModel Spring-Damper (liquid-silky hyper 3-1 gun-twitch & smooth draw!)
   private gunPoseCur = [0, 0, 0, 0, 0, 0]; // [tx, ty, tz, yaw, pitch, roll]
@@ -481,6 +489,8 @@ export class FpsWebGLRenderer {
   private frameGradeTint: Vec3 = [1, 1, 1];
   private frameImpactAlpha = 0;
   private impactFrameEnabled = true;
+  private c4RimScratch: Vec3 = [1.0, 0.2, 0.1];
+  private vmRimScratch: Vec3 = [1.0, 1.0, 1.0];
 
   public lastViewProj: Mat4 = mat4Identity();
 
@@ -735,6 +745,7 @@ export class FpsWebGLRenderer {
       'cluster-bounce': this.uploadMesh(buildGrenadeMesh(GRENADE_MOD_MAP['cluster-bounce'].rgb)),
       'arc-seeker': this.uploadMesh(buildGrenadeMesh(GRENADE_MOD_MAP['arc-seeker'].rgb)),
     };
+    this.c4Gpu = this.uploadMesh(buildC4Mesh());
     this.singularityCoreGpu = this.uploadMesh(buildProjectileMesh([0.2, 0.04, 0.34]));
     this.grappleAnchorGpu = this.uploadMesh(buildGrappleAnchorMesh());
     this.vaultPortalGpu = this.uploadMesh(buildVaultPortalMesh());
@@ -1291,12 +1302,13 @@ export class FpsWebGLRenderer {
 
     // Rebuild ViewModel weapon mesh whenever active weapon or its active Maliwan element changes
     if (state.activeWeapon) {
-      const nextWeaponKey = `${state.activeWeapon.id}:${state.activeWeapon.element}:${state.activeWeapon.altElement ?? ''}`;
+      const nextWeaponKey = `${state.activeWeapon.id}:${state.activeWeapon.element}:${state.activeWeapon.altElement ?? ''}:${state.activeWeapon.isAwm ? 'awm' : 'std'}`;
       if (nextWeaponKey !== this.weaponCacheId) {
         this.disposeMesh(this.weaponGpu);
         const built = buildWeaponMesh(state.activeWeapon);
         this.weaponGpu = this.uploadMesh(built.mesh);
         this.muzzleLocalPos = built.muzzleLocalPos;
+        this.weaponAdsOffset = built.adsOffset ?? null;
         this.weaponCacheId = nextWeaponKey;
       }
     }
@@ -1316,7 +1328,10 @@ export class FpsWebGLRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     const aspect = this.canvas.width / Math.max(this.canvas.height, 1);
-    const effFovDeg = Math.max(34, Math.min(112, state.fovDeg + state.fovKick));
+    const jetBoostAlpha = clamp01(state.jiahaoJetBoostAlpha ?? 0);
+    const jetFovKick =
+      jetBoostAlpha > 0.001 ? easeOutQuart(jetBoostAlpha) * lerp(9.5, 3.8, state.viewModel.adsAlpha) : 0;
+    const effFovDeg = Math.max(34, Math.min(116, state.fovDeg + state.fovKick + jetFovKick));
     const fovRad = (effFovDeg * Math.PI) / 180;
     mat4PerspectiveInto(this.mProj, fovRad, aspect, 0.14, 240);
 
@@ -2053,8 +2068,53 @@ export class FpsWebGLRenderer {
       });
     }
 
-    // Active Tactical Grenades (G-key Singularity / Cluster-Bounce / Arc-Seeker — uniform scale)
+    // Active Tactical Grenades & V12.2 Jiahao Sticky C4 / Foot-C4 Blocks (strictly uniform scale, 0 GC)
+    let hasFootSelfC4 = (state.jiahaoFootC4Timer ?? 0) > 0;
     for (const g of state.activeGrenades) {
+      if (g.isFootSelfC4) {
+        hasFootSelfC4 = true;
+      }
+      if (g.isStickyC4 || g.isFootSelfC4) {
+        const remLife =
+          g.isFootSelfC4 && state.jiahaoFootC4Timer > 0 ? Math.min(g.life, state.jiahaoFootC4Timer) : g.life;
+        const urgency = clamp01(1 - remLife / (g.isFootSelfC4 ? 0.6 : 1.8));
+        const flashPhase = g.isFootSelfC4
+          ? (0.6 - Math.max(0, remLife)) * (26 + urgency * 48)
+          : state.elapsed * 14 + urgency * urgency * 30 + g.id * 1.7;
+        const flashWave = 0.5 + 0.5 * Math.sin(flashPhase);
+        const c4Scale = g.isFootSelfC4 ? 1.06 + 0.1 * flashWave : g.stuck ? 1.0 + 0.055 * flashWave : 1.0;
+        const c4RotY = g.isFootSelfC4 ? state.yaw : g.stuck ? g.id * 1.17 : state.elapsed * 6.5 + g.id;
+        const c4RotX = g.isFootSelfC4 || g.stuck ? 0 : state.elapsed * 8.2;
+        const c4RotZ = g.isFootSelfC4 || g.stuck ? 0 : state.elapsed * 3.1;
+        const model = mat4SetTRSUniformInto(this.mWork, g.x, g.y, g.z, c4RotY, c4RotX, c4RotZ, c4Scale);
+        const flashAmt = g.isFootSelfC4
+          ? 0.36 + 0.49 * flashWave * flashWave
+          : 0.22 + (0.18 + 0.45 * urgency) * flashWave;
+        this.c4RimScratch[0] = 1.0;
+        this.c4RimScratch[1] = lerp(0.34, 0.06, flashWave);
+        this.c4RimScratch[2] = 0.1;
+        this.drawCelObject({
+          gpu: this.c4Gpu,
+          model,
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: true,
+          outlineWidth: worldOutlineW * (g.isFootSelfC4 ? 1.25 : 1.1),
+          outlineDistFactor: 0.08,
+          outlineMinClamp: 0.45,
+          outlineMaxClamp: 2.5,
+          depthBias: 0.002,
+          flashAmt: Math.min(0.85, flashAmt),
+          rimRgb: this.c4RimScratch,
+          lineStrength,
+          creaseAlpha,
+          lightMode,
+          elapsed: state.elapsed,
+          fogScale: 0.35,
+        });
+        continue;
+      }
       const gs = g.isClusterChild ? 0.72 : 1.0;
       const model = mat4SetTRSUniformInto(
         this.mWork,
@@ -2784,6 +2844,22 @@ export class FpsWebGLRenderer {
         }
         gl.drawArrays(gl.TRIANGLES, 0, 18);
       }
+    }
+
+    // 4a7. V12.2 Jiahao Foot-C4 Ground Crimson Danger Pool Disc at player feet (uses preallocated this.mWork, 0 GC!)
+    if (hasFootSelfC4) {
+      const tLeft = state.jiahaoFootC4Timer > 0 ? state.jiahaoFootC4Timer : 0.3;
+      const progress = clamp01(1 - tLeft / 0.6);
+      const urgentPulse = 0.5 + 0.5 * Math.sin((0.6 - Math.max(0, tLeft)) * (36 + progress * 55));
+      const discR = lerp(1.95, 1.35, progress) + 0.22 * urgentPulse;
+      mat4SetTRSUniformInto(this.mWork, state.playerX, state.playerY + 0.06, state.playerZ, 0, 0, 0, discR);
+      gl.useProgram(this.shadowProg);
+      gl.uniformMatrix4fv(this.shadowU.uViewProj, false, viewProj);
+      gl.uniformMatrix4fv(this.shadowU.uModel, false, this.mWork);
+      gl.uniform3f(this.shadowU.uColor, 1.0, 0.12, 0.1);
+      gl.uniform1f(this.shadowU.uAlpha, 0.34 + 0.28 * urgentPulse);
+      gl.bindVertexArray(this.shadowVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     // Shared Pass 4 line-strip & segment VFX (single-frame streaming VBO — zero offset-0 sync stalls!)
@@ -3911,6 +3987,66 @@ export class FpsWebGLRenderer {
       }
     }
 
+    // 4c2. V12.2 Jiahao Sticky C4 Planted Beacon Halo & Inescapable Foot-C4 Crimson Danger Rings (0 GC)
+    for (const g of state.activeGrenades) {
+      if (!g.isStickyC4 || !g.stuck || g.isFootSelfC4) continue;
+      const urgency = clamp01(1 - g.life / 1.8);
+      const pulse = 0.5 + 0.5 * Math.sin(state.elapsed * 14 + urgency * urgency * 30 + g.id * 1.7);
+      const beaconR = 0.48 + 0.14 * pulse;
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 3.2;
+        this.ringVerts[i * 3] = g.x + Math.cos(a) * beaconR;
+        this.ringVerts[i * 3 + 1] = g.y + 0.04;
+        this.ringVerts[i * 3 + 2] = g.z + Math.sin(a) * beaconR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, lerp(0.38, 0.1, pulse), 0.12);
+      gl.uniform1f(this.creaseU.uAlpha, 0.72 + 0.25 * pulse);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
+    if (hasFootSelfC4) {
+      const tLeft = state.jiahaoFootC4Timer > 0 ? state.jiahaoFootC4Timer : 0.3;
+      const progress = clamp01(1 - tLeft / 0.6);
+      const urgentPulse = 0.5 + 0.5 * Math.sin((0.6 - Math.max(0, tLeft)) * (36 + progress * 55));
+      const fy = state.playerY + 0.06;
+
+      // Outer lethal crimson danger ring right at player's ground feet
+      const outerR = lerp(2.15, 1.32, progress) + 0.14 * urgentPulse;
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 4.5;
+        this.ringVerts[i * 3] = state.playerX + Math.cos(a) * outerR;
+        this.ringVerts[i * 3 + 1] = fy;
+        this.ringVerts[i * 3 + 2] = state.playerZ + Math.sin(a) * outerR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.12, 0.1);
+      gl.uniform1f(this.creaseU.uAlpha, 0.92 + 0.08 * urgentPulse);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Rapidly contracting crimson-amber countdown ring
+      const innerR = Math.max(0.34, lerp(1.55, 0.34, progress));
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 - state.elapsed * 6.2;
+        this.ringVerts[i * 3] = state.playerX + Math.cos(a) * innerR;
+        this.ringVerts[i * 3 + 1] = fy + 0.03;
+        this.ringVerts[i * 3 + 2] = state.playerZ + Math.sin(a) * innerR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.44, 0.12);
+      gl.uniform1f(this.creaseU.uAlpha, 0.96);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+
+      // Elevated peripheral-visible scarlet alarm ring so danger reads even when aiming horizontally
+      const hiR = 1.28 + 0.14 * urgentPulse;
+      for (let i = 0; i <= RING_SEGS; i++) {
+        const a = (i / RING_SEGS) * Math.PI * 2 + state.elapsed * 7.5;
+        this.ringVerts[i * 3] = state.playerX + Math.cos(a) * hiR;
+        this.ringVerts[i * 3 + 1] = fy + 0.18;
+        this.ringVerts[i * 3 + 2] = state.playerZ + Math.sin(a) * hiR;
+      }
+      gl.uniform3f(this.creaseU.uInkColor, 1.0, 0.18, 0.16);
+      gl.uniform1f(this.creaseU.uAlpha, 0.65 + 0.32 * urgentPulse);
+      this.drawStreamLineVerts(gl.LINE_STRIP, this.ringVerts, RING_SEGS + 1);
+    }
+
     // 4d. 3D Diamond-Star Spark Particles
     const pCount = Math.min(state.particles.length, MAX_PARTICLES);
     if (pCount > 0) {
@@ -3964,7 +4100,9 @@ export class FpsWebGLRenderer {
       this.lastGunPoseElapsed = state.elapsed;
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const vm = state.viewModel;
-      const vmFov = (54 * Math.PI) / 180;
+      const knifeJetCurve = jetBoostAlpha > 0.001 ? Math.sin(jetBoostAlpha * Math.PI * 0.5) : 0;
+      const knifeProne = clamp01(vm.proneAlpha ?? 0);
+      const vmFov = ((54 + knifeJetCurve * 5.0) * Math.PI) / 180;
       const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const knifeScale = 0.245;
 
@@ -3978,7 +4116,7 @@ export class FpsWebGLRenderer {
         const drawActive = drawP > 0;
         const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
 
-        const baseTx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025;
+        const baseTx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025 - knifeProne * 0.016;
         const baseTy =
           -0.205 +
           breathY -
@@ -3986,11 +4124,14 @@ export class FpsWebGLRenderer {
           vm.swayY * 1.15 -
           effectiveSwapDip * 0.32 -
           vm.slideTilt * 0.05 -
-          vm.crouchAlpha * 0.018;
-        const baseTz = -0.455 + vm.sprintAlpha * 0.02;
-        const baseRotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16;
+          vm.crouchAlpha * 0.018 -
+          knifeProne * 0.024 -
+          knifeJetCurve * 0.018;
+        const baseTz = -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.026 + knifeJetCurve * 0.048;
+        const baseRotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16 - knifeJetCurve * 0.1;
         const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12;
-        const baseRotZ = 0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06;
+        const baseRotZ =
+          0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06 - knifeProne * 0.08;
 
         let tx = baseTx;
         let ty = baseTy;
@@ -4810,26 +4951,35 @@ export class FpsWebGLRenderer {
       const vm = state.viewModel;
       const ads = vm.adsAlpha;
       const isSidearm = activeGun.archetype === 'sidearm';
-      const vmFov = (lerp(56, isSidearm ? 46 : 42, ads) * Math.PI) / 180;
+      const isAwm = Boolean(activeGun.isAwm);
+      const jetCurve = jetBoostAlpha > 0.001 ? Math.sin(jetBoostAlpha * Math.PI * 0.5) : 0;
+      const prone = clamp01(vm.proneAlpha ?? 0);
+      const proneHip = prone * (1 - ads);
+      const vmFov =
+        (lerp(56, isSidearm ? 46 : isAwm ? 40 : 42, ads) + jetCurve * lerp(5.5, 1.8, ads)) * (Math.PI / 180);
       const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const vmScale = isSidearm ? 0.212 : 0.202;
 
-      // Seat every weapon cleanly BELOW center crosshair during ADS (even under rapid recoil!)
-      const opticAdsY = isSidearm
-        ? activeGun.optic === 'vault'
-          ? -0.152
-          : activeGun.optic === 'thermal'
-            ? -0.156
-            : activeGun.optic === 'reflex'
-              ? -0.148
-              : -0.142
-        : activeGun.optic === 'vault'
-          ? -0.174
-          : activeGun.optic === 'thermal'
-            ? -0.18
-            : activeGun.optic === 'reflex'
-              ? -0.168
-              : -0.164;
+      // Seat every weapon cleanly BELOW center crosshair during ADS (AWM aligned directly to scope optic centerline!)
+      const adsTargetX = this.weaponAdsOffset ? this.weaponAdsOffset[0] : 0.0;
+      const opticAdsY = this.weaponAdsOffset
+        ? this.weaponAdsOffset[1]
+        : isSidearm
+          ? activeGun.optic === 'vault'
+            ? -0.152
+            : activeGun.optic === 'thermal'
+              ? -0.156
+              : activeGun.optic === 'reflex'
+                ? -0.148
+                : -0.142
+          : activeGun.optic === 'vault'
+            ? -0.174
+            : activeGun.optic === 'thermal'
+              ? -0.18
+              : activeGun.optic === 'reflex'
+                ? -0.168
+                : -0.164;
+      const adsTargetZ = this.weaponAdsOffset ? this.weaponAdsOffset[2] : isSidearm ? -0.405 : -0.42;
 
       const swayScale = lerp(1.0, 0.1, ads);
       const bobDamp = lerp(1.0, 0.55, vm.crouchAlpha);
@@ -5044,17 +5194,64 @@ export class FpsWebGLRenderer {
       const elemDipY = -vm.elementSwitchDip * 0.055;
       const elemDipRoll = vm.elementSwitchDip * 0.5;
 
+      // V12.2 Iconic 3-Beat AWM Bolt-Action Rifle Cycle (0 allocations, ADS-damped, right glove detaches cleanly!)
+      const bp = clamp01(vm.boltPullProgress ?? 0);
+      let boltTx = 0;
+      let boltTy = 0;
+      let boltTz = 0;
+      let boltYaw = 0;
+      let boltPitch = 0;
+      let boltRoll = 0;
+      let boltHandOffX = 0;
+      let boltHandOffY = 0;
+      let boltHandOffZ = 0;
+      let boltHandRotY = 0;
+      let boltHandRotX = 0;
+      let boltHandRotZ = 0;
+      if (bp > 0.001) {
+        const boltAdsDamp = lerp(1.0, 0.36, ads);
+        // Beat 1 (0.00..0.22): roll rifle left (~+0.24 rad) & lift muzzle (+0.09 rad) exposing right-side bolt handle
+        const boltHoldEnv = smoothstep(0.0, 0.22, bp) * (1.0 - smoothstep(0.76, 1.0, bp));
+        // Beat 2 (0.22..0.62): snappy rearward bolt-throw pull impulse & torque
+        const pullPeak = smoothstep(0.22, 0.46, bp) * (1.0 - smoothstep(0.54, 0.72, bp));
+        // Beat 3 (0.62..1.00): crisp forward bolt-lock slam & damped mechanical settle
+        const slamSettle =
+          bp > 0.62 ? Math.sin(smoothstep(0.62, 0.94, bp) * Math.PI) * (1.0 - smoothstep(0.82, 1.0, bp)) : 0;
+
+        boltTx = (-0.018 * boltHoldEnv - 0.014 * pullPeak + 0.008 * slamSettle) * boltAdsDamp;
+        boltTy = (0.014 * boltHoldEnv + 0.012 * pullPeak - 0.016 * slamSettle) * boltAdsDamp;
+        boltTz = (0.012 * boltHoldEnv + 0.044 * pullPeak - 0.022 * slamSettle) * lerp(1.0, 0.46, ads);
+        boltYaw = (0.045 * boltHoldEnv - 0.062 * pullPeak + 0.032 * slamSettle) * boltAdsDamp;
+        boltPitch = (0.09 * boltHoldEnv + 0.045 * pullPeak - 0.044 * slamSettle) * boltAdsDamp;
+        boltRoll = (0.24 * boltHoldEnv + 0.075 * pullPeak - 0.068 * slamSettle) * boltAdsDamp;
+
+        // Right comic glove detaches cleanly from pistol grip upward-back along bolt throw arc & snaps back on lock
+        const handDetach = smoothstep(0.06, 0.24, bp) * (1.0 - smoothstep(0.76, 0.96, bp));
+        const handPullBack = smoothstep(0.22, 0.48, bp) * (1.0 - smoothstep(0.54, 0.74, bp));
+        const handLockSnap = bp > 0.68 ? Math.sin(smoothstep(0.68, 0.96, bp) * Math.PI) : 0;
+        const handUpDamp = lerp(1.0, 0.6, ads);
+
+        boltHandOffX = 0.06 * handDetach - 0.34 * handPullBack + 0.035 * handLockSnap;
+        boltHandOffY = (0.39 * handDetach + 0.05 * handPullBack - 0.05 * handLockSnap) * handUpDamp;
+        boltHandOffZ = 0.25 * handDetach + 0.05 * handPullBack;
+        boltHandRotY = -0.32 * handDetach - 0.14 * handPullBack;
+        boltHandRotX = 0.28 * handDetach + 0.18 * handPullBack;
+        boltHandRotZ = 0.36 * handDetach - 0.18 * handPullBack - 0.12 * handLockSnap;
+      }
+
       const sprintCant = vm.sprintAlpha * (1 - ads);
       const tx =
-        lerp(isSidearm ? 0.228 : 0.26, 0.0, ads) +
+        lerp(isSidearm ? 0.228 : isAwm ? 0.268 : 0.26, adsTargetX, ads) +
         breathX +
         bobX +
         vm.swayX * swayScale +
         drawTx * (1 - ads * 0.65) +
-        inspTx -
-        sprintCant * 0.032;
+        inspTx +
+        boltTx -
+        sprintCant * 0.032 -
+        proneHip * 0.022;
       const ty =
-        lerp(isSidearm ? -0.178 : -0.2, opticAdsY, ads) +
+        lerp(isSidearm ? -0.178 : isAwm ? -0.205 : -0.2, opticAdsY, ads) +
         breathY -
         bobY +
         vm.swayY * swayScale -
@@ -5064,34 +5261,48 @@ export class FpsWebGLRenderer {
         slideY +
         scopeDrop +
         inspTy +
+        boltTy +
         elemDipY -
         sprintCant * 0.024 -
-        vm.crouchAlpha * 0.014 * (1 - ads);
+        vm.crouchAlpha * 0.014 * (1 - ads) -
+        proneHip * 0.028 -
+        prone * ads * 0.004 -
+        jetCurve * lerp(0.018, 0.004, ads);
       const tz = Math.min(
-        -0.36,
-        lerp(isSidearm ? -0.445 : -0.47, isSidearm ? -0.405 : -0.42, ads) +
+        -0.34,
+        lerp(isSidearm ? -0.445 : isAwm ? -0.485 : -0.47, adsTargetZ, ads) +
           vm.recoilPos * lerp(0.1, 0.045, ads) +
           drawTz +
-          inspTz
+          inspTz +
+          boltTz +
+          proneHip * 0.032 +
+          jetCurve * lerp(0.056, 0.02, ads)
       );
 
-      const hipYawCant = lerp(-0.045, 0.0, ads) + drawYaw * (1 - ads * 0.65) + inspYaw + sprintCant * 0.16;
+      const hipYawCant =
+        lerp(-0.045, 0.0, ads) + drawYaw * (1 - ads * 0.65) + inspYaw + boltYaw + sprintCant * 0.16;
       const pitchKick =
         vm.recoilPitch * lerp(isSidearm ? 0.22 : 0.18, 0.042, ads) -
         reloadCurve * 0.38 -
         vm.swapDip * 0.45 +
         drawPitch * (1 - ads * 0.65) +
-        inspPitch -
-        sprintCant * 0.06;
+        inspPitch +
+        boltPitch -
+        sprintCant * 0.06 +
+        proneHip * 0.032 -
+        jetCurve * lerp(0.065, 0.015, ads);
       const rollTilt =
         vm.recoilRoll * 0.1 -
         reloadCurve * 0.58 +
         vm.slideTilt * 0.24 +
         drawRoll * (1 - ads * 0.65) +
         inspRoll +
+        boltRoll +
         elemDipRoll +
         sprintCant * 0.14 -
-        vm.crouchAlpha * 0.05 * (1 - ads);
+        vm.crouchAlpha * 0.05 * (1 - ads) -
+        prone * lerp(0.085, 0.0, ads) +
+        jetCurve * lerp(0.055, 0.0, ads);
 
       // Map weapon +X barrel -> -Z downrange, +Z ejection -> +X right, -Z elemental core -> -X toward player!
       mat4SetTRSUniformInto(this.mVmModel, tx, ty, tz, hipYawCant, pitchKick, rollTilt, vmScale);
@@ -5100,15 +5311,26 @@ export class FpsWebGLRenderer {
 
       const elemCol = ELEMENT_TABLE[activeGun.element].rgb;
       const rarCol = RARITY_TABLE[activeGun.rarity].rgb;
-      let vmRim: Vec3 = activeGun.element === 'kinetic' ? rarCol : elemCol;
-      if (state.ampCrosshairActive) {
+      let vmRim: Vec3 = isAwm ? AWM_RIM : activeGun.element === 'kinetic' ? rarCol : elemCol;
+      if (jetCurve > 0.02) {
+        this.vmRimScratch[0] = lerp(vmRim[0], 0.13, jetCurve * 0.65);
+        this.vmRimScratch[1] = lerp(vmRim[1], 0.92, jetCurve * 0.65);
+        this.vmRimScratch[2] = lerp(vmRim[2], 0.56, jetCurve * 0.65);
+        vmRim = this.vmRimScratch;
+      } else if (state.ampCrosshairActive) {
         vmRim = [1.0, 0.82, 0.16];
       } else if (state.orderCharge > 0.2) {
         const oc = Math.min(1, state.orderCharge);
-        vmRim = [lerp(vmRim[0], 0.0, oc * 0.6), lerp(vmRim[1], 0.92, oc * 0.6), lerp(vmRim[2], 1.0, oc * 0.6)];
+        this.vmRimScratch[0] = lerp(vmRim[0], 0.0, oc * 0.6);
+        this.vmRimScratch[1] = lerp(vmRim[1], 0.92, oc * 0.6);
+        this.vmRimScratch[2] = lerp(vmRim[2], 1.0, oc * 0.6);
+        vmRim = this.vmRimScratch;
       } else if (state.ripperHeat > 0.25) {
         const rh = Math.min(1, state.ripperHeat);
-        vmRim = [lerp(vmRim[0], 1.0, rh * 0.7), lerp(vmRim[1], 0.42, rh * 0.7), lerp(vmRim[2], 0.08, rh * 0.7)];
+        this.vmRimScratch[0] = lerp(vmRim[0], 1.0, rh * 0.7);
+        this.vmRimScratch[1] = lerp(vmRim[1], 0.42, rh * 0.7);
+        this.vmRimScratch[2] = lerp(vmRim[2], 0.08, rh * 0.7);
+        vmRim = this.vmRimScratch;
       }
 
       const gunOutlineW = state.linework === 'comic' ? lerp(0.0048, 0.0028, ads) : 0.0024;
@@ -5152,15 +5374,15 @@ export class FpsWebGLRenderer {
         handBaseModel = this.mTmp;
       }
 
-      // Right hand anchored directly onto pistol grip & trigger
+      // Right hand anchored directly onto pistol grip & trigger (detaches along bolt throw arc during AWM bolt cycle!)
       mat4SetTRSUniformInto(
         this.mHandLocal,
-        isSidearm ? -0.28 : -0.34,
-        isSidearm ? -0.29 : -0.33,
-        0.0,
-        0,
-        0,
-        0,
+        (isSidearm ? -0.28 : -0.34) + boltHandOffX,
+        (isSidearm ? -0.29 : -0.33) + boltHandOffY,
+        boltHandOffZ,
+        boltHandRotY,
+        boltHandRotX,
+        boltHandRotZ,
         isSidearm ? 0.96 : 1.0
       );
       mat4MulInto(this.mWork, handBaseModel, this.mHandLocal);
@@ -5199,13 +5421,20 @@ export class FpsWebGLRenderer {
           0.88
         );
       } else {
-        const forendX =
-          activeGun.barrel === 'scatter'
+        const forendX = isAwm
+          ? 0.94
+          : activeGun.barrel === 'scatter'
             ? 0.96
             : activeGun.barrel === 'twin'
               ? 0.88
               : 0.92;
-        const forendY = activeGun.barrel === 'scatter' ? -0.16 : activeGun.barrel === 'twin' ? -0.1 : -0.095;
+        const forendY = isAwm
+          ? -0.105
+          : activeGun.barrel === 'scatter'
+            ? -0.16
+            : activeGun.barrel === 'twin'
+              ? -0.1
+              : -0.095;
         mat4SetTRSUniformInto(
           this.mHandLocal,
           forendX - reloadCurve * 0.62,
@@ -5384,6 +5613,7 @@ export class FpsWebGLRenderer {
     Object.values(this.energyOrbGpus).forEach((m) => this.disposeMesh(m));
     this.disposeMesh(this.missileGpu);
     Object.values(this.grenadeGpus).forEach((m) => this.disposeMesh(m));
+    this.disposeMesh(this.c4Gpu);
     this.disposeMesh(this.singularityCoreGpu);
     this.disposeMesh(this.grappleAnchorGpu);
     this.disposeMesh(this.vaultPortalGpu);

@@ -292,52 +292,74 @@ export function MobileTouchControls({
   });
 
   const hunterDef = HUNTER_CLASSES.find((h) => h.id === hud.hunterId) ?? HUNTER_CLASSES[0];
+  const isJiahao = hud.hunterId === 'jiahao';
+  const hasActiveC4 = hud.activeC4Count > 0;
   const grenadeDef = GRENADE_MOD_MAP[hud.grenadeMod];
   const isSpeedrun = hud.gameMode === 'speedrun';
   const discardMeta =
     isSpeedrun && hud.activeDiscardSkill ? DISCARD_SKILL_META[hud.activeDiscardSkill] : null;
   const isSlidingOrCrouch =
-    hud.stance === 'slide' || hud.stance === 'slidejump' || hud.stance === 'crouch';
+    hud.stance === 'slide' || hud.stance === 'slidejump' || hud.stance === 'crouch' || hud.isProne;
 
-  // Contextual interact/pickup pill (only rendered when near loot or terminal)
-  const interactTarget = hud.inspectedLoot
-    ? {
-        label: '✋ 捡枪',
-        accent: RARITY_TABLE[hud.inspectedLoot.rarity].hex,
-        aria: '拾取并替换地面武器',
-      }
-    : hud.nearbyTerminal
+  // Contextual interact/pickup pill (hidden for Jiahao since AWM is locked and E triggers Jet Boost)
+  const interactTarget = isJiahao
+    ? null
+    : hud.inspectedLoot
       ? {
-          label: '✋ 互动',
+          label: '✋ 捡枪',
+          accent: RARITY_TABLE[hud.inspectedLoot.rarity].hex,
+          aria: '拾取并替换地面武器',
+        }
+      : hud.nearbyTerminal
+        ? {
+            label: '✋ 互动',
+            accent: hud.nearbyTerminal.accentHex,
+            aria: `互动：${hud.nearbyTerminal.title}`,
+          }
+        : null;
+
+  // Secondary tactical button adapts to Speedrun Discard Skill / Jiahao Terminal / Salvage / Coin Toss (Coin hidden for Jiahao)
+  const secondaryConfig = isJiahao
+    ? hud.nearbyTerminal
+      ? {
+          keyTag: 'X',
+          label: '互动',
+          ready: true,
           accent: hud.nearbyTerminal.accentHex,
           aria: `互动：${hud.nearbyTerminal.title}`,
         }
-      : null;
-
-  // Secondary tactical button adapts to Speedrun Discard Skill / Salvage / Coin Toss
-  const secondaryConfig = isSpeedrun
-    ? {
-        keyTag: 'X',
-        label: discardMeta ? '弃枪' : '身法',
-        ready: Boolean(discardMeta),
-        accent: discardMeta ? discardMeta.hex : 'var(--bl-text-muted)',
-        aria: discardMeta ? `弃枪技能：${discardMeta.name}` : '弃枪技能',
-      }
-    : hud.inspectedLoot
+      : hud.inspectedLoot
+        ? {
+            keyTag: 'X',
+            label: '拆解',
+            ready: true,
+            accent: '#FFB900',
+            aria: '拆解地面战利品回盾并获得碎片',
+          }
+        : null
+    : isSpeedrun
       ? {
           keyTag: 'X',
-          label: '拆解',
-          ready: true,
-          accent: '#FFB900',
-          aria: '拆解地面战利品回盾并获得碎片',
+          label: discardMeta ? '弃枪' : '身法',
+          ready: Boolean(discardMeta),
+          accent: discardMeta ? discardMeta.hex : 'var(--bl-text-muted)',
+          aria: discardMeta ? `弃枪技能：${discardMeta.name}` : '弃枪技能',
         }
-      : {
-          keyTag: 'T',
-          label: hud.coinCharges > 0 ? `币×${hud.coinCharges}` : '金币',
-          ready: hud.coinCharges > 0,
-          accent: '#FFB900',
-          aria: '抛掷秘藏金币',
-        };
+      : hud.inspectedLoot
+        ? {
+            keyTag: 'X',
+            label: '拆解',
+            ready: true,
+            accent: '#FFB900',
+            aria: '拆解地面战利品回盾并获得碎片',
+          }
+        : {
+            keyTag: 'T',
+            label: hud.coinCharges > 0 ? `币×${hud.coinCharges}` : '金币',
+            ready: hud.coinCharges > 0,
+            accent: '#FFB900',
+            aria: '抛掷秘藏金币',
+          };
 
   return (
     <>
@@ -412,67 +434,113 @@ export function MobileTouchControls({
           </div>
         )}
 
-        {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary) */}
+        {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary; Jiahao: E 喷气 + G C4/引爆) */}
         <div className="touch-tactical-strip">
-          <button
-            type="button"
-            className={`touch-btn is-tac ${
-              hud.actionSkillActive
-                ? 'is-active-glow'
-                : hud.novaReadyPct >= 100
-                  ? 'is-ready'
-                  : 'is-cooling'
-            }`}
-            style={{ '--btn-accent': hunterDef.accentHex } as CSSProperties}
-            aria-label={`专属大招：${hud.actionSkillName}`}
-            {...bindInstantTap(onActionSkill)}
-          >
-            <span className="touch-btn-k">Q</span>
-            <span className="touch-btn-l bl-tabular">
-              {hud.actionSkillActive
-                ? `${hud.actionSkillTimeLeft.toFixed(0)}s`
-                : hud.novaReadyPct >= 100
-                  ? '大招'
-                  : `${hud.novaReadyPct}%`}
-            </span>
-          </button>
+          {isJiahao ? (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${
+                hud.actionSkillActive
+                  ? 'is-active-glow'
+                  : hud.novaReadyPct >= 100
+                    ? 'is-ready'
+                    : 'is-cooling'
+              }`}
+              style={{ '--btn-accent': '#22E58A' } as CSSProperties}
+              aria-label="动力喷气（击杀立刻刷新）"
+              {...bindInstantTap(onInteract)}
+            >
+              <span className="touch-btn-k">E</span>
+              <span className="touch-btn-l bl-tabular">
+                {hud.novaReadyPct >= 100 ? '喷气' : `${hud.novaReadyPct}%`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${
+                hud.actionSkillActive
+                  ? 'is-active-glow'
+                  : hud.novaReadyPct >= 100
+                    ? 'is-ready'
+                    : 'is-cooling'
+              }`}
+              style={{ '--btn-accent': hunterDef.accentHex } as CSSProperties}
+              aria-label={`专属大招：${hud.actionSkillName}`}
+              {...bindInstantTap(onActionSkill)}
+            >
+              <span className="touch-btn-k">Q</span>
+              <span className="touch-btn-l bl-tabular">
+                {hud.actionSkillActive
+                  ? `${hud.actionSkillTimeLeft.toFixed(0)}s`
+                  : hud.novaReadyPct >= 100
+                    ? '大招'
+                    : `${hud.novaReadyPct}%`}
+              </span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            className={`touch-btn is-tac ${hud.grenadeReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
-            style={{ '--btn-accent': grenadeDef.accentHex } as CSSProperties}
-            aria-label="投掷战术手雷"
-            {...bindInstantTap(onGrenade)}
-          >
-            <span className="touch-btn-k">G</span>
-            <span className="touch-btn-l bl-tabular">
-              {hud.grenadeReadyPct >= 100 ? '手雷' : `${hud.grenadeReadyPct}%`}
-            </span>
-          </button>
+          {isJiahao ? (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${
+                hasActiveC4
+                  ? 'is-active-glow is-c4-detonate'
+                  : hud.grenadeReadyPct >= 100
+                    ? 'is-ready'
+                    : 'is-cooling'
+              }`}
+              style={{ '--btn-accent': hasActiveC4 ? '#FF3B1F' : '#FF6A2B' } as CSSProperties}
+              aria-label={hasActiveC4 ? '遥控引爆磁吸 C4' : '投掷磁吸 C4'}
+              {...bindInstantTap(onGrenade)}
+            >
+              <span className="touch-btn-k">G</span>
+              <span className="touch-btn-l bl-tabular">
+                {hasActiveC4 ? '引爆' : hud.grenadeReadyPct >= 100 ? 'C4' : `${hud.grenadeReadyPct}%`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${hud.grenadeReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
+              style={{ '--btn-accent': grenadeDef.accentHex } as CSSProperties}
+              aria-label="投掷战术手雷"
+              {...bindInstantTap(onGrenade)}
+            >
+              <span className="touch-btn-k">G</span>
+              <span className="touch-btn-l bl-tabular">
+                {hud.grenadeReadyPct >= 100 ? '手雷' : `${hud.grenadeReadyPct}%`}
+              </span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            className={`touch-btn is-tac ${hud.grappleReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
-            style={{ '--btn-accent': 'var(--bl-echo)' } as CSSProperties}
-            aria-label="发射高空飞索"
-            {...bindInstantTap(onGrapple)}
-          >
-            <span className="touch-btn-k">V</span>
-            <span className="touch-btn-l bl-tabular">
-              {hud.grappleReadyPct >= 100 ? '飞索' : `${hud.grappleReadyPct}%`}
-            </span>
-          </button>
+          {!isJiahao && (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${hud.grappleReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
+              style={{ '--btn-accent': 'var(--bl-echo)' } as CSSProperties}
+              aria-label="发射高空飞索"
+              {...bindInstantTap(onGrapple)}
+            >
+              <span className="touch-btn-k">V</span>
+              <span className="touch-btn-l bl-tabular">
+                {hud.grappleReadyPct >= 100 ? '飞索' : `${hud.grappleReadyPct}%`}
+              </span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            className={`touch-btn is-tac ${secondaryConfig.ready ? 'is-ready' : 'is-cooling'}`}
-            style={{ '--btn-accent': secondaryConfig.accent } as CSSProperties}
-            aria-label={secondaryConfig.aria}
-            {...bindInstantTap(onSecondary)}
-          >
-            <span className="touch-btn-k">{secondaryConfig.keyTag}</span>
-            <span className="touch-btn-l bl-tabular">{secondaryConfig.label}</span>
-          </button>
+          {secondaryConfig && (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${secondaryConfig.ready ? 'is-ready' : 'is-cooling'}`}
+              style={{ '--btn-accent': secondaryConfig.accent } as CSSProperties}
+              aria-label={secondaryConfig.aria}
+              {...bindInstantTap(onSecondary)}
+            >
+              <span className="touch-btn-k">{secondaryConfig.keyTag}</span>
+              <span className="touch-btn-l bl-tabular">{secondaryConfig.label}</span>
+            </button>
+          )}
 
           {onInspect && (
             <button
@@ -501,15 +569,21 @@ export function MobileTouchControls({
           )}
 
           <div className="touch-cluster-grid">
-            {/* Upper Row: Reload (left) + Jump (right above Fire) */}
-            <button
-              type="button"
-              className={`touch-btn is-reload ${hud.reloading ? 'is-perfect-window' : ''}`}
-              aria-label={hud.reloading ? '完美主动换弹' : '换弹'}
-              {...bindInstantTap(onReload)}
-            >
-              <span className="touch-btn-main">{hud.reloading ? '⚡完美' : '换弹'}</span>
-            </button>
+            {/* Upper Row: Reload (left; hidden spacer for Jiahao outside speedrun) + Jump (right above Fire) */}
+            {isJiahao && !isSpeedrun ? (
+              <div className="touch-reload-spacer" aria-hidden="true" />
+            ) : (
+              <button
+                type="button"
+                className={`touch-btn is-reload ${!isJiahao && hud.reloading ? 'is-perfect-window' : ''}`}
+                aria-label={isJiahao ? '重开本关' : hud.reloading ? '完美主动换弹' : '换弹'}
+                {...bindInstantTap(onReload)}
+              >
+                <span className="touch-btn-main">
+                  {isJiahao ? '重开' : hud.reloading ? '⚡完美' : '换弹'}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

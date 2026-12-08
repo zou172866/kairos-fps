@@ -13,10 +13,12 @@ import {
   getArenaConfig,
   PLAYER_EYE_CROUCH,
   PLAYER_EYE_FFYL,
+  PLAYER_EYE_PRONE,
   PLAYER_EYE_SLIDE,
   PLAYER_EYE_STAND,
   PLAYER_HEIGHT,
   PLAYER_HEIGHT_CROUCH,
+  PLAYER_HEIGHT_PRONE,
   PLAYER_HEIGHT_SLIDE,
   PLAYER_RADIUS,
   PLAYER_SPAWN,
@@ -41,6 +43,7 @@ import {
   computeCampaignMedal,
   computeSpeedrunMedal,
   computeSpeedrunRushMedal,
+  createJiahaoAwm,
   createSeededRng,
   createStarterLoadout,
   createWeapon,
@@ -386,6 +389,27 @@ export class FpsGameEngine {
   public isSprinting = false;
   public isCrouching = false;
   public isSliding = false;
+  // V12.2 Hunter Jiahao (VH-04 // 嘉豪) state
+  public isProne = false;
+  private proneAlpha = 0;
+  public dragonStepStreak = 0;
+  private dragonStepDecayTimer = 0;
+  private lastDragonCancelKind: 'prone' | 'sprint' | null = null;
+  private lastDragonCancelTime = -10;
+  private prevKeyZHeld = false;
+  private prevSprintHeld = false;
+  public jiahaoFootC4Timer = 0;
+  private jiahaoFootC4BeepAccum = 0;
+  private inFootSelfC4Detonation = false;
+  private jiahaoJetBoostTimer = 0;
+  private readonly jiahaoJetBoostDuration = 0.28;
+  private awmBoltDelayTimer = 0;
+  private awmBoltTimer = 0;
+  private awmBoltCurDuration = 0.94;
+  private readonly awmBoltDuration = 0.94;
+  private awmBoltSoundPlayed = false;
+  private awmBoltShellEjected = false;
+  private stickyC4BeepAccum = new Map<number, number>();
   public dashCooldown = 0;
   public dashMaxCooldown = 1.1;
   public dashTimer = 0;
@@ -875,8 +899,55 @@ export class FpsGameEngine {
     return STYLE_RANK_META[this.styleRank].cooldownRate;
   }
 
+  public get actionSkillCooldown(): number {
+    return this.novaCooldown;
+  }
+
+  public set actionSkillCooldown(v: number) {
+    this.novaCooldown = v;
+  }
+
+  private clearJiahaoDragonStepStance(): void {
+    this.isProne = false;
+    this.dragonStepStreak = 0;
+    this.dragonStepDecayTimer = 0;
+    this.lastDragonCancelKind = null;
+    this.lastDragonCancelTime = -10;
+    this.prevKeyZHeld = false;
+    this.prevSprintHeld = false;
+  }
+
+  private resetJiahaoState(): void {
+    this.clearJiahaoDragonStepStance();
+    this.proneAlpha = 0;
+    this.jiahaoFootC4Timer = 0;
+    this.jiahaoFootC4BeepAccum = 0;
+    this.inFootSelfC4Detonation = false;
+    this.jiahaoJetBoostTimer = 0;
+    this.awmBoltDelayTimer = 0;
+    this.awmBoltTimer = 0;
+    this.awmBoltCurDuration = this.awmBoltDuration;
+    this.awmBoltSoundPlayed = false;
+    this.awmBoltShellEjected = false;
+    this.stickyC4BeepAccum.clear();
+  }
+
+  private setJiahaoCallout(text: string, duration = 2.6): void {
+    const def = this.getHunterDef();
+    this.comicCallout = {
+      hunterId: this.hunterId,
+      speaker: def.name,
+      text,
+      accentHex: def.accentHex,
+      life: duration,
+      maxLife: duration,
+    };
+    this.emitHud();
+  }
+
   private getEffectiveActionSkillCooldown(): number {
     const def = this.getHunterDef();
+    if (def.actionSkillId === 'jiahao-jet') return def.actionSkillCooldown;
     const metaSkillBonus = 1 + this.meta.ranks.skill * 0.06;
     return Math.max(4, (def.actionSkillCooldown * this.mods.novaCooldownMult) / metaSkillBonus);
   }
@@ -906,7 +977,7 @@ export class FpsGameEngine {
   }
 
   private getActiveDiscardSkill(): DiscardSkillId | null {
-    if (this.gameMode !== 'speedrun') return null;
+    if (this.gameMode !== 'speedrun' || this.hunterId === 'jiahao') return null;
     if (this.isKnifeActive() || this.weapons.length === 0) return null;
     const w = this.weapons[this.activeSlot];
     return w ? getDiscardSkillForArchetype(w.archetype) : null;
@@ -928,6 +999,7 @@ export class FpsGameEngine {
   }
 
   private getEffectiveGrenadeCooldown(): number {
+    if (this.hunterId === 'jiahao') return 8.0;
     const baseCd = GRENADE_MOD_MAP[this.grenadeMod].cooldown;
     const mayhemMult = this.getMayhemDef().grenadeCdMult;
     const metaSkillBonus = 1 + this.meta.ranks.skill * 0.06;
@@ -936,6 +1008,7 @@ export class FpsGameEngine {
 
   private resetTitlePreview(): void {
     this.phase = 'title';
+    this.resetJiahaoState();
     setActiveArena(this.arenaId);
     this.spawnCrates();
     this.spawnJumpPads();
@@ -949,6 +1022,7 @@ export class FpsGameEngine {
     this.grappleAirKillWindow = 0;
     this.grappleBeam = null;
     this.activeGrenades = [];
+    this.resetJiahaoState();
     this.singularities = [];
     this.singularityPulledIds.clear();
     this.homingMissiles = [];
@@ -1386,6 +1460,7 @@ export class FpsGameEngine {
     this.thrownWeapons = [];
     this.grappleBeam = null;
     this.activeGrenades = [];
+    this.resetJiahaoState();
     this.singularities = [];
     this.singularityPulledIds.clear();
     this.homingMissiles = [];
@@ -1489,6 +1564,7 @@ export class FpsGameEngine {
     this.meleeSwingTimer = 0;
     this.meleeSwingHeavy = false;
     this.elementSwitchTimer = 0;
+    this.resetJiahaoState();
     this.coinCharges = this.coinMaxCharges;
     this.coinRechargeTimer = 0;
     this.reloading = false;
@@ -1736,6 +1812,7 @@ export class FpsGameEngine {
     this.grappleBeam = null;
     this.grappleCooldown = 0;
     this.dashCooldown = 0;
+    this.novaCooldown = 0;
     this.dashTimer = 0;
     this.playerCryoSlowTimer = 0;
     this.hp = this.maxHp;
@@ -1747,14 +1824,26 @@ export class FpsGameEngine {
     this.vampiricProjectileOwner.clear();
     this.homingMissiles = [];
     this.meteorStrikes = [];
+    this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+    this.resetJiahaoState();
     this.clearCameraFeedback();
 
-    // Prevent [X]-discard softlock: ensure 3 full-mag speedrun soul guns are ready immediately!
-    while (this.weapons.length < 3) {
-      this.weapons.push(this.spawnSpeedrunSoulWeapon());
-    }
-    for (const w of this.weapons) {
-      w.ammo = w.magSize;
+    // Prevent [X]-discard softlock: ensure 3 full-mag speedrun soul guns are ready immediately (or Jiahao's AWM)!
+    if (this.hunterId === 'jiahao') {
+      if (this.weapons.length === 0 || !this.weapons[0]?.isAwm) {
+        this.weapons = [createJiahaoAwm(3)];
+      } else {
+        this.weapons = [this.weapons[0]];
+      }
+      this.weapons[0].magSize = 999;
+      this.weapons[0].ammo = 999;
+    } else {
+      while (this.weapons.length < 3) {
+        this.weapons.push(this.spawnSpeedrunSoulWeapon());
+      }
+      for (const w of this.weapons) {
+        w.ammo = w.magSize;
+      }
     }
     if (this.isKnifeActive() && this.weapons.length > 0) {
       this.activeSlot = 0;
@@ -1837,6 +1926,8 @@ export class FpsGameEngine {
     this.shield = this.mods.shieldLockedZero ? 0 : this.maxShield;
     this.ffylActive = false;
     this.ffylTimeLeft = 0;
+    this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+    this.resetJiahaoState();
     this.keys.clear();
     this.clearTouchInputs();
     // Strict Red Line #5: ALWAYS set phase BEFORE releasePointerLock()!
@@ -1882,7 +1973,13 @@ export class FpsGameEngine {
 
   /** V10 Neon White-inspired [X] Weapon Discard Movement Skill (Speedrun Mode) */
   public triggerDiscardSkill(): boolean {
-    if (this.phase !== 'playing' || this.gameMode !== 'speedrun' || this.isKnifeActive() || this.weapons.length === 0) {
+    if (
+      this.hunterId === 'jiahao' ||
+      this.phase !== 'playing' ||
+      this.gameMode !== 'speedrun' ||
+      this.isKnifeActive() ||
+      this.weapons.length === 0
+    ) {
       return false;
     }
     const w = this.weapons[this.activeSlot];
@@ -2335,7 +2432,9 @@ export class FpsGameEngine {
     campaignSplits?: CampaignStageSplit[];
     campaignRetries?: number;
   }): void {
-    if (this.phase === 'victory') return;
+    if (this.phase === 'victory' || this.inFootSelfC4Detonation) return;
+    this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+    this.resetJiahaoState();
     this.grantVaultShards(opts.shardsBonus);
     this.evaluateAchievements();
     this.persistMeta();
@@ -2797,6 +2896,7 @@ export class FpsGameEngine {
     this.damageIndicators = [];
     this.thrownWeapons = [];
     this.activeGrenades = [];
+    this.resetJiahaoState();
     this.singularities = [];
     this.singularityPulledIds.clear();
     this.homingMissiles = [];
@@ -2814,11 +2914,15 @@ export class FpsGameEngine {
     this.speedrunSurgeTimer = 0;
 
     this.speedrunKitIdx = 0;
-    this.weapons = [
-      this.spawnSpeedrunSoulWeapon('carbine'),
-      this.spawnSpeedrunSoulWeapon('scatter'),
-      this.spawnSpeedrunSoulWeapon('sidearm'),
-    ];
+    this.resetJiahaoState();
+    this.weapons =
+      this.hunterId === 'jiahao'
+        ? [createJiahaoAwm(3)]
+        : [
+            this.spawnSpeedrunSoulWeapon('carbine'),
+            this.spawnSpeedrunSoulWeapon('scatter'),
+            this.spawnSpeedrunSoulWeapon('sidearm'),
+          ];
     this.activeSlot = 0;
     this.lastGunSlot = 0;
     this.reloading = false;
@@ -2978,6 +3082,7 @@ export class FpsGameEngine {
     this.actionSkillRemaining = 0;
     this.runElapsedSec = 0;
     this.victorySummary = null;
+    this.resetJiahaoState();
     this.clearCameraFeedback();
 
     // Clear transient battlefield entities while keeping player's entire build & arsenal!
@@ -2989,6 +3094,7 @@ export class FpsGameEngine {
     this.thrownWeapons = [];
     this.grappleBeam = null;
     this.activeGrenades = [];
+    this.resetJiahaoState();
     this.singularities = [];
     this.singularityPulledIds.clear();
     this.homingMissiles = [];
@@ -3474,6 +3580,7 @@ export class FpsGameEngine {
   }
 
   public getPlayerBodyHeight(): number {
+    if (this.isProne) return PLAYER_HEIGHT_PRONE;
     if (this.isSliding) return PLAYER_HEIGHT_SLIDE;
     if (this.isCrouching || this.ffylActive) return PLAYER_HEIGHT_CROUCH;
     return PLAYER_HEIGHT;
@@ -3489,6 +3596,7 @@ export class FpsGameEngine {
   }
 
   public getMovementStance(): MovementStance {
+    if (this.isProne) return 'prone';
     if (this.isSliding) return 'slide';
     if (!this.grounded && this.slideJumpBoostTimer > 0) return 'slidejump';
     if (this.isSprinting) return 'sprint';
@@ -3716,6 +3824,14 @@ export class FpsGameEngine {
   public triggerTouchSecondary(): void {
     if (this.phase !== 'playing') return;
     this.sound.unlock();
+    if (this.hunterId === 'jiahao') {
+      if (this.computeNearbyTerminal()) {
+        this.interactNearbyTerminal();
+      } else if (this.inspectedLootCache) {
+        this.salvageInspectedLoot();
+      }
+      return;
+    }
     if (this.gameMode === 'speedrun') {
       this.triggerDiscardSkill();
     } else if (this.inspectedLootCache) {
@@ -3821,6 +3937,7 @@ export class FpsGameEngine {
         code === 'Tab' ||
         code === 'ArrowUp' ||
         code === 'ArrowDown' ||
+        (code === 'KeyZ' && this.hunterId === 'jiahao') ||
         e.ctrlKey ||
         isAnyBoundCode(code, kb)
       ) {
@@ -3831,9 +3948,16 @@ export class FpsGameEngine {
 
       if (e.repeat) return;
 
-      if (matchesAction(code, 'jump', kb)) {
+      if (code === 'KeyZ' && this.hunterId === 'jiahao') {
+        this.prevKeyZHeld = true;
+        this.triggerJiahaoPronePress();
+      } else if (matchesAction(code, 'jump', kb)) {
         this.jumpBufferTimer = 0.14;
       } else if (matchesAction(code, 'sprint', kb)) {
+        this.prevSprintHeld = true;
+        if (this.hunterId === 'jiahao' && this.isProne) {
+          this.triggerJiahaoSprintCancelProne();
+        }
         if (this.controlPrefs.sprintToggle) {
           this.sprintToggleActive = !this.sprintToggleActive;
         }
@@ -3855,7 +3979,13 @@ export class FpsGameEngine {
       } else if (matchesAction(code, 'interact', kb)) {
         this.handleInteractPress();
       } else if (matchesAction(code, 'salvage', kb)) {
-        if (this.gameMode === 'speedrun') {
+        if (this.hunterId === 'jiahao') {
+          if (this.computeNearbyTerminal()) {
+            this.interactNearbyTerminal();
+          } else if (this.gameMode !== 'speedrun') {
+            this.salvageInspectedLoot();
+          }
+        } else if (this.gameMode === 'speedrun') {
           this.triggerDiscardSkill();
         } else {
           this.salvageInspectedLoot();
@@ -3887,6 +4017,12 @@ export class FpsGameEngine {
 
     const onKeyUp = (e: KeyboardEvent) => {
       this.keys.delete(e.code);
+      if (e.code === 'KeyZ') {
+        this.prevKeyZHeld = false;
+      }
+      if (matchesAction(e.code, 'sprint', this.controlPrefs.keybinds)) {
+        this.prevSprintHeld = false;
+      }
     };
 
     const onPointerLockChange = () => {
@@ -3914,6 +4050,7 @@ export class FpsGameEngine {
       this.sprintToggleActive = false;
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
+      this.clearJiahaoDragonStepStance();
       if (this.phase === 'playing') {
         this.setPaused(true);
       }
@@ -4019,6 +4156,7 @@ export class FpsGameEngine {
     this.isSprinting = false;
     this.isCrouching = false;
     this.isSliding = false;
+    this.resetJiahaoState();
     this.dashCooldown = 0;
     this.dashTimer = 0;
     this.slideElapsed = 0;
@@ -4233,6 +4371,7 @@ export class FpsGameEngine {
     this.thrownWeapons = [];
     this.grappleBeam = null;
     this.activeGrenades = [];
+    this.resetJiahaoState();
     this.singularities = [];
     this.singularityPulledIds.clear();
     this.homingMissiles = [];
@@ -4286,6 +4425,7 @@ export class FpsGameEngine {
       this.sprintToggleActive = false;
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
+      this.clearJiahaoDragonStepStance();
       this.releasePointerLock();
       this.emitHud(true);
     } else if (!paused && this.phase === 'paused') {
@@ -4319,6 +4459,7 @@ export class FpsGameEngine {
       this.sprintToggleActive = false;
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
+      this.clearJiahaoDragonStepStance();
       this.cancelInspect();
       this.releasePointerLock();
       this.sound.playInventoryOpen(true);
@@ -4346,6 +4487,7 @@ export class FpsGameEngine {
     this.pendingMouseDx = 0;
     this.pendingMouseDy = 0;
     this.clearCameraFeedback();
+    this.resetJiahaoState();
     this.campaignPendingAdvance = null;
     this.phase = 'title';
     this.keys.clear();
@@ -4365,6 +4507,9 @@ export class FpsGameEngine {
   /** V11.5 Loadout slot key mapping: 1=Primary1(0), 2=Primary2(1), 3=Knife(3 / re-press chains inspect!), 4=Sidearm(2) */
   public pressSlotKey(action: 'slot1' | 'slot2' | 'slot3' | 'slot4'): void {
     if (this.phase !== 'playing') return;
+    if (this.hunterId === 'jiahao' && (action === 'slot2' || action === 'slot4')) {
+      return;
+    }
     if (action === 'slot1') {
       this.switchSlot(0);
     } else if (action === 'slot2') {
@@ -4394,8 +4539,11 @@ export class FpsGameEngine {
   }
 
   public switchSlot(idx: number): void {
+    if (this.hunterId === 'jiahao' && idx !== 0 && idx !== KNIFE_SLOT) return;
     if (idx !== KNIFE_SLOT && (idx < 0 || idx >= this.weapons.length)) return;
     if (idx === this.activeSlot && this.pendingSlot === null) return;
+    this.awmBoltDelayTimer = 0;
+    this.awmBoltTimer = 0;
     const prevSlot = this.activeSlot;
     const prevWasGun = prevSlot !== KNIFE_SLOT && prevSlot >= 0 && prevSlot < this.weapons.length;
     const wasHolsterGrace = this.knifeHolsterGraceTimer > 0;
@@ -4509,6 +4657,11 @@ export class FpsGameEngine {
         this.mods.reloadSpeedMult *= 1.35;
         this.mods.magMult *= 1.35;
         for (const w of this.weapons) {
+          if (w.isAwm) {
+            w.magSize = 999;
+            w.ammo = 999;
+            continue;
+          }
           w.magSize = Math.max(1, Math.round(w.baseMagSize * this.mods.magMult));
           w.ammo = w.magSize;
         }
@@ -5360,6 +5513,7 @@ export class FpsGameEngine {
   }
 
   public tossVaultCoin(): boolean {
+    if (this.hunterId === 'jiahao') return false;
     if (this.phase !== 'playing' || this.coinCharges <= 0) return false;
     this.coinCharges -= 1;
     this.pulseBulletTime(0.24);
@@ -6013,7 +6167,7 @@ export class FpsGameEngine {
   public startReload(_isAutoReload = false): void {
     if (this.isKnifeActive() || this.reloading) return;
     const w = this.getActiveWeapon();
-    if (!w || w.ammo >= w.magSize || w.legendaryId === 'infinity') return;
+    if (!w || w.isAwm || w.ammo >= w.magSize || w.legendaryId === 'infinity') return;
     this.cancelInspect();
     this.weaponTwitchTimer = 0;
     this.weaponDrawTimer = 0;
@@ -6469,6 +6623,42 @@ export class FpsGameEngine {
       this.emitHud();
     }
 
+    // V12.2 Hunter Jiahao: 3-slot knife is strictly bullet-parry ONLY — 0 enemy damage!
+    if (this.hunterId === 'jiahao') {
+      const blockedTarget = this.enemies.find((e) => {
+        if (e.dead) return false;
+        const targetY = e.y + e.bodyHeight * 0.58;
+        const dx = e.x - eye[0];
+        const dy = targetY - eye[1];
+        const dz = e.z - eye[2];
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > reach + e.bodyRadius) return false;
+        const dot = (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / Math.max(0.01, dist);
+        return dot >= coneMinDot;
+      });
+      if (blockedTarget) {
+        const sparkPos: Vec3 = [
+          blockedTarget.x,
+          blockedTarget.y + blockedTarget.bodyHeight * 0.62,
+          blockedTarget.z,
+        ];
+        this.spawnBurst(sparkPos[0], sparkPos[1], sparkPos[2], [0.18, 0.92, 0.56], 8);
+        this.pushText(
+          sparkPos[0],
+          blockedTarget.y + blockedTarget.headOffsetY + 0.5,
+          sparkPos[2],
+          '禁砍人!',
+          '#22E58A',
+          18,
+          true,
+          false,
+          undefined,
+          'callout'
+        );
+      }
+      return true;
+    }
+
     // RIFT Blade Storm: unleash 14m piercing crescent SwordWave3D(s)! (+30% V7 skill power)
     if (inBladeStorm) {
       this.slashArcFlash = 1.0;
@@ -6771,6 +6961,7 @@ export class FpsGameEngine {
   }
 
   public triggerSlideDash(dirX?: number, dirZ?: number): boolean {
+    if (this.hunterId === 'jiahao') return false;
     const zeroCd = this.isActionSkillActiveFor('rift-blade-storm');
     if (this.phase !== 'playing' || (!zeroCd && this.dashCooldown > 0) || this.isSliding || this.ffylActive) {
       return false;
@@ -6852,6 +7043,7 @@ export class FpsGameEngine {
    * - RIFT (`rift-blade-storm`, 6.0s, cd 17s): Auto-equip slot 4 knife, zero slide cd, +28% speed, 14m piercing crescent sword waves
    */
   public triggerActionSkill(): boolean {
+    if (this.hunterId === 'jiahao') return false;
     if (this.phase !== 'playing' || this.actionSkillActive || this.novaCooldown > 0) {
       return false;
     }
@@ -6999,6 +7191,311 @@ export class FpsGameEngine {
     return true;
   }
 
+  private getHeldMoveDirXZ(): { x: number; z: number; len: number } {
+    const fwd = cameraForward(this.yaw, 0);
+    const right = cameraRight(this.yaw);
+    const kb = this.controlPrefs.keybinds;
+    let mx = 0;
+    let mz = 0;
+    if (isActionHeld(this.keys, 'moveForward', kb) || isArrowFallbackHeld(this.keys, 'ArrowUp', kb)) {
+      mx += fwd[0];
+      mz += fwd[2];
+    }
+    if (isActionHeld(this.keys, 'moveBack', kb) || isArrowFallbackHeld(this.keys, 'ArrowDown', kb)) {
+      mx -= fwd[0];
+      mz -= fwd[2];
+    }
+    if (isActionHeld(this.keys, 'moveRight', kb) || isArrowFallbackHeld(this.keys, 'ArrowRight', kb)) {
+      mx += right[0];
+      mz += right[2];
+    }
+    if (isActionHeld(this.keys, 'moveLeft', kb) || isArrowFallbackHeld(this.keys, 'ArrowLeft', kb)) {
+      mx -= right[0];
+      mz -= right[2];
+    }
+    if (Math.abs(this.touchMoveX) > 0.001 || Math.abs(this.touchMoveY) > 0.001) {
+      mx += fwd[0] * this.touchMoveY + right[0] * this.touchMoveX;
+      mz += fwd[2] * this.touchMoveY + right[2] * this.touchMoveX;
+    }
+    const len = Math.hypot(mx, mz);
+    if (len > 0.01) {
+      return { x: mx / len, z: mz / len, len };
+    }
+    return { x: fwd[0], z: fwd[2], len: 0 };
+  }
+
+  private recordDragonStepCancel(kind: 'prone' | 'sprint'): void {
+    const gap = this.elapsed - this.lastDragonCancelTime;
+    if (this.lastDragonCancelKind !== null && kind !== this.lastDragonCancelKind && gap <= 0.48) {
+      this.dragonStepStreak = Math.min(5, this.dragonStepStreak + 1);
+      this.dragonStepDecayTimer = 0.65;
+    }
+    this.lastDragonCancelKind = kind;
+    this.lastDragonCancelTime = this.elapsed;
+  }
+
+  /** V12.2 Hunter Jiahao: Manual [Z] Prone dive (cancels sprint with 0 recovery lock for Dragon-Step) */
+  public triggerJiahaoPronePress(): boolean {
+    if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive) return false;
+    this.isProne = true;
+    this.isSprinting = false;
+    this.isCrouching = false;
+    this.isSliding = false;
+    this.crouchToggleActive = false;
+    const mv = this.getHeldMoveDirXZ();
+    if (mv.len > 0.05) {
+      this.playerVx += mv.x * 3.2;
+      this.playerVz += mv.z * 3.2;
+    }
+    this.recordDragonStepCancel('prone');
+    this.sound.playProneCancel(true);
+    this.emitHud();
+    return true;
+  }
+
+  /** V12.2 Hunter Jiahao: Manual [Shift] Sprint cancel out of prone (0 recovery lock for Dragon-Step) */
+  public triggerJiahaoSprintCancelProne(): boolean {
+    if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive || !this.isProne) {
+      return false;
+    }
+    this.isProne = false;
+    this.isSprinting = true;
+    this.isCrouching = false;
+    const mv = this.getHeldMoveDirXZ();
+    this.playerVx += mv.x * 2.8;
+    this.playerVz += mv.z * 2.8;
+    this.recordDragonStepCancel('sprint');
+    this.sound.playProneCancel(false);
+    this.emitHud();
+    return true;
+  }
+
+  /** V12.2 Hunter Jiahao: [E] Instant Jet Boost (6.0s CD, refreshed to 0 on every kill + Heavy-radio voice #1) */
+  public triggerJiahaoJet(dirX?: number, dirZ?: number): boolean {
+    if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive || this.novaCooldown > 0) {
+      return false;
+    }
+    let jx: number;
+    let jz: number;
+    if (dirX !== undefined && dirZ !== undefined && Math.hypot(dirX, dirZ) > 0.01) {
+      const len = Math.hypot(dirX, dirZ);
+      jx = dirX / len;
+      jz = dirZ / len;
+    } else {
+      const mv = this.getHeldMoveDirXZ();
+      jx = mv.x;
+      jz = mv.z;
+    }
+
+    this.novaMaxCooldown = 6.0;
+    this.novaCooldown = 6.0;
+    this.dashMaxCooldown = 6.0;
+    this.dashCooldown = 6.0;
+    this.jiahaoJetBoostTimer = this.jiahaoJetBoostDuration;
+    this.isProne = false;
+    this.isCrouching = false;
+    this.isSliding = false;
+    this.crouchToggleActive = false;
+    this.touchCrouchHeld = false;
+
+    this.playerVx = jx * 22.5;
+    this.playerVz = jz * 22.5;
+    this.playerVy = Math.min(11.5, Math.max(0, this.playerVy) + 4.8);
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.slideJumpBoostTimer = Math.max(this.slideJumpBoostTimer, 0.75);
+    this.slideSpeedLines = 1.0;
+    this.fovKickVel += 34;
+    this.fovKick = clamp(this.fovKick + 1.2, -3.2, 4.2);
+    this.shakeMag = Math.max(this.shakeMag, 0.35);
+    this.pulseBulletTime(0.28);
+
+    this.spawnRing(this.playerX, this.playerY + 0.35, this.playerZ, [0.13, 0.9, 0.54], 3.4);
+    this.spawnBurst(this.playerX - jx * 0.45, this.playerY + 0.65, this.playerZ - jz * 0.45, [0.13, 0.9, 0.54], 20);
+    this.sound.playJetBoost();
+    this.sound.playJiahaoVoice('jet');
+    this.setJiahaoCallout('我来同你玩', 2.4);
+    this.emitHud();
+    return true;
+  }
+
+  private spawnAwmShellParticles(): void {
+    const eye = this.getEyePos();
+    const fwd = cameraForward(this.yaw, this.pitch);
+    const right = cameraRight(this.yaw);
+    const up = cameraUp(this.yaw, this.pitch);
+    const ox = eye[0] + right[0] * 0.24 + fwd[0] * 0.32 - up[0] * 0.12;
+    const oy = eye[1] + right[1] * 0.24 + fwd[1] * 0.32 - up[1] * 0.12;
+    const oz = eye[2] + right[2] * 0.24 + fwd[2] * 0.32 - up[2] * 0.12;
+    for (let i = 0; i < 4; i++) {
+      this.particles.push({
+        x: ox,
+        y: oy,
+        z: oz,
+        vx: this.playerVx * 0.3 + right[0] * (2.6 + Math.random() * 1.1) - fwd[0] * (0.4 + Math.random() * 0.4),
+        vy: 1.9 + Math.random() * 0.9,
+        vz: this.playerVz * 0.3 + right[2] * (2.6 + Math.random() * 1.1) - fwd[2] * (0.4 + Math.random() * 0.4),
+        rgb: [1.0, 0.8, 0.25],
+        size: i === 0 ? 0.085 : 0.055,
+        life: 0.55 + Math.random() * 0.2,
+        maxLife: 0.75,
+        gravity: -15.0,
+      });
+    }
+  }
+
+  private stepAwmBolt(dt: number): void {
+    if (this.awmBoltDelayTimer > 0) {
+      this.awmBoltDelayTimer = Math.max(0, this.awmBoltDelayTimer - dt);
+      if (this.awmBoltDelayTimer === 0 && this.awmBoltTimer > 0 && !this.awmBoltSoundPlayed) {
+        this.awmBoltSoundPlayed = true;
+        this.sound.playAwmBoltRack();
+      }
+      return;
+    }
+    if (this.awmBoltTimer > 0) {
+      if (!this.awmBoltSoundPlayed) {
+        this.awmBoltSoundPlayed = true;
+        this.sound.playAwmBoltRack();
+      }
+      this.awmBoltTimer = Math.max(0, this.awmBoltTimer - dt);
+      const prog = 1 - this.awmBoltTimer / Math.max(0.01, this.awmBoltCurDuration);
+      if (!this.awmBoltShellEjected && prog >= 0.34) {
+        this.awmBoltShellEjected = true;
+        this.spawnAwmShellParticles();
+      }
+    }
+  }
+
+  private triggerJiahaoMissC4(): void {
+    if (this.jiahaoFootC4Timer > 0) {
+      this.sound.playC4Beep(true);
+      return;
+    }
+    this.jiahaoFootC4Timer = 0.6;
+    this.jiahaoFootC4BeepAccum = 0;
+    this.activeGrenades.push({
+      id: this.nextEntityId++,
+      mod: this.grenadeMod,
+      x: this.playerX,
+      y: this.playerY + 0.08,
+      z: this.playerZ,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 0.6,
+      bouncesLeft: 0,
+      isStickyC4: true,
+      stuck: true,
+      isFootSelfC4: true,
+      stuckEnemyId: null,
+      rgb: [1.0, 0.14, 0.14],
+    });
+    this.sound.playC4Beep(true);
+    this.setJiahaoCallout('⚠ 空枪！脚底贴 C4！', 1.2);
+    this.showBanner('⚠ 空枪惩罚！0.6s 脚底 C4 锁定 · 不可逃生！', '#FF2E2E', 0.9);
+    this.emitHud();
+  }
+
+  private syncJiahaoFootC4Pos(): void {
+    if (this.jiahaoFootC4Timer <= 0) return;
+    for (const g of this.activeGrenades) {
+      if (g.isFootSelfC4) {
+        g.x = this.playerX;
+        g.y = this.playerY + 0.08;
+        g.z = this.playerZ;
+        g.life = Math.max(0.01, this.jiahaoFootC4Timer);
+      }
+    }
+  }
+
+  private tickJiahaoFootC4(dt: number): boolean {
+    if (this.jiahaoFootC4Timer <= 0) return false;
+    this.syncJiahaoFootC4Pos();
+    this.jiahaoFootC4Timer = Math.max(0, this.jiahaoFootC4Timer - dt);
+    this.jiahaoFootC4BeepAccum += dt;
+    if (this.jiahaoFootC4Timer > 0 && this.jiahaoFootC4BeepAccum >= 0.12) {
+      this.jiahaoFootC4BeepAccum -= 0.12;
+      this.sound.playC4Beep(true);
+    }
+    this.syncJiahaoFootC4Pos();
+    if (this.jiahaoFootC4Timer > 0) return false;
+
+    // Detonate inescapable Foot C4 at player's exact current boot coordinates!
+    this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+    const px = this.playerX;
+    const py = this.playerY + 0.1;
+    const pz = this.playerZ;
+    this.sound.playC4Detonate();
+    this.shakeMag = Math.max(this.shakeMag, 1.45);
+    this.spawnRing(px, py + 0.2, pz, [1.0, 0.16, 0.14], 5.5);
+    this.spawnRing(px, py + 0.35, pz, [1.0, 0.72, 0.16], 3.4);
+    this.spawnBurst(px, py + 0.4, pz, [1.0, 0.22, 0.14], 44);
+    this.pushText(px, py + 1.5, pz, '空枪自裁!', '#FF3B30', 26, true, false, undefined, 'callout');
+    this.emitComicSfx(px, py + 2.0, pz, '轰!', '#FF7A2F');
+
+    if (this.gameMode === 'speedrun') {
+      this.respawnAtSpeedrunCheckpoint();
+      return true;
+    }
+
+    this.inFootSelfC4Detonation = true;
+    try {
+      const blastRad = 5.5;
+      const blastDmg = Math.round((165 + this.wave * 30) * this.mods.damageMult);
+      for (const e of [...this.enemies]) {
+        if (e.dead || !this.enemies.includes(e)) continue;
+        const dist = Math.hypot(e.x - px, e.y + e.bodyHeight * 0.5 - py, e.z - pz);
+        if (dist <= blastRad + e.bodyRadius) {
+          this.damageEnemy(e, blastDmg, 'incendiary', false, 1.4, false, true, undefined, false, false, {
+            killSource: 'grenade',
+            isExplosive: true,
+          });
+        }
+      }
+    } finally {
+      this.inFootSelfC4Detonation = false;
+    }
+
+    this.hp = 0;
+    this.shield = 0;
+    this.ffylActive = false;
+    this.ffylTimeLeft = 0;
+    this.triggerGameOver('💥 空枪自裁！脚底 C4 引爆！');
+    return true;
+  }
+
+  private triggerGameOver(bannerMsg?: string): void {
+    this.ffylActive = false;
+    this.ffylTimeLeft = 0;
+    this.jiahaoFootC4Timer = 0;
+    this.victorySummary = null;
+    this.campaignPendingAdvance = null;
+    this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+    this.clearCameraFeedback();
+    if (bannerMsg) {
+      this.showBanner(bannerMsg, '#FF3B30', 3.0);
+    }
+    this.phase = 'gameover';
+    this.keys.clear();
+    this.clearTouchInputs();
+    this.anarchyStacks = 0;
+    if (!this.campaignActive) {
+      const mayhem = this.getMayhemDef();
+      const runEndShards = Math.max(
+        1,
+        Math.round((this.wave * 2 + Math.floor(this.kills / 5)) * mayhem.shardMult)
+      );
+      this.grantVaultShards(runEndShards);
+      this.meta.highestWave = Math.max(this.meta.highestWave, this.wave);
+      this.evaluateAchievements();
+      this.persistMeta();
+      this.recordRunToLeaderboard();
+    }
+    this.releasePointerLock();
+    this.emitHud(true);
+  }
+
   public fireActiveWeapon(isHeldAuto = false): void {
     if (this.isKnifeActive()) {
       this.triggerMeleeAttack(false);
@@ -7007,7 +7504,10 @@ export class FpsGameEngine {
     const w = this.getActiveWeapon();
     if (!w || this.reloading || this.swapTimer > 0) return;
 
-    if (w.legendaryId === 'infinity') {
+    if (w.isAwm) {
+      w.magSize = 999;
+      w.ammo = 999;
+    } else if (w.legendaryId === 'infinity') {
       if (w.ammo < 1) w.ammo = 1;
     } else if (w.ammo <= 0) {
       this.startReload(true);
@@ -7018,7 +7518,7 @@ export class FpsGameEngine {
     this.weaponTwitchTimer = 0;
     this.weaponDrawTimer = 0;
     this.pulseBulletTime(0.24);
-    if (w.legendaryId !== 'infinity') {
+    if (w.legendaryId !== 'infinity' && !w.isAwm) {
       w.ammo -= 1;
     }
 
@@ -7051,6 +7551,14 @@ export class FpsGameEngine {
     const adrenalineRof = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.2 : 1;
     this.fireTimer =
       1 / Math.max(0.8, w.fireRate * this.mods.fireRateMult * buffRof * ripperRof * daedalusRof * styleRof * adrenalineRof);
+    if (w.isAwm) {
+      const cycleBudget = Math.max(0.52, this.fireTimer - 0.03);
+      this.awmBoltDelayTimer = Math.min(0.08, cycleBudget * 0.1);
+      this.awmBoltCurDuration = Math.max(0.44, Math.min(this.awmBoltDuration, cycleBudget - this.awmBoltDelayTimer));
+      this.awmBoltTimer = this.awmBoltCurDuration;
+      this.awmBoltSoundPlayed = false;
+      this.awmBoltShellEjected = false;
+    }
 
     // Tactile Dual-Layer ViewModel spring kick (65% Fast Kick + 35% Sustained Climb) + V8 Camera Punch
     const recoilKickVel = 5.5 + w.recoilKick * 4.2;
@@ -7305,6 +7813,7 @@ export class FpsGameEngine {
     >();
 
     let anyHit = false;
+    let shotConnected = false;
     let anyCrit = false;
     let anyHeadshot = false;
     let anyKill = false;
@@ -7350,6 +7859,7 @@ export class FpsGameEngine {
       const minPropDist = Math.min(crateDist, crystalDist, missileDist, pylonDist, objDist);
 
       if (shot.coinHit && this.vaultCoins.includes(shot.coinHit.coin)) {
+        shotConnected = true;
         const isAmped = shot.barrierHit !== null && shot.coinHit.dist >= shot.barrierHit.dist - 0.2;
         tracerEnd = shot.coinHit.point;
         const coinRes = this.resolveCoinRicochet(shot.coinHit.coin, shot.coinHit.point, w, baseDmg, isAmped);
@@ -7362,6 +7872,7 @@ export class FpsGameEngine {
         if (coinRes.layer) anyLayer = coinRes.layer;
       } else if (minPropDist < firstEnemyDist && minPropDist < Infinity) {
         if (shot.missileHit && missileDist === minPropDist) {
+          shotConnected = true;
           const ms = shot.missileHit.missile;
           const isAmped = shot.barrierHit !== null && missileDist >= shot.barrierHit.dist - 0.2;
           const msDmg = Math.round(baseDmg * (isAmped ? 1.45 : 1.0));
@@ -7374,6 +7885,7 @@ export class FpsGameEngine {
             this.interceptHomingMissile(ms);
           }
         } else if (shot.crystalHit && crystalDist === minPropDist) {
+          shotConnected = true;
           const cr = shot.crystalHit.crystal;
           const isAmped = shot.barrierHit !== null && crystalDist >= shot.barrierHit.dist - 0.2;
           const crystalDmg = Math.round(baseDmg * (isAmped ? 1.45 : 1.0));
@@ -7388,6 +7900,7 @@ export class FpsGameEngine {
             this.shatterBossCrystal(cr);
           }
         } else if (shot.pylonHit && pylonDist === minPropDist) {
+          shotConnected = true;
           const py = shot.pylonHit.pylon;
           const isAmped = shot.barrierHit !== null && pylonDist >= shot.barrierHit.dist - 0.2;
           const pylonDmg = Math.round(baseDmg * (isAmped ? 1.45 : 1.0));
@@ -7396,6 +7909,7 @@ export class FpsGameEngine {
           anyHit = true;
           anyCrit = true;
         } else if (shot.objectiveHit && objDist === minPropDist) {
+          shotConnected = true;
           const obj = shot.objectiveHit.node;
           const isAmped = shot.barrierHit !== null && objDist >= shot.barrierHit.dist - 0.2;
           const objDmg = Math.round(baseDmg * (isAmped ? 1.45 : 1.0));
@@ -7405,6 +7919,7 @@ export class FpsGameEngine {
           anyCrit = true;
           if (objRes.splashKill) anyKill = true;
         } else if (shot.crateHit) {
+          shotConnected = true;
           const c = shot.crateHit.crate;
           c.hp -= baseDmg;
           c.flash = 0.85;
@@ -7420,6 +7935,7 @@ export class FpsGameEngine {
         const hitsToApply = shot.enemyHits.slice(0, pelletMaxHits);
         for (const h of hitsToApply) {
           if (h.enemy.dead || !this.enemies.includes(h.enemy)) continue;
+          shotConnected = true;
           const isAmped = shot.barrierHit !== null && h.dist >= shot.barrierHit.dist - 0.2;
           const hitBaseDmg = baseDmg * (isAmped ? 1.45 : 1.0) * (h.isHeadshot ? 1.0 : 0.86);
           const isCrit = h.isHeadshot || Math.random() < critChance;
@@ -7747,7 +8263,11 @@ export class FpsGameEngine {
       this.sound.playHit(anyCrit, anyLayer ?? 'flesh');
     }
 
-    if (w.ammo <= 0 && w.legendaryId !== 'infinity') {
+    if (this.hunterId === 'jiahao' && w.isAwm && !shotConnected) {
+      this.triggerJiahaoMissC4();
+    }
+
+    if (w.ammo <= 0 && w.legendaryId !== 'infinity' && !w.isAwm) {
       this.startReload(true);
     }
   }
@@ -8512,7 +9032,9 @@ export class FpsGameEngine {
       if (this.grappleAirKillWindow > 0) {
         this.runGrappleAirKills += 1;
         this.addStylePoints('grapple-air-kill', '飞索空战!', 28, '#00D2FF');
-        this.triggerComicCallout('grappleAirKill');
+        if (this.hunterId !== 'jiahao') {
+          this.triggerComicCallout('grappleAirKill');
+        }
       } else {
         this.addStylePoints('aerial-kill', '空战狙杀!', 24, '#00D2FF');
       }
@@ -8590,8 +9112,30 @@ export class FpsGameEngine {
     }
 
     // Iconic Borderlands SECOND WIND revival on genuine player kill!
-    if (this.ffylActive) {
+    if (this.ffylActive && !this.inFootSelfC4Detonation) {
       this.triggerSecondWind();
+    }
+
+    // V12.2 Hunter Jiahao: Kill immediately refreshes [E] Jet Boost & plays Cantonese radio voice lines!
+    if (this.hunterId === 'jiahao' && !this.inFootSelfC4Detonation) {
+      this.novaCooldown = 0;
+      this.dashCooldown = 0;
+      const isWipe =
+        e.kind === 'boss' ||
+        e.kind === 'archon' ||
+        (this.gameMode === 'speedrun' && this.enemies.length === 0) ||
+        (this.gameMode === 'arena' &&
+          this.enemies.length === 0 &&
+          this.spawnQueue.length === 0 &&
+          this.riftPylons.every((p) => !p.active || p.hp <= 0)) ||
+        (this.gameMode !== 'arena' && this.gameMode !== 'speedrun' && this.enemies.length === 0);
+      if (isWipe) {
+        this.sound.playJiahaoVoice('wipe');
+        this.setJiahaoCallout('我从来都唔会输', 3.2);
+      } else {
+        this.sound.playJiahaoVoice('kill');
+        this.setJiahaoCallout('你不行，下一个', 2.6);
+      }
     }
 
     this.sound.playLayerBreak('flesh');
@@ -8756,13 +9300,15 @@ export class FpsGameEngine {
       }
       this.grantVaultShards(Math.round(15 * mayhem.shardMult));
       this.persistMeta();
-      this.triggerComicCallout('archonKill');
+      if (this.hunterId !== 'jiahao') {
+        this.triggerComicCallout('archonKill');
+      }
       this.pushText(e.x, e.y + 3.5, e.z, 'ARCHON SLAIN! 猩红执政官击坠!', '#FF3B30', 26, true, false);
       const archonDrop1 = this.dropLootAt(e.x - 1.8, e.z + 0.6, this.wave + 1, 'pearl');
       const archonDrop2 = this.dropLootAt(e.x + 1.8, e.z + 0.6, this.wave + 2, 'seraph');
       this.protectedRewardLootIds.add(archonDrop1.id);
       this.protectedRewardLootIds.add(archonDrop2.id);
-      if (this.gameMode === 'sky-islands') {
+      if (this.gameMode === 'sky-islands' && !this.inFootSelfC4Detonation) {
         const mBonus = this.mountainStacks > 0 ? this.mountainStacks * 8 : 0;
         if (this.campaignActive) {
           // Defer transition to step() so active projectile/shot/mine loops finish safely without mid-loop array wipe!
@@ -8821,7 +9367,7 @@ export class FpsGameEngine {
 
     // V10 Speedrun kill hook: auto-replenish fresh full-mag soul gun into any empty slot (< 3) & announce Finish Gate unlock!
     if (this.gameMode === 'speedrun') {
-      if (this.weapons.length < 3) {
+      if (this.hunterId !== 'jiahao' && this.weapons.length < 3) {
         const freshGun = this.spawnSpeedrunSoulWeapon();
         this.weapons.push(freshGun);
         if (this.isKnifeActive()) {
@@ -8943,6 +9489,15 @@ export class FpsGameEngine {
    * and restores dropped weapon to baseMagSize so repeated E-swaps NEVER compound magMult!
    */
   public pickupInspectedLoot(): boolean {
+    if (this.hunterId === 'jiahao') {
+      const target = this.findInspectedLoot();
+      if (target) {
+        this.pushText(target.x, target.y + 1.2, target.z, '嘉豪锁死 AWM!', '#22E58A', 20, true, false, undefined, 'callout');
+      }
+      this.showBanner('⚠ 嘉豪锁死 AWM! 地上武器可按 [X] 拆解换秘藏碎片', '#22E58A', 1.8);
+      this.emitHud();
+      return false;
+    }
     const target = this.findInspectedLoot();
     if (!target) return false;
     const idx = this.loots.indexOf(target);
@@ -9087,6 +9642,11 @@ export class FpsGameEngine {
 
   /** V6 Backpack: swap two equipped weapon slots (0..2) */
   public swapWeaponSlots(slotA: number, slotB: number): boolean {
+    if (this.hunterId === 'jiahao') {
+      this.showBanner('⚠ 嘉豪锁死 AWM!', '#22E58A', 1.6);
+      this.emitHud();
+      return false;
+    }
     if (
       slotA < 0 ||
       slotA >= this.weapons.length ||
@@ -9108,6 +9668,11 @@ export class FpsGameEngine {
 
   /** V6 Backpack: swap a stowed backpack weapon into an equipped slot (0..2) with baseMagSize safety */
   public equipFromBackpack(backpackIndex: number, targetSlot: number): boolean {
+    if (this.hunterId === 'jiahao') {
+      this.showBanner('⚠ 嘉豪锁死 AWM!', '#22E58A', 1.6);
+      this.emitHud();
+      return false;
+    }
     if (
       backpackIndex < 0 ||
       backpackIndex >= this.backpack.length ||
@@ -9166,6 +9731,11 @@ export class FpsGameEngine {
 
   /** V6 Backpack: equip a nearby ground loot item directly into slot 0..2, stowing displaced gun if space permits */
   public equipGroundLootDirect(lootId: number, targetSlot: number): boolean {
+    if (this.hunterId === 'jiahao') {
+      this.showBanner('⚠ 嘉豪锁死 AWM!', '#22E58A', 1.6);
+      this.emitHud();
+      return false;
+    }
     if (targetSlot < 0 || targetSlot >= this.weapons.length) return false;
     const idx = this.loots.findIndex((l) => l.id === lootId);
     if (idx < 0) return false;
@@ -9268,9 +9838,64 @@ export class FpsGameEngine {
     this.emitHud();
   }
 
-  /** V5 Tactical Grenade System ([G]): Singularity / Cluster-Bounce / Arc-Seeker */
+  /** V5 Tactical Grenade System ([G]): Singularity / Cluster-Bounce / Arc-Seeker (or V12.2 Jiahao Sticky C4!) */
   public triggerGrenade(): boolean {
-    if (this.phase !== 'playing' || this.ffylActive || this.grenadeCooldown > 0) return false;
+    if (this.phase !== 'playing' || this.ffylActive) return false;
+
+    if (this.hunterId === 'jiahao') {
+      // Pressing [G] while a thrown sticky C4 is active immediately remotely detonates it!
+      const thrownC4List: ActiveGrenade3D[] = [];
+      for (let i = this.activeGrenades.length - 1; i >= 0; i--) {
+        const g = this.activeGrenades[i];
+        if (g.isStickyC4 && !g.isFootSelfC4) {
+          this.activeGrenades.splice(i, 1);
+          thrownC4List.push(g);
+        }
+      }
+      if (thrownC4List.length > 0) {
+        this.pulseBulletTime(0.24);
+        for (const c4 of thrownC4List) {
+          this.detonateGrenade(c4);
+        }
+        this.emitHud();
+        return true;
+      }
+
+      if (this.grenadeCooldown > 0) return false;
+      this.grenadeMaxCooldown = 8.0;
+      this.grenadeCooldown = 8.0;
+      this.pulseBulletTime(0.24);
+
+      const eye = this.getEyePos();
+      const fwd = cameraForward(this.yaw, this.pitch);
+      const right = cameraRight(this.yaw);
+      const up = cameraUp(this.yaw, this.pitch);
+      const c4Id = this.nextEntityId++;
+      this.activeGrenades.push({
+        id: c4Id,
+        mod: this.grenadeMod,
+        x: eye[0] + fwd[0] * 0.72 + right[0] * 0.22 - up[0] * 0.1,
+        y: eye[1] + fwd[1] * 0.72 + right[1] * 0.22 - up[1] * 0.1,
+        z: eye[2] + fwd[2] * 0.72 + right[2] * 0.22 - up[2] * 0.1,
+        vx: fwd[0] * 19.5,
+        vy: fwd[1] * 19.5 + 3.6,
+        vz: fwd[2] * 19.5,
+        life: 2.6,
+        bouncesLeft: 0,
+        isStickyC4: true,
+        stuck: false,
+        isFootSelfC4: false,
+        stuckEnemyId: null,
+        rgb: [1.0, 0.22, 0.16],
+      });
+      this.stickyC4BeepAccum.set(c4Id, 0);
+      this.sound.playGrenadeThrow();
+      this.sound.playC4Beep(false);
+      this.emitHud();
+      return true;
+    }
+
+    if (this.grenadeCooldown > 0) return false;
     const modDef = GRENADE_MOD_MAP[this.grenadeMod];
     this.grenadeMaxCooldown = this.getEffectiveGrenadeCooldown();
     this.grenadeCooldown = this.grenadeMaxCooldown;
@@ -9306,6 +9931,18 @@ export class FpsGameEngine {
     const gEff = this.getEffectiveGravity();
     for (let i = this.activeGrenades.length - 1; i >= 0; i--) {
       const g = this.activeGrenades[i];
+      if (g.isFootSelfC4) {
+        if (this.jiahaoFootC4Timer <= 0) {
+          this.activeGrenades.splice(i, 1);
+        } else {
+          g.x = this.playerX;
+          g.y = this.playerY + 0.08;
+          g.z = this.playerZ;
+          g.life = Math.max(0.01, this.jiahaoFootC4Timer);
+        }
+        continue;
+      }
+
       g.life -= dt;
       if (g.life <= 0) {
         this.activeGrenades.splice(i, 1);
@@ -9314,6 +9951,112 @@ export class FpsGameEngine {
       }
 
       const prev: Vec3 = [g.x, g.y, g.z];
+
+      if (g.isStickyC4) {
+        const beepInterval = g.life <= 0.6 ? 0.15 : 0.34;
+        const nextAccum = (this.stickyC4BeepAccum.get(g.id) ?? 0) + dt;
+        if (nextAccum >= beepInterval) {
+          this.stickyC4BeepAccum.set(g.id, nextAccum - beepInterval);
+          this.sound.playC4Beep(g.life <= 0.6);
+        } else {
+          this.stickyC4BeepAccum.set(g.id, nextAccum);
+        }
+
+        if (g.stuck) {
+          if (g.stuckEnemyId !== null && g.stuckEnemyId !== undefined) {
+            const host = this.enemies.find((e) => e.id === g.stuckEnemyId && !e.dead);
+            if (host) {
+              g.x = host.x;
+              g.y = host.y + host.bodyHeight * 0.6;
+              g.z = host.z;
+            } else {
+              g.stuckEnemyId = null;
+            }
+          }
+          if (Math.random() < dt * 10) {
+            this.spawnBurst(g.x, g.y + 0.08, g.z, [1.0, 0.22, 0.16], 1);
+          }
+          continue;
+        }
+
+        g.vy += gEff * 0.85 * dt;
+        const stepX = g.vx * dt;
+        const stepY = g.vy * dt;
+        const stepZ = g.vz * dt;
+        const stepDist = Math.hypot(stepX, stepY, stepZ);
+        if (Math.random() < dt * 18) {
+          this.spawnBurst(g.x, g.y, g.z, g.rgb, 1);
+        }
+
+        if (stepDist > 1e-4) {
+          const dir: Vec3 = [stepX / stepDist, stepY / stepDist, stepZ / stepDist];
+          const hitWall = raycastWorldGeometry(prev, dir, stepDist + 0.22);
+          if (hitWall.hit) {
+            g.x = hitWall.point[0] - dir[0] * 0.08;
+            g.y = hitWall.point[1] - dir[1] * 0.08;
+            g.z = hitWall.point[2] - dir[2] * 0.08;
+            g.vx = 0;
+            g.vy = 0;
+            g.vz = 0;
+            g.stuck = true;
+            g.life = Math.min(g.life, 1.6);
+            this.sound.playC4Beep(false);
+            this.spawnBurst(g.x, g.y, g.z, [1.0, 0.3, 0.18], 6);
+            continue;
+          }
+        }
+
+        const b = this.getBounds();
+        g.x = clamp(g.x + stepX, b.minX + 1, b.maxX - 1);
+        g.y += stepY;
+        g.z = clamp(g.z + stepZ, b.minZ + 1, b.maxZ - 1);
+
+        const hitEnemy = this.enemies.find(
+          (e) => !e.dead && Math.hypot(e.x - g.x, e.y + e.bodyHeight * 0.55 - g.y, e.z - g.z) <= e.bodyRadius + 0.72
+        );
+        if (hitEnemy) {
+          g.stuck = true;
+          g.stuckEnemyId = hitEnemy.id;
+          g.vx = 0;
+          g.vy = 0;
+          g.vz = 0;
+          g.x = hitEnemy.x;
+          g.y = hitEnemy.y + hitEnemy.bodyHeight * 0.6;
+          g.z = hitEnemy.z;
+          g.life = Math.min(g.life, 1.6);
+          this.sound.playC4Beep(true);
+          this.spawnBurst(g.x, g.y, g.z, [1.0, 0.24, 0.16], 8);
+          this.pushText(hitEnemy.x, hitEnemy.y + hitEnemy.headOffsetY + 0.5, hitEnemy.z, '贴上 C4!', '#FF4D3B', 18, true, false, undefined, 'callout');
+          continue;
+        }
+
+        const hitCrate = this.crates.some(
+          (c) => c.hp > 0 && Math.hypot(c.x - g.x, c.y + 0.5 - g.y, c.z - g.z) <= c.halfSize + 0.55
+        );
+        if (hitCrate) {
+          g.stuck = true;
+          g.vx = 0;
+          g.vy = 0;
+          g.vz = 0;
+          g.life = Math.min(g.life, 1.6);
+          this.sound.playC4Beep(false);
+          this.spawnBurst(g.x, g.y, g.z, [1.0, 0.3, 0.18], 6);
+          continue;
+        }
+
+        const floorY = sampleDropFloorHeight(g.x, g.z);
+        if (g.y <= floorY + 0.12 && g.vy <= 0) {
+          g.y = floorY + 0.12;
+          g.stuck = true;
+          g.vx = 0;
+          g.vy = 0;
+          g.vz = 0;
+          g.life = Math.min(g.life, 1.6);
+          this.sound.playC4Beep(false);
+          this.spawnBurst(g.x, g.y, g.z, [1.0, 0.3, 0.18], 6);
+        }
+        continue;
+      }
 
       if (g.isSlotTrap) {
         const b = this.getBounds();
@@ -9470,6 +10213,82 @@ export class FpsGameEngine {
     }
 
     const styleDmgMult = this.getStyleDamageMult();
+
+    if (g.isStickyC4 && !g.isFootSelfC4) {
+      this.stickyC4BeepAccum.delete(g.id);
+      const radius = 6.5;
+      const dmg = Math.round((210 + this.wave * 42) * this.mods.damageMult * this.mods.novaPowerMult * styleDmgMult);
+      this.sound.playC4Detonate();
+      this.shakeMag = Math.max(this.shakeMag, 1.15);
+      this.spawnRing(g.x, Math.max(0.25, g.y), g.z, [1.0, 0.28, 0.14], radius);
+      this.spawnRing(g.x, Math.max(0.35, g.y), g.z, [1.0, 0.78, 0.2], radius * 0.6);
+      this.spawnBurst(g.x, Math.max(0.4, g.y), g.z, [1.0, 0.36, 0.14], 40);
+      this.pushText(g.x, g.y + 1.5, g.z, 'C4 爆破!', '#FF4D3B', 23, true, false, undefined, 'callout');
+      this.emitComicSfx(g.x, g.y + 1.9, g.z, '轰!', '#FF7A2F');
+
+      let c4Hit = false;
+      let c4Kill = false;
+      for (const e of [...this.enemies]) {
+        if (e.dead || !this.enemies.includes(e)) continue;
+        const dist = Math.hypot(e.x - g.x, e.y + e.bodyHeight * 0.5 - g.y, e.z - g.z);
+        if (dist <= radius + e.bodyRadius) {
+          const falloff = lerp(1.0, 0.65, clamp(dist / Math.max(0.1, radius + e.bodyRadius), 0, 1));
+          const res = this.damageEnemy(e, dmg * falloff, 'incendiary', true, 1.45, false, true, undefined, false, false, {
+            killSource: 'grenade',
+            isExplosive: true,
+          });
+          if (!res.killed && !e.dead) {
+            this.applyEnemyHitImpact(e, e.x - g.x, e.z - g.z, 1.65 * falloff, false);
+          }
+          c4Hit = true;
+          if (res.killed) c4Kill = true;
+        }
+      }
+      for (const c of [...this.crates]) {
+        if (c.hp <= 0) continue;
+        if (Math.hypot(c.x - g.x, c.y + 0.5 - g.y, c.z - g.z) <= radius + c.halfSize) {
+          c.hp = 0;
+          this.handleCrateDestroyed(c);
+          c4Hit = true;
+        }
+      }
+      for (const ms of [...this.homingMissiles]) {
+        if (Math.hypot(ms.x - g.x, ms.y - g.y, ms.z - g.z) <= radius + ms.radius) {
+          this.interceptHomingMissile(ms);
+          c4Hit = true;
+        }
+      }
+      for (const py of this.riftPylons) {
+        if (!py.active || py.hp <= 0) continue;
+        if (Math.hypot(py.x - g.x, py.y + py.height * 0.5 - g.y, py.z - g.z) <= radius + py.radius) {
+          this.damageRiftPylon(py, dmg, [py.x, py.y + py.height * 0.5, py.z]);
+          c4Hit = true;
+        }
+      }
+      for (const obj of this.objectiveNodes) {
+        if (!obj.active || obj.completed || obj.hp <= 0) continue;
+        if (obj.kind !== 'sky-core' && obj.kind !== 'train-engine') continue;
+        if (Math.hypot(obj.x - g.x, obj.y + obj.height * 0.55 - g.y, obj.z - g.z) <= radius + obj.radius) {
+          this.damageObjectiveNode(obj, dmg, [obj.x, obj.y + obj.height * 0.55, obj.z]);
+          c4Hit = true;
+        }
+      }
+      if (c4Kill) {
+        this.hitMarkerTimer = 0.22;
+        this.hitMarkerMaxTimer = 0.22;
+        this.hitMarkerKill = true;
+        this.hitMarkerCrit = true;
+        this.hitMarkerHeadshot = false;
+        this.hitMarkerLayer = 'flesh';
+      } else if (c4Hit) {
+        this.hitMarkerTimer = Math.max(this.hitMarkerTimer, 0.14);
+        this.hitMarkerMaxTimer = this.hitMarkerTimer;
+        this.hitMarkerCrit = true;
+        this.hitMarkerHeadshot = false;
+        this.hitMarkerLayer = 'flesh';
+      }
+      return;
+    }
 
     if (g.mod === 'singularity') {
       const floorY = sampleDropFloorHeight(g.x, g.z);
@@ -9805,6 +10624,7 @@ export class FpsGameEngine {
 
   /** V6 Pure BL4 Aerial Anchor Zipline ([V]): zip to high-altitude Grapple Anchor & open 3.5s aerial-kill window */
   public triggerGrapple(): boolean {
+    if (this.hunterId === 'jiahao') return false;
     if (this.phase !== 'playing' || this.ffylActive || this.grappleCooldown > 0) return false;
 
     const eye = this.getEyePos();
@@ -9880,7 +10700,7 @@ export class FpsGameEngine {
           kind: 'portal',
           title: '凯罗斯秘藏传送门',
           subtitle: '保留全部装备、升级与分数，跃迁第二幕【轨道裂隙堡垒】',
-          costLabel: '免费跃迁 [E]',
+          costLabel: this.hunterId === 'jiahao' ? '免费跃迁 [X]' : '免费跃迁 [E]',
           canAfford: true,
           accentHex: '#00D2FF',
         };
@@ -9943,6 +10763,10 @@ export class FpsGameEngine {
 
   private handleInteractPress(): void {
     if (this.phase !== 'playing') return;
+    if (this.hunterId === 'jiahao') {
+      this.triggerJiahaoJet();
+      return;
+    }
     const loot = this.findInspectedLoot();
     const term = this.computeNearbyTerminal();
     if (loot && !term) {
@@ -10025,6 +10849,7 @@ export class FpsGameEngine {
     this.grappleAirKillWindow = 0;
     this.grappleBeam = null;
     this.activeGrenades = [];
+    this.resetJiahaoState();
     this.singularities = [];
     this.singularityPulledIds.clear();
     this.homingMissiles = [];
@@ -10222,8 +11047,13 @@ export class FpsGameEngine {
     this.persistMeta();
 
     const { weapon: upgraded, overcharged } = upgradeWeaponToWave(cur, this.wave);
-    upgraded.magSize = Math.max(1, Math.round(upgraded.baseMagSize * this.mods.magMult));
-    upgraded.ammo = upgraded.magSize;
+    if (upgraded.isAwm) {
+      upgraded.magSize = 999;
+      upgraded.ammo = 999;
+    } else {
+      upgraded.magSize = Math.max(1, Math.round(upgraded.baseMagSize * this.mods.magMult));
+      upgraded.ammo = upgraded.magSize;
+    }
     this.weapons[gunSlot] = upgraded;
 
     this.upgradeStation.flash = 1.0;
@@ -11102,6 +11932,12 @@ export class FpsGameEngine {
       this.shakeMag = Math.max(0, this.shakeMag - dt * 4.5);
       this.slideSpeedLines = Math.max(0, this.slideSpeedLines - dt * 3.2);
       this.stepQuickSwitchAndDrawTimers(dt);
+      this.stepAwmBolt(dt);
+      this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+      if (this.dragonStepDecayTimer > 0) {
+        this.dragonStepDecayTimer = Math.max(0, this.dragonStepDecayTimer - dt);
+        if (this.dragonStepDecayTimer === 0) this.dragonStepStreak = 0;
+      }
       this.stepDualRecoilSprings(dt);
 
       const hsWantAds =
@@ -11110,6 +11946,10 @@ export class FpsGameEngine {
       this.updateCameraFov(dt);
 
       if (this.updatePlayerPhysics(dt)) {
+        return;
+      }
+      this.syncJiahaoFootC4Pos();
+      if (this.tickJiahaoFootC4(dt)) {
         return;
       }
       this.updateJumpPads(dt);
@@ -11142,8 +11982,17 @@ export class FpsGameEngine {
         this.emitHud();
       }
     } else {
-      this.novaCooldown = Math.max(0, this.novaCooldown - dt * styleCdRate);
+      const novaRate = this.hunterId === 'jiahao' ? 1.0 : styleCdRate;
+      this.novaCooldown = Math.max(0, this.novaCooldown - dt * novaRate);
     }
+    this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+    if (this.dragonStepDecayTimer > 0) {
+      this.dragonStepDecayTimer = Math.max(0, this.dragonStepDecayTimer - dt);
+      if (this.dragonStepDecayTimer === 0) {
+        this.dragonStepStreak = 0;
+      }
+    }
+    this.stepAwmBolt(dt);
     this.playerCryoSlowTimer = Math.max(0, this.playerCryoSlowTimer - dt);
 
     this.timeWarpAlpha = lerp(
@@ -11407,27 +12256,7 @@ export class FpsGameEngine {
     if (this.ffylActive) {
       this.ffylTimeLeft -= dt;
       if (this.ffylTimeLeft <= 0) {
-        this.ffylActive = false;
-        this.ffylTimeLeft = 0;
-        this.clearCameraFeedback();
-        this.phase = 'gameover';
-        this.keys.clear();
-        this.clearTouchInputs();
-        this.anarchyStacks = 0;
-        if (!this.campaignActive) {
-          const mayhem = this.getMayhemDef();
-          const runEndShards = Math.max(
-            1,
-            Math.round((this.wave * 2 + Math.floor(this.kills / 5)) * mayhem.shardMult)
-          );
-          this.grantVaultShards(runEndShards);
-          this.meta.highestWave = Math.max(this.meta.highestWave, this.wave);
-          this.evaluateAchievements();
-          this.persistMeta();
-          this.recordRunToLeaderboard();
-        }
-        this.releasePointerLock();
-        this.emitHud(true);
+        this.triggerGameOver();
         return;
       }
     } else if (!this.mods.shieldLockedZero) {
@@ -11463,6 +12292,10 @@ export class FpsGameEngine {
 
     // Player 3D Movement, Jump, Jump Pads & Slide Physics
     if (this.updatePlayerPhysics(dt)) {
+      return;
+    }
+    this.syncJiahaoFootC4Pos();
+    if (this.tickJiahaoFootC4(dt)) {
       return;
     }
     this.updateJumpPads(dt);
@@ -11612,6 +12445,8 @@ export class FpsGameEngine {
         this.parriedProjectiles = [];
         this.microMissiles = [];
         this.hazardPools = [];
+        this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+        this.resetJiahaoState();
         this.ffylActive = false;
         this.ffylTimeLeft = 0;
         this.pendingExtraUpgrades = 0;
@@ -12788,9 +13623,14 @@ export class FpsGameEngine {
     const horizSpd = Math.hypot(this.playerVx, this.playerVz);
     const t = clamp((horizSpd - this.moveSpeed * 0.9) / Math.max(1, this.moveSpeed * 1.25), 0, 1);
     const smoothSpeedFov = t * t * (3 - 2 * t) * 8.5;
+    const jetFovBonus =
+      this.hunterId === 'jiahao' && this.jiahaoJetBoostTimer > 0
+        ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1) * 4.8
+        : 0;
     const movementFovBonus =
       smoothSpeedFov +
       this.slideTilt * 3.0 +
+      jetFovBonus +
       (this.isActionSkillActiveFor('rift-blade-storm') ? 3.5 : 0);
     const targetFov = lerp(
       BASE_FOV_DEG + knifeFovBonus + movementFovBonus,
@@ -12853,6 +13693,21 @@ export class FpsGameEngine {
 
     const touchSprintWant = this.touchSprint || this.touchMoveY > 0.78;
     const sprintHeld = isActionHeld(this.keys, 'sprint', kb) || touchSprintWant;
+    const keyZHeld = this.keys.has('KeyZ');
+    const keyZRisingEdge = keyZHeld && !this.prevKeyZHeld;
+    this.prevKeyZHeld = keyZHeld;
+    const sprintRisingEdge = sprintHeld && !this.prevSprintHeld;
+    this.prevSprintHeld = sprintHeld;
+    if (this.hunterId === 'jiahao' && !this.ffylActive) {
+      if (keyZRisingEdge) {
+        this.triggerJiahaoPronePress();
+      } else if (sprintRisingEdge && this.isProne) {
+        this.triggerJiahaoSprintCancelProne();
+      }
+    }
+    if (this.ffylActive) {
+      this.isProne = false;
+    }
     const crouchHeld = isActionHeld(this.keys, 'crouch', kb) || this.touchCrouchHeld;
     const crouchRisingEdge = crouchHeld && !this.prevCrouchHeld;
     this.prevCrouchHeld = crouchHeld;
@@ -12884,6 +13739,7 @@ export class FpsGameEngine {
     // 1. SPRINT + CROUCH => SLIDE (Red Line #6 preserved verbatim: never re-slides on crouchToggle stand-up!)
     const crouchIntentToSlide = this.controlPrefs.crouchToggle ? this.crouchToggleActive : true;
     const canSlideLaunch =
+      this.hunterId !== 'jiahao' &&
       !this.isSliding &&
       !this.isCrouching &&
       !this.ffylActive &&
@@ -12942,6 +13798,7 @@ export class FpsGameEngine {
         this.pulseBulletTime(0.24);
         this.sound.playJump();
       } else if (this.coyoteTimer > 0) {
+        this.isProne = false;
         this.isCrouching = false;
         this.crouchToggleActive = false;
         this.touchCrouchHeld = false;
@@ -13051,6 +13908,7 @@ export class FpsGameEngine {
     } else if (!this.grounded) {
       // Full-arc momentum-preserving airborne control (zero mid-air air-brake wall on low-G Sky Islands or Speedrun!)
       this.isSliding = false;
+      this.isProne = false;
       this.isCrouching = false;
       this.isSprinting = sprintWant && mLen > 0.05 && !this.ffylActive;
 
@@ -13103,11 +13961,12 @@ export class FpsGameEngine {
       const groundFloor = sampleSupportHeight(this.playerX, this.playerZ, this.playerY, PLAYER_RADIUS);
       const groundCeil = sampleCeilingHeight(this.playerX, this.playerZ, this.playerY, PLAYER_RADIUS);
       const lowHeadroom = groundCeil < Infinity && groundFloor + PLAYER_HEIGHT > groundCeil - 0.04;
-      this.isCrouching = (crouchWant || lowHeadroom) && !this.ffylActive;
-      this.isSprinting = sprintWant && mLen > 0.05 && !this.isCrouching && !this.ffylActive;
+      this.isCrouching = !this.isProne && (crouchWant || lowHeadroom) && !this.ffylActive;
+      this.isSprinting = !this.isProne && sprintWant && mLen > 0.05 && !this.isCrouching && !this.ffylActive;
 
       const sprintMult = this.isSprinting ? 1.42 : 1.0;
-      const crouchMult = this.isCrouching ? 0.56 : 1.0;
+      const crouchMult = this.isProne ? 0.56 : this.isCrouching ? 0.56 : 1.0;
+      const dragonSpeedMult = this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * 0.055 : 1.0;
       const adrenalineSpeedMult = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.18 : 1.0;
       const surgeMult = this.speedrunSurgeTimer > 0 ? 1.45 : 1.0;
       const baseSpd =
@@ -13117,6 +13976,7 @@ export class FpsGameEngine {
             knifeSpeedMult *
             sprintMult *
             crouchMult *
+            dragonSpeedMult *
             styleSpeedMult *
             skillSpeedMult *
             adrenalineSpeedMult *
@@ -13155,6 +14015,7 @@ export class FpsGameEngine {
       const curFloor = sampleSupportHeight(this.playerX, this.playerZ, this.playerY, PLAYER_RADIUS);
       const preCeilingY = sampleCeilingHeight(this.playerX, this.playerZ, this.playerY, PLAYER_RADIUS);
       if (
+        !this.isProne &&
         !this.isSliding &&
         !this.isCrouching &&
         !this.ffylActive &&
@@ -13340,18 +14201,28 @@ export class FpsGameEngine {
 
     const targetEye = this.ffylActive
       ? PLAYER_EYE_FFYL
-      : this.isSliding
-        ? PLAYER_EYE_SLIDE
-        : this.isCrouching
-          ? PLAYER_EYE_CROUCH
-          : PLAYER_EYE_STAND;
-    this.eyeHeight = lerp(this.eyeHeight, targetEye, dampAlpha(16, dt));
+      : this.isProne
+        ? PLAYER_EYE_PRONE
+        : this.isSliding
+          ? PLAYER_EYE_SLIDE
+          : this.isCrouching
+            ? PLAYER_EYE_CROUCH
+            : PLAYER_EYE_STAND;
+    const eyeLerpRate = this.hunterId === 'jiahao' ? 28 : 16;
+    this.eyeHeight = lerp(this.eyeHeight, targetEye, dampAlpha(eyeLerpRate, dt));
+    this.proneAlpha = lerp(this.proneAlpha, this.isProne ? 1 : 0, dampAlpha(22, dt));
     this.slideTilt = lerp(this.slideTilt, this.isSliding ? 1 : 0, dampAlpha(14, dt));
     this.sprintAlpha = lerp(this.sprintAlpha, this.isSprinting ? 1 : 0, dampAlpha(12, dt));
     this.crouchAlpha = lerp(this.crouchAlpha, this.isCrouching ? 1 : 0, dampAlpha(14, dt));
-    const targetRoll =
-      (this.isSliding ? 0.065 : 0) - strafeSign * (this.isSprinting ? 0.022 : 0.016) * (1 - this.adsAlpha);
-    this.camRoll = lerp(this.camRoll, targetRoll, dampAlpha(11, dt));
+    const snapAimStill = this.hunterId === 'jiahao' && (this.adsHeld || mLen < 0.05);
+    const targetRoll = snapAimStill
+      ? 0
+      : (this.isSliding ? 0.065 : 0) - strafeSign * (this.isSprinting ? 0.022 : 0.016) * (1 - this.adsAlpha);
+    this.camRoll = lerp(this.camRoll, targetRoll, dampAlpha(snapAimStill ? 60 : 11, dt));
+    if (snapAimStill) {
+      this.vmSwayX = lerp(this.vmSwayX, 0, dampAlpha(55, dt));
+      this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(55, dt));
+    }
 
     const horizSpeed = Math.hypot(this.playerVx, this.playerVz);
     const speedNorm = this.grounded ? clamp(horizSpeed / Math.max(1, this.moveSpeed), 0, 1.55) : 0;
@@ -14064,7 +14935,7 @@ export class FpsGameEngine {
     const dz = predZ - origin[2];
     const len = Math.hypot(dx, dy, dz) || 1;
     let vx = dx / len;
-    const vy = dy / len;
+    let vy = dy / len;
     let vz = dz / len;
     if (yawOffset !== 0) {
       const c = Math.cos(yawOffset);
@@ -14073,6 +14944,23 @@ export class FpsGameEngine {
       const nz = -vx * s + vz * c;
       vx = nx;
       vz = nz;
+    }
+    // V12.2 Hunter Jiahao Dragon-Step manual Z <-> Shift cancel adds real aim dispersion to incoming enemy shots!
+    if (this.hunterId === 'jiahao' && this.dragonStepStreak > 0) {
+      const scatterScale = 0.045 + this.dragonStepStreak * 0.012;
+      const dYaw = (Math.random() - 0.5) * 2 * scatterScale;
+      const dPitch = (Math.random() - 0.5) * 2 * scatterScale;
+      const c = Math.cos(dYaw);
+      const s = Math.sin(dYaw);
+      const rx = vx * c + vz * s;
+      const rz = -vx * s + vz * c;
+      vx = rx;
+      vz = rz;
+      vy = clamp(vy + dPitch, -0.95, 0.95);
+      const nLen = Math.hypot(vx, vy, vz) || 1;
+      vx /= nLen;
+      vy /= nLen;
+      vz /= nLen;
     }
     const projId = this.nextEntityId++;
     if (ownerEnemyId !== undefined) {
@@ -14390,6 +15278,14 @@ export class FpsGameEngine {
         : 0;
     const elementSwitchDip =
       this.elementSwitchTimer > 0 ? Math.sin((this.elementSwitchTimer / 0.22) * Math.PI) : 0;
+    const boltPullProgress =
+      !renderKnifeActive &&
+      activeW?.isAwm &&
+      this.awmBoltDelayTimer <= 0 &&
+      this.awmBoltTimer > 0 &&
+      this.awmBoltCurDuration > 0
+        ? clamp(1 - this.awmBoltTimer / this.awmBoltCurDuration, 0.001, 1)
+        : 0;
 
     return {
       phase: this.phase,
@@ -14449,6 +15345,8 @@ export class FpsGameEngine {
         quickSwitchTuck,
         weaponTwitchProgress,
         weaponDrawProgress,
+        boltPullProgress,
+        proneAlpha: this.proneAlpha,
       },
       enemies: this.enemies,
       crates: this.crates,
@@ -14544,6 +15442,11 @@ export class FpsGameEngine {
       impactFrameAlpha: this.phase === 'playing' ? clamp(this.impactFrameTimer / IMPACT_FRAME_DURATION, 0, 1) : 0,
       impactVictimId: this.phase === 'playing' && this.impactFrameTimer > 0 ? this.impactVictimId : null,
       impactVictimPose: this.phase === 'playing' && this.impactFrameTimer > 0 ? this.impactVictimPose : null,
+      jiahaoFootC4Timer: this.phase === 'playing' ? this.jiahaoFootC4Timer : 0,
+      jiahaoJetBoostAlpha:
+        this.phase === 'playing'
+          ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1)
+          : 0,
     };
   }
 
@@ -14777,6 +15680,21 @@ export class FpsGameEngine {
       activeMusicTrackId: this.activeMusicTrackId,
       activeMusicTrackName: getMusicTrackMeta(this.activeMusicTrackId).name,
       activeMusicBpm: this.getActiveMusicBpm(),
+      isProne: this.isProne,
+      dragonStepStreak: this.dragonStepStreak,
+      jiahaoFootC4Timer: Number(this.jiahaoFootC4Timer.toFixed(2)),
+      awmBoltPct:
+        !this.isKnifeActive() &&
+        this.getActiveWeapon()?.isAwm &&
+        (this.awmBoltDelayTimer > 0 || this.awmBoltTimer > 0)
+          ? Number(
+              (this.awmBoltDelayTimer > 0
+                ? 0.02
+                : clamp(1 - this.awmBoltTimer / Math.max(0.01, this.awmBoltCurDuration), 0.01, 1)
+              ).toFixed(3)
+            )
+          : 0,
+      activeC4Count: this.activeGrenades.filter((g) => g.isStickyC4 && !g.isFootSelfC4).length,
     };
   }
 

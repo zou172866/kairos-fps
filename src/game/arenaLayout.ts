@@ -12,9 +12,11 @@ export const PLAYER_RADIUS = 0.55;
 export const PLAYER_HEIGHT = 1.82;
 export const PLAYER_HEIGHT_CROUCH = 1.24;
 export const PLAYER_HEIGHT_SLIDE = 1.08;
+export const PLAYER_HEIGHT_PRONE = 0.72;
 export const PLAYER_EYE_STAND = 1.66;
 export const PLAYER_EYE_CROUCH = 1.16;
 export const PLAYER_EYE_SLIDE = 0.96;
+export const PLAYER_EYE_PRONE = 0.52;
 export const PLAYER_EYE_FFYL = 0.86;
 
 export const PLAYER_SPAWN: Vec3 = [0, 0, 17.5];

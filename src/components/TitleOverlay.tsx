@@ -134,6 +134,7 @@ const HUNTER_SKILL_SHORT: Record<HunterId, string> = {
   vex: '子弹时间弱点锁头 · 爆头续时',
   titan: '聚怪砸地 · 单向增伤护盾墙',
   rift: '拔刀超频 · 零冷滑铲月牙剑气',
+  jiahao: '无限弹拉栓 AWM · E 喷气刷新 · G 磁吸 C4 · 空枪 0.6s 自裁 · Z↔Shift 龙游步',
 };
 
 function formatArenaBadge(id: ArenaId): { label: string; cls: string } {
@@ -239,6 +240,7 @@ export function TitleOverlay({
   const kSprint = formatKeyCode(kb.sprint);
   const kCrouch = formatKeyCode(kb.crouch);
   const kJump = formatKeyCode(kb.jump);
+  const kInteract = formatKeyCode(kb.interact);
   const kNova = formatKeyCode(kb.nova);
   const kGrenade = formatKeyCode(kb.grenade);
   const kGrapple = formatKeyCode(kb.grapple);
@@ -488,26 +490,32 @@ export function TitleOverlay({
                 </div>
               </div>
 
-              {/* Compact 3-Column Hunter Selector */}
-              <div className="hunter-grid is-minimal" role="group" aria-label="选择秘藏猎人">
+              {/* Balanced 4-Hunter Selector (2x2 on desktop/landscape, 1-col on narrow mobile) */}
+              <div className="hunter-grid is-minimal is-quad" role="group" aria-label="选择秘藏猎人">
                 {HUNTER_CLASSES.map((h) => {
                   const active = h.id === selectedHunter;
+                  const isJiahao = h.id === 'jiahao';
+                  const skillKey = isJiahao ? kInteract : kNova;
                   return (
                     <button
                       key={h.id}
                       type="button"
-                      className={`hunter-card is-minimal ${active ? 'is-selected' : ''}`}
+                      className={`hunter-card is-minimal ${isJiahao ? 'is-jiahao' : ''} ${active ? 'is-selected' : ''}`}
                       style={{ '--hunter-color': h.accentHex } as CSSProperties}
                       aria-pressed={active}
                       onClick={() => onSelectHunter(h.id)}
                     >
                       <div className="hunter-min-head">
                         <span className="hunter-min-name">{h.name}</span>
-                        <span className="hunter-min-role">{h.role}</span>
+                        {isJiahao ? (
+                          <span className="hunter-code-badge is-jiahao">{h.code}</span>
+                        ) : (
+                          <span className="hunter-min-role">{h.role}</span>
+                        )}
                       </div>
                       <div className="hunter-min-skill">
                         <span className="hunter-min-skill-name">
-                          [{kNova}] {h.actionSkillName}
+                          [{skillKey}] {h.actionSkillName}
                         </span>
                         <span className="hunter-min-skill-desc">
                           {HUNTER_SKILL_SHORT[h.id]}
@@ -740,7 +748,9 @@ export function TitleOverlay({
 
                   {/* Tactical Grenade Mod */}
                   <div className="title-adv-section">
-                    <div className="title-adv-label">战术手雷模组（局内按 [{kGrenade}] 投掷）</div>
+                    <div className="title-adv-label">
+                      战术手雷模组（局内按 [{kGrenade}] 投掷{selectedHunter === 'jiahao' ? ' · 嘉豪专属为磁吸 C4' : ''}）
+                    </div>
                     <div className="grenade-grid">
                       {GRENADE_MODS.map((g) => {
                         const active = g.id === selectedGrenadeMod;
@@ -950,7 +960,9 @@ export function TitleOverlay({
                             </span>
                             <span>W{r.wave}</span>
                             <span>{r.kills}杀 / ◎{r.headshots}</span>
-                            <span style={{ textTransform: 'uppercase', color: 'var(--bl-echo)' }}>{r.hunterId}</span>
+                            <span style={{ textTransform: 'uppercase', color: r.hunterId === 'jiahao' ? '#22E58A' : 'var(--bl-echo)' }}>
+                              {r.hunterId === 'jiahao' ? '嘉豪' : r.hunterId}
+                            </span>
                             <span style={{ color: 'var(--bl-text-muted)' }}>{r.dateLabel}</span>
                           </div>
                         );
@@ -962,6 +974,7 @@ export function TitleOverlay({
                   <div className="controls-bar">
                     <span><span className="kbd-tag">{kMove}/{kJump}×2</span> 走/二段跳</span>
                     <span><span className="kbd-tag">{kSprint}+{kCrouch}</span> 滑铲/{kJump}滑铲跳</span>
+                    <span><span className="kbd-tag">Z↔{kSprint}</span> 嘉豪龙游步</span>
                     <span><span className="kbd-tag">左/右</span> 射/瞄(刀:轻/重斩)</span>
                     <span><span className="kbd-tag">{formatKeyCode(kb.reload)}</span> 换弹</span>
                     <span><span className="kbd-tag">{formatKeyCode(kb.slot1)}/{formatKeyCode(kb.slot2)}/{formatKeyCode(kb.slot3)}/{formatKeyCode(kb.slot4)}</span> 主/主/刀/副</span>

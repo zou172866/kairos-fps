@@ -53,13 +53,13 @@ export type SpeedrunCourseId = 'speedrun-1' | 'speedrun-2' | 'speedrun-3' | 'spe
 export type ArenaId = 'plaza' | 'citadel' | 'sky-islands' | TrainRouteId | SpeedrunCourseId;
 export type DiscardSkillId = 'blast-jump' | 'phantom-dash' | 'meteor-slam';
 export type SpeedrunMedal = 'DEV' | 'ACE' | 'S' | 'A' | 'B';
-export type HunterId = 'vex' | 'titan' | 'rift';
-export type ActionSkillId = 'phase-hunt' | 'kairos-aegis' | 'rift-blade-storm';
+export type HunterId = 'vex' | 'titan' | 'rift' | 'jiahao';
+export type ActionSkillId = 'phase-hunt' | 'kairos-aegis' | 'rift-blade-storm' | 'jiahao-jet';
 export type GrenadeModId = 'singularity' | 'cluster-bounce' | 'arc-seeker';
 export type CrosshairShape = 'cross' | 'dot' | 'diamond' | 'bracket';
 export type ManufacturerId = 'daedalus' | 'order' | 'ripper' | 'jakobs' | 'tediore' | 'maliwan';
 export type KnifeSkinId = 'butterfly' | 'karambit' | 'katana' | 'phase' | 'kunai' | 'scythe';
-export type MovementStance = 'stand' | 'sprint' | 'crouch' | 'slide' | 'slidejump';
+export type MovementStance = 'stand' | 'sprint' | 'crouch' | 'prone' | 'slide' | 'slidejump';
 export type StyleRankId = 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | 'SSS';
 export type MayhemLevel = 0 | 1 | 2 | 3 | 4 | 5;
 export type ElementalReactionId = 'melt' | 'overload' | 'shatter';
@@ -484,6 +484,8 @@ export interface WeaponItem {
   legendaryDesc?: string;
   /** V9 Weapon Enchantment modifier installed in Backpack */
   enchant?: WeaponEnchantId;
+  /** V12.2 Exclusive Jiahao infinite-ammo bolt-action AWM flag */
+  isAwm?: boolean;
 }
 
 export interface HunterClassDef {
@@ -826,6 +828,10 @@ export interface ActiveGrenade3D {
   bouncesLeft: number;
   isClusterChild?: boolean;
   isSlotTrap?: boolean;
+  isStickyC4?: boolean;
+  stuck?: boolean;
+  isFootSelfC4?: boolean;
+  stuckEnemyId?: number | null;
   rgb: Vec3;
 }
 
@@ -1340,6 +1346,10 @@ export interface ViewModelAnimState {
   weaponTwitchProgress: number;
   /** 0..1 smooth one-way upward gun pullout curve on normal weapon switch */
   weaponDrawProgress: number;
+  /** V12.2 0..1 bolt-action AWM cycling animation progress */
+  boltPullProgress: number;
+  /** V12.2 0..1 prone stance interpolation for ViewModel tuck & Dragon-Step */
+  proneAlpha: number;
 }
 
 export interface ImpactVictimPose {
@@ -1478,6 +1488,9 @@ export interface RenderFrameState {
   impactFrameAlpha: number;
   impactVictimId: number | null;
   impactVictimPose?: ImpactVictimPose | null;
+  // V12.2 Hunter Jiahao visual state
+  jiahaoFootC4Timer: number;
+  jiahaoJetBoostAlpha: number;
 }
 
 export interface InspectBannerInfo {
@@ -1672,4 +1685,10 @@ export interface HudSnapshot {
   activeMusicTrackId: MusicTrackId;
   activeMusicTrackName: string;
   activeMusicBpm: number;
+  // V12.2 Hunter Jiahao HUD state
+  isProne: boolean;
+  dragonStepStreak: number;
+  jiahaoFootC4Timer: number;
+  awmBoltPct: number;
+  activeC4Count: number;
 }

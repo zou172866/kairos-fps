@@ -830,6 +830,15 @@ export const HUNTER_QUIPS: Record<
     portal: '“走走走，跳进秘藏传送门去二楼天桥继续飙速！”',
     archonKill: '“猩红执政官也追不上我的剑刃风暴！凯罗斯归我了！”',
   },
+  jiahao: {
+    singularity: '“全挤在一块？AWM 穿糖葫芦，一枪不空！”',
+    grappleAirKill: '“动力喷气凌空瞬狙——你不行，下一个！”',
+    slotJackpot: '“头奖武器？不错，正好拆成秘藏碎片，我只要我把 AWM！”',
+    slotBomb: '“老虎机塞雷？我有磁吸 C4，比它更炸！”',
+    styleSSS: '“SSS 游龙身法拉满——我从来都唔会输！”',
+    portal: '“传送门开了，来同下个赛场继续玩！”',
+    archonKill: '“猩红执政官？一枪入魂，我从来都唔会输！”',
+  },
 };
 
 /** Upgrades an existing weapon cleanly to targetWave (or +10% overcharge if already at/above targetWave) */
@@ -853,6 +862,7 @@ export function upgradeWeaponToWave(weapon: WeaponItem, targetWave: number): { w
       level: overcharged ? weapon.level + 1 : newWave,
       damage: nextDamage,
       itemScore: Math.max(weapon.itemScore + 15, nextScore),
+      ...(weapon.isAwm ? { isAwm: true, magSize: 999, ammo: 999 } : {}),
     },
   };
 }
@@ -1355,6 +1365,28 @@ export const HUNTER_CLASSES: HunterClassDef[] = [
     actionSkillCooldown: 17,
     perkSummary: '移速 +15% · 射速 +20% · 专属大招【裂隙剑刃风暴】拔刀远程月牙剑气',
     flavor: '“谁说 3 号槽刀皮只能用来检视？看我六秒斩穿整座竞技场！”',
+  },
+  {
+    id: 'jiahao',
+    code: 'VH-04 // 嘉豪',
+    name: '游龙狙神 嘉豪',
+    role: '无限拉栓 AWM · 空枪脚底 C4',
+    accentHex: '#22E58A',
+    maxHp: 120,
+    maxShield: 120,
+    moveSpeed: 9.0,
+    critBonus: 0.16,
+    fireRateMult: 1.0,
+    reloadSpeedMult: 1.0,
+    dashCooldown: 6.0,
+    shieldNovaOnBreak: false,
+    actionSkillId: 'jiahao-jet',
+    actionSkillName: '动力喷气',
+    actionSkillDesc: '[E] 动力喷气推进（击杀立刻刷新）；[G] 磁吸 C4；[Z↔Shift] 手搓龙游步；AWM 空枪 0.6s 脚底 C4 自裁！',
+    actionSkillDuration: 0.28,
+    actionSkillCooldown: 6.0,
+    perkSummary: '无限弹拉栓 AWM · 3号刀仅砍子弹 · E喷气击杀刷新 · 空枪0.6s自裁C4',
+    flavor: '“我来同你玩——你不行，下一个。我从来都唔会输。”',
   },
 ];
 
@@ -2205,7 +2237,57 @@ export function createWeapon(opts: {
   };
 }
 
+/** V12.2 Exclusive infinite-ammo bolt-action AWM for Hunter VH-04 // 嘉豪 */
+export function createJiahaoAwm(level = 1): WeaponItem {
+  const safeLevel = Math.max(1, Math.floor(level));
+  const waveScale = 1 + (safeLevel - 1) * 0.11;
+  const damage = Math.round(245 * waveScale);
+  const rarityMeta = RARITY_TABLE.legendary;
+  const fireRate = 0.95;
+  const critChance = 0.25;
+  const critMult = 2.85;
+  const itemScore = Math.round(
+    damage * fireRate * (1 + critChance * (critMult - 1)) * 0.45 + rarityMeta.pips * 52 + 55
+  );
+  return {
+    id: `wpn-awm-${nextWeaponUid++}`,
+    name: 'AWM · 游龙定制',
+    baseNameCore: 'AWM · 游龙定制',
+    manufacturer: 'jakobs',
+    mfgCode: 'JAK',
+    archetype: 'rail',
+    archetypeName: '拉栓狙击枪',
+    barrel: 'rail',
+    magazine: 'extended',
+    optic: 'vault',
+    element: 'kinetic',
+    rarity: 'legendary',
+    level: safeLevel,
+    damage,
+    pellets: 1,
+    fireRate,
+    baseMagSize: 999,
+    magSize: 999,
+    ammo: 999,
+    reloadTime: 0,
+    spreadRad: 0.0022,
+    adsSpreadMult: 0.0,
+    adsFovDeg: 38,
+    recoilKick: 1.45,
+    pierce: 2,
+    chainCount: 0,
+    critChance,
+    critMult,
+    itemScore,
+    redText: '“一枪不空，空枪脚底贴 C4。”',
+    isAwm: true,
+  };
+}
+
 export function createStarterLoadout(hunterId: HunterId, rng: () => number = Math.random): WeaponItem[] {
+  if (hunterId === 'jiahao') {
+    return [createJiahaoAwm(1)];
+  }
   if (hunterId === 'vex') {
     return [
       createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'daedalus', archetype: 'carbine', element: 'shock', rng }),

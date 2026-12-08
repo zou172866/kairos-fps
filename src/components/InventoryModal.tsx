@@ -81,6 +81,7 @@ export function InventoryModal({
     return { badge: `4 号副武器 [${slotLabels[3]}]`, short: '4 号副武器' };
   };
   const hunterDef = HUNTER_CLASSES.find((h) => h.id === hud.hunterId) ?? HUNTER_CLASSES[0];
+  const isJiahao = hud.hunterId === 'jiahao';
   const compareSlot = hud.isKnifeActive ? hud.lastGunSlot : hud.activeSlot;
   const compareWeapon = hud.weapons[compareSlot] ?? hud.weapons[0] ?? null;
   const knifeMeta = KNIFE_SKIN_MAP[hud.knifeSkin];
@@ -130,14 +131,14 @@ export function InventoryModal({
     const elem = ELEMENT_TABLE[w.element];
     const altElem = w.altElement ? ELEMENT_TABLE[w.altElement] : null;
     const mfg = MANUFACTURER_STYLES[w.manufacturer];
-    const isInfinity = w.legendaryId === 'infinity';
+    const isInfinity = w.legendaryId === 'infinity' || Boolean(w.isAwm);
     const ref = opts.compareTo ?? null;
 
     const scoreDiff = ref ? w.itemScore - ref.itemScore : null;
     const dmgDiff = ref ? w.damage * w.pellets - ref.damage * ref.pellets : null;
     const rofDiff = ref ? Number((w.fireRate - ref.fireRate).toFixed(1)) : null;
     const magDiff =
-      ref && !isInfinity && ref.legendaryId !== 'infinity'
+      ref && !isInfinity && ref.legendaryId !== 'infinity' && !ref.isAwm
         ? w.baseMagSize - ref.baseMagSize
         : null;
 
@@ -210,7 +211,7 @@ export function InventoryModal({
             </strong>
             {magDiff !== null && renderDelta(magDiff)}
           </span>
-          <span>换弹 <strong>{w.reloadTime}s</strong></span>
+          <span>换弹 <strong>{w.isAwm ? '无限拉栓' : `${w.reloadTime}s`}</strong></span>
           <span>
             暴击 <strong>{Math.round(w.critChance * 100)}% · ×{w.critMult}</strong>
           </span>
@@ -358,12 +359,17 @@ export function InventoryModal({
               {/* LEFT COLUMN: Equipped Loadout (1/2 Primary + 3 Melee Knife + 4 Sidearm) */}
               <div className="inv-col">
                 <div className="inv-col-head">
-                  <span>🔫 已装备武器（1/2 主武器 · 3 近战刀 · 4 副武器）</span>
+                  <span>
+                    {isJiahao
+                      ? '🔫 已装备武器（1 专属 AWM 锁死 · 3 近战刀仅弹反）'
+                      : '🔫 已装备武器（1/2 主武器 · 3 近战刀 · 4 副武器）'}
+                  </span>
                   <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>战局已安全暂停</span>
                 </div>
 
                 <div className="inv-list">
                   {[0, 1].map((idx) => {
+                    if (isJiahao && idx !== 0) return null;
                     const w = hud.weapons[idx];
                     if (!w) return null;
                     const isHolding = !hud.isKnifeActive && hud.activeSlot === idx;
@@ -372,7 +378,13 @@ export function InventoryModal({
                     return (
                       <div key={w.id}>
                         {renderWeaponCard(w, {
-                          badgeText: slotMeta.badge,
+                          badgeText: isJiahao && idx === 0 ? `1 号专属 AWM [${slotLabels[0]}]` : slotMeta.badge,
+                          extraHeaderRight:
+                            isJiahao && idx === 0 ? (
+                              <span className="inv-jiahao-lock-badge">
+                                🔒 嘉豪专属锁死 · 仅可拆解地上武器
+                              </span>
+                            ) : undefined,
                           isEquippedActive: isHolding,
                           enchantSlotIdx: idx,
                           actions: (
@@ -385,7 +397,7 @@ export function InventoryModal({
                               >
                                 <span>{isHolding ? '✓ 手持中' : '设为手持'}</span>
                               </button>
-                              {idx === 0 && hud.weapons.length > 1 && (
+                              {!isJiahao && idx === 0 && hud.weapons.length > 1 && (
                                 <button
                                   type="button"
                                   className="bl-btn is-compact"
@@ -395,7 +407,7 @@ export function InventoryModal({
                                   <span>⇄ 换 2 (主)</span>
                                 </button>
                               )}
-                              {idx === 1 && (
+                              {!isJiahao && idx === 1 && (
                                 <>
                                   <button
                                     type="button"
@@ -447,6 +459,11 @@ export function InventoryModal({
                         <span className="bl-tag is-ok" style={{ fontSize: 10.5, padding: '1px 6px' }}>
                           持刀移速 +14%
                         </span>
+                        {isJiahao && (
+                          <span className="bl-tag is-warn" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                            仅弹反 · 禁砍人
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -489,7 +506,7 @@ export function InventoryModal({
                   </div>
 
                   {/* Slot 4: Dedicated Sidearm Card (weapons[2]) */}
-                  {hud.weapons[2] && (() => {
+                  {!isJiahao && hud.weapons[2] && (() => {
                     const w = hud.weapons[2];
                     const idx = 2;
                     const isHolding = !hud.isKnifeActive && hud.activeSlot === idx;
@@ -576,6 +593,11 @@ export function InventoryModal({
 
                 {activeTab === 'backpack' && (
                   <div className="inv-list">
+                    {isJiahao && (
+                      <div className="inv-jiahao-lock-banner" role="note">
+                        🔒 嘉豪专属锁死：1 号位 AWM 不可替换，地上与行囊武器仅可拆解换护盾与秘藏碎片。
+                      </div>
+                    )}
                     {compareWeapon && (
                       <div className="inv-compare-banner">
                         <span>对比基准（{getGunSlotLabel(compareSlot).short}）：</span>
@@ -615,24 +637,30 @@ export function InventoryModal({
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-primary"
+                                  disabled={isJiahao}
+                                  title={isJiahao ? '嘉豪专属锁死 · 不可替换 1 号 AWM' : undefined}
                                   onClick={() => onEquipFromBackpack(bIdx, 0)}
                                 >
-                                  <span>装 1 (主)</span>
+                                  <span>{isJiahao ? '🔒 1 号锁死' : '装 1 (主)'}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  className="bl-btn is-compact is-primary"
-                                  onClick={() => onEquipFromBackpack(bIdx, 1)}
-                                >
-                                  <span>装 2 (主)</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="bl-btn is-compact is-primary"
-                                  onClick={() => onEquipFromBackpack(bIdx, 2)}
-                                >
-                                  <span>装 4 (副)</span>
-                                </button>
+                                {!isJiahao && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact is-primary"
+                                      onClick={() => onEquipFromBackpack(bIdx, 1)}
+                                    >
+                                      <span>装 2 (主)</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact is-primary"
+                                      onClick={() => onEquipFromBackpack(bIdx, 2)}
+                                    >
+                                      <span>装 4 (副)</span>
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-shield"
@@ -658,6 +686,11 @@ export function InventoryModal({
 
                 {activeTab === 'ground' && (
                   <div className="inv-list">
+                    {isJiahao && (
+                      <div className="inv-jiahao-lock-banner" role="note">
+                        🔒 嘉豪专属锁死：1 号位 AWM 不可替换，地上武器仅可拆解换护盾与秘藏碎片。
+                      </div>
+                    )}
                     {compareWeapon && (
                       <div className="inv-compare-banner">
                         <span>对比基准（{getGunSlotLabel(compareSlot).short}）：</span>
@@ -696,24 +729,30 @@ export function InventoryModal({
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-primary"
+                                  disabled={isJiahao}
+                                  title={isJiahao ? '嘉豪专属锁死 · 不可替换 1 号 AWM' : undefined}
                                   onClick={() => onEquipGroundLootDirect(entry.id, 0)}
                                 >
-                                  <span>装 1 (主)</span>
+                                  <span>{isJiahao ? '🔒 1 号锁死' : '装 1 (主)'}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  className="bl-btn is-compact is-primary"
-                                  onClick={() => onEquipGroundLootDirect(entry.id, 1)}
-                                >
-                                  <span>装 2 (主)</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="bl-btn is-compact is-primary"
-                                  onClick={() => onEquipGroundLootDirect(entry.id, 2)}
-                                >
-                                  <span>装 4 (副)</span>
-                                </button>
+                                {!isJiahao && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact is-primary"
+                                      onClick={() => onEquipGroundLootDirect(entry.id, 1)}
+                                    >
+                                      <span>装 2 (主)</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact is-primary"
+                                      onClick={() => onEquipGroundLootDirect(entry.id, 2)}
+                                    >
+                                      <span>装 4 (副)</span>
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-danger"
@@ -734,7 +773,11 @@ export function InventoryModal({
                   <div className="inv-list">
                     <div className="inv-build-box">
                       <div className="inv-col-head" style={{ marginBottom: 6 }}>
-                        <span>💣 战术手雷实时切换（[{formatKeyCode(kb.grenade)}] 投掷）</span>
+                        <span>
+                          {isJiahao
+                            ? `💣 嘉豪专属战术投掷：磁吸 C4（[${formatKeyCode(kb.grenade)}] 投掷 / 再按引爆）`
+                            : `💣 战术手雷实时切换（[${formatKeyCode(kb.grenade)}] 投掷）`}
+                        </span>
                       </div>
                       <div className="grenade-pill-row">
                         {GRENADE_MODS.map((g) => {

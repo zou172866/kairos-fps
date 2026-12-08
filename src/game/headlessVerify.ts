@@ -33,13 +33,17 @@ import {
   getArenaConfig,
   JUMP_PAD_SPOTS,
   PLATFORM_Y,
+  PLAYER_EYE_PRONE,
   PLAYER_HEIGHT,
+  PLAYER_HEIGHT_PRONE,
   PLAYER_RADIUS,
   setActiveArena,
 } from './arenaLayout';
 import { computeElementalMultiplier, FpsGameEngine } from './fpsEngine';
+import { JIAHAO_VOICE_BASE64, type JiahaoVoiceKey } from './jiahaoVoices';
 import {
   CAMPAIGN_STAGES,
+  createJiahaoAwm,
   createNamedLegendaryWeapon,
   createSeededRng,
   createWeapon,
@@ -5537,6 +5541,428 @@ export function runHeadlessVerification(): VerificationReport {
 
     setActiveArena('plaza');
     passed.push('46. V12.1 Wave B (First-Person Hands, Dual-Layer Recoil, 16ms Impact Frame, Comic SFX & Maliwan 2+1 Palette)');
+  }
+
+  // 47. V12.2 Hunter Jiahao (VH-04 // 嘉豪): Exclusive Infinite Bolt-Action AWM, Parry-Only Knife, [E] Jet + Kill Refresh, [G] Sticky C4, 0.6s Inescapable Foot-C4, Manual Z<->Shift Dragon-Step & Embedded Radio Voices
+  {
+    // 47a. createJiahaoAwm() builds with isAwm === true and positive signed volume 3D mesh
+    const awm = createJiahaoAwm(1);
+    assert(
+      awm.isAwm === true &&
+        awm.ammo === 999 &&
+        awm.magSize === 999 &&
+        awm.reloadTime === 0 &&
+        awm.damage === 245,
+      `47a createJiahaoAwm invalid stats: isAwm=${awm.isAwm}, ammo=${awm.ammo}, dmg=${awm.damage}`
+    );
+    const awmMesh = buildWeaponMesh(awm);
+    const awmVol = computeSignedVolume(awmMesh.mesh);
+    assert(
+      awmMesh.mesh.vertexCount > 60 && awmMesh.mesh.creaseVertexCount > 0 && Number.isFinite(awmVol) && awmVol > 0,
+      `47a AWM 3D mesh invalid volume: verts=${awmMesh.mesh.vertexCount}, creases=${awmMesh.mesh.creaseVertexCount}, vol=${awmVol}`
+    );
+
+    const jh = new FpsGameEngine(() => {});
+    jh.setStartArena('plaza');
+    jh.setRhythmMode(false);
+    jh.setBulletTimeMode(false);
+    jh.startNewRun('jiahao');
+    jh.enemies = [];
+    jh.spawnQueue = [];
+    jh.crates = [];
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.yaw = 0;
+    jh.pitch = 0;
+    jh.grounded = true;
+
+    // Verify loadout lock (only [awm], slot2/slot4 & pickup refused, Q/V/T/slide disabled)
+    assert(
+      jh.weapons.length === 1 && jh.weapons[0].isAwm === true && jh.activeSlot === 0,
+      `47a Jiahao starter loadout lock failed: len=${jh.weapons.length}, isAwm=${jh.weapons[0]?.isAwm}`
+    );
+    jh.pressSlotKey('slot2');
+    assert(jh.activeSlot === 0, `47a slot2 should be locked for Jiahao: activeSlot=${jh.activeSlot}`);
+    jh.pressSlotKey('slot4');
+    assert(jh.activeSlot === 0, `47a slot4 should be locked for Jiahao: activeSlot=${jh.activeSlot}`);
+    const lootGun = jh.dropLootAt(jh.playerX, jh.playerZ - 1.5, 1, 'legendary');
+    lootGun.y = jh.playerY;
+    assert(!jh.pickupInspectedLoot() && jh.weapons[0].isAwm === true, '47a Jiahao pickupInspectedLoot must refuse replacing AWM');
+    jh.loots = [];
+    assert(
+      !jh.triggerActionSkill() && !jh.triggerGrapple() && !jh.tossVaultCoin() && !jh.triggerSlideDash(),
+      '47a Jiahao Q/V/T/slide-dash must be disabled'
+    );
+
+    // 47b. Firing AWM hitting an enemy does NOT reduce ammo, startReload() is no-op, bolt timer activates & NO foot C4 triggers!
+    const targetB = jh.spawnEnemy('loader', [0, 0, 6]);
+    targetB.shield = 5000;
+    targetB.armor = 5000;
+    targetB.flesh = 5000;
+    jh.yaw = 0;
+    jh.pitch = 0;
+    jh.fireActiveWeapon();
+    const hudAfterShot = jh.buildHudSnapshot();
+    assert(
+      jh.weapons[0].ammo === 999 &&
+        hudAfterShot.awmBoltPct > 0 &&
+        jh.jiahaoFootC4Timer === 0 &&
+        targetB.shield < 5000,
+      `47b AWM shot failed infinite ammo, bolt cycle, or connected hit check: ammo=${jh.weapons[0].ammo}, boltPct=${hudAfterShot.awmBoltPct}, footC4=${jh.jiahaoFootC4Timer}`
+    );
+    jh.startReload();
+    assert(!jh.reloading, '47b startReload() must be no-op for AWM');
+    // Step past 0.08s recoil peak so boltPullProgress > 0 in ViewModel
+    jh.step(0.05);
+    jh.step(0.05);
+    assert(
+      jh.getRenderState().viewModel.boltPullProgress > 0,
+      `47b AWM boltPullProgress did not activate: ${jh.getRenderState().viewModel.boltPullProgress}`
+    );
+
+    // 47c. Jiahao 3-slot knife parries enemy projectiles cleanly while dealing 0 damage to an enemy directly in front!
+    jh.switchSlot(3);
+    for (let i = 0; i < 6; i++) jh.step(0.05);
+    assert(jh.isKnifeActive(), '47c Jiahao failed to equip slot 3 knife');
+    const knifeTarget = jh.spawnEnemy('raider', [jh.playerX, jh.playerY, jh.playerZ - 2.0]);
+    knifeTarget.shield = 50;
+    knifeTarget.armor = 25;
+    knifeTarget.flesh = 100;
+    jh.enemyProjectiles.push({
+      id: 94701,
+      x: jh.playerX,
+      y: jh.playerY + jh.eyeHeight,
+      z: jh.playerZ - 1.8,
+      vx: 0,
+      vy: 0,
+      vz: 18,
+      radius: 0.25,
+      damage: 20,
+      rgb: [1, 0.2, 0.2],
+      life: 2.0,
+      maxLife: 2.0,
+    });
+    jh.parriedProjectiles = [];
+    jh.floatingTexts = [];
+    jh.yaw = 0;
+    jh.pitch = 0;
+    assert(jh.triggerMeleeAttack(false), '47c Jiahao knife swing failed');
+    assert(
+      jh.parriedProjectiles.length === 1 &&
+        !knifeTarget.dead &&
+        knifeTarget.shield === 50 &&
+        knifeTarget.armor === 25 &&
+        knifeTarget.flesh === 100 &&
+        jh.floatingTexts.some((ft) => ft.text === '禁砍人!'),
+      `47c Jiahao knife parry-only rule failed: parried=${jh.parriedProjectiles.length}, hp=${knifeTarget.shield}/${knifeTarget.armor}/${knifeTarget.flesh}`
+    );
+    jh.parriedProjectiles = [];
+    jh.enemies = [];
+
+    // 47d. [E] Jet Boost sets 6.0s cooldown, launches player, and killing an enemy immediately resets cooldown to 0 (+ kill/wipe callouts)
+    jh.switchSlot(0);
+    for (let i = 0; i < 8; i++) jh.step(0.05);
+    const jetStartZ = jh.playerZ;
+    jh.yaw = 0;
+    jh.pitch = 0;
+    assert(jh.triggerJiahaoJet(), '47d triggerJiahaoJet() returned false');
+    assert(
+      Math.abs(jh.novaCooldown - 6.0) < 0.05 &&
+        jh.getRenderState().jiahaoJetBoostAlpha > 0.9 &&
+        jh.buildHudSnapshot().comicCallout?.text === '我来同你玩',
+      `47d Jet cooldown/boost/callout mismatch: cd=${jh.novaCooldown}, boostAlpha=${jh.getRenderState().jiahaoJetBoostAlpha}`
+    );
+    for (let i = 0; i < 6; i++) jh.step(0.04);
+    assert(
+      Math.abs(jh.playerZ - jetStartZ) > 3.0,
+      `47d Jet boost did not propel player forward: dz=${(jh.playerZ - jetStartZ).toFixed(2)}`
+    );
+    // Kill 1 of 2 enemies -> jet cooldown resets immediately to 0 & callout = '你不行，下一个'
+    const jetKill1 = jh.spawnEnemy('raider', [0, 0, -4]);
+    const jetKill2 = jh.spawnEnemy('raider', [8, 0, -14]);
+    jetKill1.shield = 0;
+    jetKill1.armor = 0;
+    jetKill1.flesh = 5;
+    jh.damageEnemy(jetKill1, 500, 'kinetic', true, 2.0, true);
+    assert(
+      jetKill1.dead &&
+        jh.novaCooldown === 0 &&
+        jh.dashCooldown === 0 &&
+        jh.buildHudSnapshot().novaReadyPct === 100 &&
+        jh.buildHudSnapshot().comicCallout?.text === '你不行，下一个',
+      `47d Kill failed to refresh Jet CD or play kill callout: cd=${jh.novaCooldown}, callout=${jh.buildHudSnapshot().comicCallout?.text}`
+    );
+    // Kill final enemy -> wipe callout = '我从来都唔会输'
+    jetKill2.shield = 0;
+    jetKill2.armor = 0;
+    jetKill2.flesh = 5;
+    jh.damageEnemy(jetKill2, 500, 'kinetic', true, 2.0, true);
+    assert(
+      jetKill2.dead && jh.buildHudSnapshot().comicCallout?.text === '我从来都唔会输',
+      `47d Wipe callout mismatch: ${jh.buildHudSnapshot().comicCallout?.text}`
+    );
+
+    // 47e. [G] Sticky C4 throw + stick + second [G] remote detonation damages nearby enemy
+    jh.enemies = [];
+    jh.activeGrenades = [];
+    jh.grenadeCooldown = 0;
+    jh.waveClearDelay = 0;
+    const c4Victim = jh.spawnEnemy('loader', [0, 0, 5]);
+    const c4Hp0 = c4Victim.shield + c4Victim.armor + c4Victim.flesh;
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 12;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.grounded = true;
+    jh.yaw = 0;
+    jh.pitch = -0.12;
+    assert(jh.triggerGrenade(), '47e first [G] sticky C4 throw failed');
+    assert(
+      jh.buildHudSnapshot().activeC4Count === 1 &&
+        jh.activeGrenades.some((g) => g.isStickyC4 && !g.isFootSelfC4),
+      `47e sticky C4 did not spawn: activeC4=${jh.buildHudSnapshot().activeC4Count}`
+    );
+    // Advance until C4 sticks to enemy/floor
+    for (let i = 0; i < 14; i++) {
+      jh.step(0.04);
+      if (jh.activeGrenades.some((g) => g.isStickyC4 && g.stuck)) break;
+    }
+    assert(
+      jh.activeGrenades.some((g) => g.isStickyC4 && g.stuck),
+      '47e thrown C4 did not stick to enemy or surface'
+    );
+    // Press [G] a second time to remotely detonate!
+    assert(jh.triggerGrenade(), '47e second [G] remote detonate returned false');
+    assert(
+      jh.buildHudSnapshot().activeC4Count === 0 &&
+        c4Victim.shield + c4Victim.armor + c4Victim.flesh < c4Hp0,
+      `47e remote C4 detonation did not clear C4 or damage enemy: count=${jh.buildHudSnapshot().activeC4Count}`
+    );
+
+    // 47g. Manual Z <-> Shift Dragon-Step vs normal WASD walking (tested BEFORE 47f self-kill!)
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.grounded = true;
+    jh.yaw = 0;
+    jh.pitch = 0;
+    const jhKeys = (jh as unknown as { keys: Set<string> }).keys;
+    jhKeys.clear();
+    jhKeys.add('KeyW');
+    for (let i = 0; i < 8; i++) jh.step(0.05);
+    assert(
+      jh.dragonStepStreak === 0 && !jh.isProne,
+      `47g normal WASD walking wrongly triggered dragon-step or prone: streak=${jh.dragonStepStreak}, prone=${jh.isProne}`
+    );
+    // Now perform rapid manual Z -> Shift -> Z alternating cancel!
+    assert(jh.triggerJiahaoPronePress() && jh.isProne && jh.getPlayerBodyHeight() === PLAYER_HEIGHT_PRONE, '47g KeyZ prone failed');
+    jh.step(0.05);
+    jh.step(0.05);
+    const proneEye = jh.eyeHeight;
+    assert(
+      proneEye < 0.72 && Math.abs(proneEye - PLAYER_EYE_PRONE) < 0.2,
+      `47g eyeHeight did not rapidly drop toward ${PLAYER_EYE_PRONE}: eye=${proneEye.toFixed(3)}`
+    );
+    assert(jh.triggerJiahaoSprintCancelProne() && !jh.isProne && jh.dragonStepStreak === 1, `47g Shift cancel failed: streak=${jh.dragonStepStreak}`);
+    jh.step(0.04);
+    assert(jh.triggerJiahaoPronePress() && jh.isProne && jh.dragonStepStreak === 2, `47g second Z cancel failed: streak=${jh.dragonStepStreak}`);
+    assert(jh.buildHudSnapshot().isProne && jh.buildHudSnapshot().dragonStepStreak === 2, '47g HUD snapshot dragonStep/prone mismatch');
+    jhKeys.clear();
+
+    // 47f. Missing an AWM shot spawns inescapable 0.6s foot C4 that stays glued through [E] jet and kills player skipping FFYL!
+    jh.enemies = [jh.spawnEnemy('raider', [20, 0, -20])]; // off-axis so wave stays active and forward shot misses cleanly
+    jh.crates = [];
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.grounded = true;
+    jh.yaw = 0;
+    jh.pitch = 0.6; // aim up into empty sky -> guaranteed miss
+    jh.switchSlot(0);
+    for (let i = 0; i < 24; i++) jh.step(0.05); // finish prior AWM fireTimer
+    jh.novaCooldown = 0;
+    jh.fireActiveWeapon();
+    assert(
+      Math.abs(jh.jiahaoFootC4Timer - 0.6) < 0.02 &&
+        jh.activeGrenades.some((g) => g.isFootSelfC4),
+      `47f AWM miss did not attach 0.6s foot C4: timer=${jh.jiahaoFootC4Timer}`
+    );
+    // Attempt to escape with [E] Jet Boost! Foot C4 MUST stay glued to player's boots and still kill at 0.6s!
+    assert(jh.triggerJiahaoJet(), '47f jet during foot C4 failed');
+    jh.step(0.05);
+    jh.step(0.05);
+    const gluedC4 = jh.activeGrenades.find((g) => g.isFootSelfC4);
+    assert(
+      Boolean(gluedC4) &&
+        Math.hypot((gluedC4?.x ?? 999) - jh.playerX, (gluedC4?.z ?? 999) - jh.playerZ) < 0.05,
+      `47f foot C4 detached from player during jet escape!`
+    );
+    for (let i = 0; i < 15 && jh.phase === 'playing'; i++) {
+      jh.step(0.05);
+    }
+    assert(
+      jh.phase === 'gameover' && jh.hp === 0 && !jh.ffylActive,
+      `47f foot C4 failed inescapable kill skipping FFYL: phase=${jh.phase}, hp=${jh.hp}, ffyl=${jh.ffylActive}`
+    );
+
+    // 47h. Embedded Heavy-radio Cantonese voice base64 MP3 entries ('jet', 'kill', 'wipe') & headless sound safety
+    const voiceKeys: readonly JiahaoVoiceKey[] = ['jet', 'kill', 'wipe'];
+    const b64Regex = /^[A-Za-z0-9+/]+={0,2}$/;
+    for (const vk of voiceKeys) {
+      const b64 = JIAHAO_VOICE_BASE64[vk];
+      assert(
+        typeof b64 === 'string' && b64.length > 4000 && b64Regex.test(b64) && b64.startsWith('SUQz'),
+        `47h JIAHAO_VOICE_BASE64.${vk} is not a valid embedded MP3 base64 string (len=${b64?.length})`
+      );
+      if (typeof atob === 'function') {
+        const bin = atob(b64.slice(0, 16));
+        assert(
+          bin.charCodeAt(0) === 0x49 && bin.charCodeAt(1) === 0x44 && bin.charCodeAt(2) === 0x33,
+          `47h JIAHAO_VOICE_BASE64.${vk} decoded header is not ID3 MP3`
+        );
+      }
+    }
+    const sfx47 = new FpsSoundSynth();
+    sfx47.playJiahaoVoice('jet');
+    sfx47.playJiahaoVoice('kill');
+    sfx47.playJiahaoVoice('wipe');
+    sfx47.playAwmBoltRack();
+    sfx47.playJetBoost();
+    sfx47.playC4Beep(false);
+    sfx47.playC4Beep(true);
+    sfx47.playC4Detonate();
+    sfx47.playProneCancel(true);
+    sfx47.playProneCancel(false);
+
+    // 47i. Regression (Verifier #1a): Sky Islands 1-HP Archon next to Jiahao + AWM miss Foot-C4 -> gameover, victorySummary === null, NO '我从来都唔会输' wipe callout!
+    const skyReg = new FpsGameEngine(() => {});
+    skyReg.setGameMode('sky-islands');
+    skyReg.setRhythmMode(false);
+    skyReg.setBulletTimeMode(false);
+    skyReg.startNewRun('jiahao');
+    skyReg.enemies = [];
+    skyReg.spawnQueue = [];
+    skyReg.playerX = 0;
+    skyReg.playerY = 2.0;
+    skyReg.playerZ = 42.0;
+    skyReg.playerVx = 0;
+    skyReg.playerVy = 0;
+    skyReg.playerVz = 0;
+    skyReg.grounded = true;
+    const lowArchon = skyReg.spawnEnemy('archon', [0, 2.2, 40.2]);
+    lowArchon.shield = 0;
+    lowArchon.armor = 0;
+    lowArchon.flesh = 1;
+    skyReg.yaw = Math.PI; // face away from Archon into open sky -> guaranteed miss, Archon still inside 5.5m C4 blast
+    skyReg.pitch = 0.8;
+    skyReg.fireActiveWeapon();
+    assert(skyReg.jiahaoFootC4Timer > 0.5, '47i Sky Islands miss did not arm Foot-C4');
+    for (let i = 0; i < 16 && skyReg.phase === 'playing'; i++) skyReg.step(0.05);
+    assert(
+      skyReg.phase === 'gameover' &&
+        skyReg.hp === 0 &&
+        skyReg.victorySummary === null &&
+        skyReg.buildHudSnapshot().comicCallout?.text !== '我从来都唔会输',
+      `47i Foot-C4 Archon blast corrupted gameover/victory/callout: phase=${skyReg.phase}, victory=${Boolean(skyReg.victorySummary)}, callout=${skyReg.buildHudSnapshot().comicCallout?.text}`
+    );
+
+    // 47j. Regression (Verifier #1b): Speedrun AWM miss Foot-C4 MUST NOT kill nearby targets AND respawn resets novaCooldown === 0!
+    const srReg = new FpsGameEngine(() => {});
+    srReg.setSpeedrunCourse('speedrun-1');
+    srReg.setRhythmMode(false);
+    srReg.setBulletTimeMode(false);
+    srReg.startNewRun('jiahao');
+    const srTargetsBefore = srReg.enemies.length;
+    assert(srTargetsBefore > 0, '47j Speedrun did not spawn targets');
+    // Move first target right next to Jiahao to verify Foot-C4 never cheese-kills it
+    srReg.enemies[0].x = srReg.playerX + 1.5;
+    srReg.enemies[0].y = srReg.playerY;
+    srReg.enemies[0].z = srReg.playerZ;
+    srReg.enemies[0].flesh = 1;
+    srReg.novaCooldown = 4.5;
+    srReg.yaw = 0;
+    srReg.pitch = 1.1;
+    srReg.fireActiveWeapon();
+    for (let i = 0; i < 16; i++) srReg.step(0.05);
+    assert(
+      srReg.phase === 'playing' &&
+        srReg.enemies.length === srTargetsBefore &&
+        srReg.novaCooldown === 0 &&
+        srReg.jiahaoFootC4Timer === 0,
+      `47j Speedrun Foot-C4 cheesed target or left stale jet CD: phase=${srReg.phase}, targets=${srReg.enemies.length}/${srTargetsBefore}, novaCd=${srReg.novaCooldown}`
+    );
+
+    // 47k. Regression (Verifier #2): Pending Foot-C4 clears cleanly when entering Wave-Clear 'upgrade' phase!
+    const wcReg = new FpsGameEngine(() => {});
+    wcReg.setGameMode('arena');
+    wcReg.setStartArena('plaza');
+    wcReg.setRhythmMode(false);
+    wcReg.setBulletTimeMode(false);
+    wcReg.startNewRun('jiahao');
+    wcReg.enemies = [];
+    wcReg.spawnQueue = [];
+    wcReg.waveClearDelay = 1.0; // about to enter 'upgrade' in 0.15s
+    wcReg.yaw = 0;
+    wcReg.pitch = 1.1;
+    wcReg.fireActiveWeapon();
+    assert(wcReg.jiahaoFootC4Timer > 0.5 && wcReg.activeGrenades.some((g) => g.isFootSelfC4), '47k setup failed');
+    for (let i = 0; i < 6 && wcReg.phase === 'playing'; i++) wcReg.step(0.04);
+    assert(
+      wcReg.phase === 'upgrade' &&
+        wcReg.jiahaoFootC4Timer === 0 &&
+        !wcReg.activeGrenades.some((g) => g.isFootSelfC4),
+      `47k Wave-clear upgrade transition leaked Foot-C4: phase=${wcReg.phase}, timer=${wcReg.jiahaoFootC4Timer}`
+    );
+
+    // 47l. Regression (Verifier #3): setPaused(true) & setInventoryOpen(true) clear prone/dragonStepStreak while keeping armed Foot-C4 intact!
+    const stReg = new FpsGameEngine(() => {});
+    stReg.setGameMode('arena');
+    stReg.setStartArena('plaza');
+    stReg.setRhythmMode(false);
+    stReg.setBulletTimeMode(false);
+    stReg.startNewRun('jiahao');
+    stReg.enemies = [stReg.spawnEnemy('raider', [20, 0, -20])];
+    stReg.spawnQueue = [];
+    stReg.triggerJiahaoPronePress();
+    stReg.step(0.04);
+    stReg.triggerJiahaoSprintCancelProne();
+    stReg.step(0.04);
+    stReg.triggerJiahaoPronePress();
+    stReg.yaw = 0;
+    stReg.pitch = 1.1;
+    stReg.fireActiveWeapon();
+    assert(stReg.isProne && stReg.dragonStepStreak >= 2 && stReg.jiahaoFootC4Timer > 0.4, '47l pause setup failed');
+    stReg.setPaused(true);
+    assert(
+      !stReg.isProne && stReg.dragonStepStreak === 0 && stReg.jiahaoFootC4Timer > 0.4,
+      `47l setPaused(true) failed stance reset or wrongly cleared Foot-C4: prone=${stReg.isProne}, streak=${stReg.dragonStepStreak}, footC4=${stReg.jiahaoFootC4Timer}`
+    );
+    stReg.setPaused(false);
+    stReg.triggerJiahaoPronePress();
+    stReg.step(0.04);
+    stReg.triggerJiahaoSprintCancelProne();
+    stReg.step(0.04);
+    stReg.triggerJiahaoPronePress();
+    stReg.setInventoryOpen(true);
+    assert(
+      !stReg.isProne && stReg.dragonStepStreak === 0 && stReg.jiahaoFootC4Timer > 0.3,
+      `47l setInventoryOpen(true) failed stance reset or wrongly cleared Foot-C4: prone=${stReg.isProne}, streak=${stReg.dragonStepStreak}, footC4=${stReg.jiahaoFootC4Timer}`
+    );
+
+    setActiveArena('plaza');
+    passed.push('47. V12.2 Hunter Jiahao (AWM, Parry-Only Knife, [E] Jet+Kill Refresh, [G] Sticky C4, 0.6s Self-Kill C4, Dragon-Step & Radio Voices)');
   }
 
   return { passed };

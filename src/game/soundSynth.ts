@@ -1,4 +1,6 @@
 import { clamp } from '../engine/math3d';
+import { JIAHAO_VOICE_BASE64 } from './jiahaoVoices';
+import type { JiahaoVoiceKey } from './jiahaoVoices';
 import { getMusicTrackMeta, getMusicTrackScore, midiToHz } from './musicTracks';
 import type {
   ArpPreset,
@@ -43,6 +45,11 @@ export class FpsSoundSynth {
   private musicTargetCutoff = 18000;
   private noiseBuf: AudioBuffer | null = null;
   private satCurve: Float32Array<ArrayBuffer> | null = null;
+  private jiahaoVoiceBuffers: Partial<Record<JiahaoVoiceKey, AudioBuffer>> = {};
+  private jiahaoVoicePending: Partial<Record<JiahaoVoiceKey, Promise<AudioBuffer | null>>> = {};
+  private activeJiahaoVoice: AudioBufferSourceNode | null = null;
+  private activeJiahaoVoiceGain: GainNode | null = null;
+  private jiahaoVoiceSeq = 0;
   public enabled = true;
   public masterVolume = 0.85;
 
@@ -126,6 +133,10 @@ export class FpsSoundSynth {
    */
   public dispose(): void {
     this.stopMusicFadeOut(0.03);
+    this.stopJiahaoVoice();
+    this.jiahaoVoiceBuffers = {};
+    this.jiahaoVoicePending = {};
+    this.jiahaoVoiceSeq++;
     if (this.ctx) {
       const oldCtx = this.ctx;
       if (typeof oldCtx.close === 'function') {
@@ -3647,5 +3658,360 @@ export class FpsSoundSynth {
     osc.connect(og).connect(out);
     osc.start(now);
     osc.stop(now + 0.36);
+  }
+
+  private stopJiahaoVoice(): void {
+    const src = this.activeJiahaoVoice;
+    const gain = this.activeJiahaoVoiceGain;
+    this.activeJiahaoVoice = null;
+    this.activeJiahaoVoiceGain = null;
+    if (src) {
+      try {
+        src.onended = null;
+        src.stop();
+      } catch {
+        // already stopped
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    if (gain) {
+      try {
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private decodeJiahaoVoiceBuffer(ctx: AudioContext, key: JiahaoVoiceKey): Promise<AudioBuffer | null> {
+    const cached = this.jiahaoVoiceBuffers[key];
+    if (cached) return Promise.resolve(cached);
+    const pending = this.jiahaoVoicePending[key];
+    if (pending) return pending;
+    if (typeof atob !== 'function' || typeof ctx.decodeAudioData !== 'function') {
+      return Promise.resolve(null);
+    }
+    const b64 = JIAHAO_VOICE_BASE64[key];
+    if (!b64) return Promise.resolve(null);
+
+    const task = new Promise<AudioBuffer | null>((resolve) => {
+      try {
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const arrayBuf = bytes.buffer.slice(0);
+        let settled = false;
+        const finish = (buf: AudioBuffer | null) => {
+          if (settled) return;
+          settled = true;
+          if (buf && this.ctx === ctx) {
+            this.jiahaoVoiceBuffers[key] = buf;
+          }
+          delete this.jiahaoVoicePending[key];
+          resolve(buf);
+        };
+        const maybePromise = ctx.decodeAudioData(
+          arrayBuf,
+          (decoded) => finish(decoded),
+          () => finish(null)
+        );
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          void maybePromise.then(
+            (decoded) => finish(decoded),
+            () => finish(null)
+          );
+        }
+      } catch {
+        delete this.jiahaoVoicePending[key];
+        resolve(null);
+      }
+    });
+    this.jiahaoVoicePending[key] = task;
+    return task;
+  }
+
+  /** V12.2: Play embedded Heavy-radio Cantonese voice line for Hunter Jiahao (cuts cleanly over SFX, no double-talk) */
+  public playJiahaoVoice(key: JiahaoVoiceKey): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const seq = ++this.jiahaoVoiceSeq;
+    this.stopJiahaoVoice();
+
+    const startDecoded = (buf: AudioBuffer | null) => {
+      if (!buf || seq !== this.jiahaoVoiceSeq || this.ctx !== ctx || !this.enabled) return;
+      this.stopJiahaoVoice();
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(1.15, ctx.currentTime);
+      src.connect(g).connect(out);
+      this.activeJiahaoVoice = src;
+      this.activeJiahaoVoiceGain = g;
+      src.onended = () => {
+        if (this.activeJiahaoVoice === src) {
+          this.activeJiahaoVoice = null;
+          this.activeJiahaoVoiceGain = null;
+        }
+      };
+      try {
+        src.start(ctx.currentTime);
+      } catch {
+        if (this.activeJiahaoVoice === src) {
+          this.activeJiahaoVoice = null;
+          this.activeJiahaoVoiceGain = null;
+        }
+      }
+    };
+
+    const cached = this.jiahaoVoiceBuffers[key];
+    if (cached) {
+      startDecoded(cached);
+    } else {
+      void this.decodeJiahaoVoiceBuffer(ctx, key).then(startDecoded);
+    }
+  }
+
+  /** V12.2: Crisp 3-stage metallic AWM bolt lift -> pull back -> slam forward + brass shell clink */
+  public playAwmBoltRack(): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    const metalClick = (offset: number, startHz: number, endHz: number, dur: number, amp: number) => {
+      const t0 = now + offset;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(endHz, t0 + dur);
+      g.gain.setValueAtTime(amp, t0);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+      osc.connect(g).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.01);
+
+      if (this.noiseBuf) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(startHz * 0.9, t0);
+        bp.Q.setValueAtTime(2.8, t0);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(amp * 0.9, t0);
+        ng.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+        src.connect(bp).connect(ng).connect(out);
+        src.start(t0);
+        src.stop(t0 + dur + 0.01);
+      }
+    };
+
+    // Stage 1: Bolt handle unlock & lift
+    metalClick(0.0, 2950, 1850, 0.055, 0.11);
+    // Stage 2: Rearward bolt slide pull
+    metalClick(0.13, 1950, 1180, 0.12, 0.125);
+    // Brass casing clink on ejection
+    [0.24, 0.31].forEach((offset, idx) => {
+      const t0 = now + offset;
+      const ping = ctx.createOscillator();
+      const pg = ctx.createGain();
+      ping.type = 'sine';
+      const hz = idx === 0 ? 5200 : 4850;
+      ping.frequency.setValueAtTime(hz, t0);
+      ping.frequency.exponentialRampToValueAtTime(hz * 0.92, t0 + 0.065);
+      pg.gain.setValueAtTime(idx === 0 ? 0.055 : 0.036, t0);
+      pg.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.07);
+      ping.connect(pg).connect(out);
+      ping.start(t0);
+      ping.stop(t0 + 0.08);
+    });
+    // Stage 3: Forward bolt slam & lock down
+    metalClick(0.45, 1680, 820, 0.095, 0.145);
+    metalClick(0.55, 3400, 2200, 0.045, 0.11);
+  }
+
+  /** V12.2: Punchy pressurized thruster whoosh + ignition thump for Jiahao [E] Jet Boost */
+  public playJetBoost(): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    // Ignition sub-bass thump
+    const clipper = this.createSoftClipper(ctx);
+    const thump = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(168, now);
+    thump.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+    tg.gain.setValueAtTime(0.24, now);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.24);
+    thump.connect(tg).connect(clipper).connect(out);
+    thump.start(now);
+    thump.stop(now + 0.26);
+
+    // Pressurized jet thruster noise blast
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(580, now);
+      bp.frequency.exponentialRampToValueAtTime(3400, now + 0.09);
+      bp.frequency.exponentialRampToValueAtTime(840, now + 0.34);
+      bp.Q.setValueAtTime(1.5, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.23, now + 0.025);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.36);
+      src.connect(bp).connect(ng).connect(out);
+      src.start(now);
+      src.stop(now + 0.38);
+    }
+
+    // Turbine spool chirp
+    const spool = ctx.createOscillator();
+    const sg = ctx.createGain();
+    spool.type = 'sawtooth';
+    spool.frequency.setValueAtTime(420, now);
+    spool.frequency.exponentialRampToValueAtTime(1580, now + 0.14);
+    spool.frequency.exponentialRampToValueAtTime(760, now + 0.28);
+    sg.gain.setValueAtTime(0.065, now);
+    sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.3);
+    spool.connect(sg).connect(out);
+    spool.start(now);
+    spool.stop(now + 0.32);
+  }
+
+  /** V12.2: Sharp tactical 2.4kHz / 2.9kHz C4 LED beep */
+  public playC4Beep(urgent = false): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+    const hz = urgent ? 2900 : 2400;
+    const dur = urgent ? 0.052 : 0.068;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(hz, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(urgent ? 0.11 : 0.075, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+
+    const tone = ctx.createOscillator();
+    const tg = ctx.createGain();
+    tone.type = 'sine';
+    tone.frequency.setValueAtTime(hz * 0.5, now);
+    tg.gain.setValueAtTime(urgent ? 0.075 : 0.048, now);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+    tone.connect(tg).connect(out);
+    tone.start(now);
+    tone.stop(now + dur + 0.01);
+  }
+
+  /** V12.2: Heavy concussive C4 detonation blast */
+  public playC4Detonate(): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    const clipper = this.createSoftClipper(ctx);
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(145, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+    sg.gain.setValueAtTime(0.32, now);
+    sg.gain.exponentialRampToValueAtTime(0.0008, now + 0.46);
+    sub.connect(sg).connect(clipper).connect(out);
+    sub.start(now);
+    sub.stop(now + 0.48);
+
+    if (this.noiseBuf) {
+      const blast = ctx.createBufferSource();
+      blast.buffer = this.noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2600, now);
+      lp.frequency.exponentialRampToValueAtTime(260, now + 0.38);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.28, now);
+      bg.gain.exponentialRampToValueAtTime(0.0008, now + 0.4);
+      blast.connect(lp).connect(bg).connect(out);
+      blast.start(now);
+      blast.stop(now + 0.42);
+
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2200, now);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.2, now);
+      cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.07);
+      crack.connect(hp).connect(cg).connect(out);
+      crack.start(now);
+      crack.stop(now + 0.08);
+    }
+  }
+
+  /** V12.2: Crisp low-volume cloth dive / boot sprint push-off cue for Z <-> Shift Dragon-Step */
+  public playProneCancel(toProne: boolean): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      if (toProne) {
+        bp.frequency.setValueAtTime(760, now);
+        bp.frequency.exponentialRampToValueAtTime(240, now + 0.09);
+        bp.Q.setValueAtTime(1.1, now);
+      } else {
+        bp.frequency.setValueAtTime(1250, now);
+        bp.frequency.exponentialRampToValueAtTime(2500, now + 0.07);
+        bp.Q.setValueAtTime(1.6, now);
+      }
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(toProne ? 0.085 : 0.075, now);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + (toProne ? 0.1 : 0.08));
+      src.connect(bp).connect(ng).connect(out);
+      src.start(now);
+      src.stop(now + 0.11);
+    }
+
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'triangle';
+    if (toProne) {
+      thud.frequency.setValueAtTime(135, now);
+      thud.frequency.exponentialRampToValueAtTime(52, now + 0.075);
+    } else {
+      thud.frequency.setValueAtTime(170, now);
+      thud.frequency.exponentialRampToValueAtTime(340, now + 0.065);
+    }
+    tg.gain.setValueAtTime(toProne ? 0.075 : 0.055, now);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.08);
+    thud.connect(tg).connect(out);
+    thud.start(now);
+    thud.stop(now + 0.09);
   }
 }

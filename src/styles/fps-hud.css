@@ -1015,7 +1015,7 @@
 }
 
 .title-shell {
-  width: min(740px, 100%);
+  width: min(768px, 100%);
   margin: auto 0;
 }
 
@@ -4467,7 +4467,8 @@
 }
 
 .bl-scope[data-bl-touch="on"] .hud-abilities,
-.bl-scope[data-bl-touch="on"] .coin-pip-row {
+.bl-scope[data-bl-touch="on"] .coin-pip-row,
+.bl-scope[data-bl-touch="on"] .jiahao-stance-row {
   display: none;
 }
 
@@ -4784,13 +4785,14 @@
   padding: 5px 9px;
 }
 
-.bl-scope[data-bl-rotate="cw"] .hunter-grid.is-minimal {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+.bl-scope[data-bl-rotate="cw"] .hunter-grid.is-minimal,
+.bl-scope[data-bl-rotate="cw"] .hunter-grid.is-minimal.is-quad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .bl-scope[data-bl-rotate="cw"] .hunter-card.is-minimal {
-  padding: 7px 9px;
+  padding: 6px 8px;
   gap: 3px;
 }
 
@@ -5424,4 +5426,611 @@
   justify-content: center;
   padding: 24px;
   background: var(--bl-canvas);
+}
+
+/* ----------------------------------------------------------------------------
+   V12.2 Hunter Jiahao (VH-04 // 嘉豪) — 4-Hunter Grid, Minimal HUD, Foot-C4 Alert & Touch
+   ---------------------------------------------------------------------------- */
+.hunter-grid.is-minimal.is-quad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+@media (max-width: 640px) {
+  .hunter-grid.is-minimal.is-quad {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hunter-card.is-minimal.is-jiahao {
+  border-top-color: rgba(34, 229, 138, 0.58);
+}
+
+.hunter-card.is-minimal.is-jiahao.is-selected {
+  border-top-color: #22E58A;
+  box-shadow:
+    inset 0 0 0 1px rgba(34, 229, 138, 0.52),
+    2.5px 2.5px 0 var(--bl-shadow-color);
+}
+
+.hunter-code-badge.is-jiahao {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  background: rgba(34, 229, 138, 0.16);
+  border: 1.5px solid #22E58A;
+  color: #22E58A;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.bl-scope[data-bl-mode="light"] .hunter-code-badge.is-jiahao {
+  background: #0F261C;
+  border-color: #0E8F52;
+  color: #22E58A;
+}
+
+/* Jiahao Top-Left Minimal 2-Ability Strip + Dragon-Step Stance Row */
+.hud-abilities.is-jiahao {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.hud-abilities.is-jiahao .ability-pill {
+  padding: 3px 4px;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hud-abilities.is-jiahao .ability-head {
+  font-size: 9.2px;
+  justify-content: space-between;
+  gap: 2px;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.hud-abilities.is-jiahao .bl-track {
+  height: 6px;
+  border-width: 1px;
+}
+
+.jiahao-ability-title {
+  color: var(--bl-text);
+  font-weight: 900;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jiahao-ability-title.is-c4-hot {
+  color: #FF5B36;
+}
+
+.bl-scope[data-bl-mode="light"] .jiahao-ability-title.is-c4-hot {
+  color: #C92200;
+}
+
+.jiahao-ready-tag {
+  color: #22E58A;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.bl-scope[data-bl-mode="light"] .jiahao-ready-tag {
+  color: #0A8249;
+}
+
+.jiahao-c4-ready-tag {
+  color: #FF8A4C;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.bl-scope[data-bl-mode="light"] .jiahao-c4-ready-tag {
+  color: #C4420A;
+}
+
+.jiahao-refresh-hint {
+  color: var(--bl-text-muted);
+  font-size: 8.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.jiahao-jet-btn.is-jet-ready {
+  border-color: #22E58A;
+  box-shadow: inset 0 0 0 1px rgba(34, 229, 138, 0.58);
+}
+
+.bl-fill.is-jiahao-jet {
+  background: #22E58A;
+}
+
+.bl-fill.is-c4-charge {
+  background: #FF6A2B;
+}
+
+.bl-fill.is-c4-live {
+  background: linear-gradient(90deg, #FF2A2A 0%, #FF7828 100%);
+}
+
+.jiahao-c4-btn.is-c4-ready {
+  border-color: #FF6A2B;
+}
+
+.jiahao-c4-btn.is-c4-detonate {
+  border-color: #FF3B1F;
+  background: color-mix(in srgb, #FF3B1F 24%, var(--bl-inset));
+  box-shadow:
+    inset 0 0 0 1.5px #FF3B1F,
+    0 0 12px rgba(255, 59, 31, 0.58);
+  animation: jiahaoC4Pulse 0.32s ease-in-out infinite alternate;
+}
+
+@keyframes jiahaoC4Pulse {
+  from {
+    opacity: 0.86;
+    box-shadow:
+      inset 0 0 0 1.5px #FF3B1F,
+      0 0 8px rgba(255, 59, 31, 0.45);
+  }
+  to {
+    opacity: 1;
+    box-shadow:
+      inset 0 0 0 1.5px #FF7A2E,
+      0 0 16px rgba(255, 59, 31, 0.85);
+  }
+}
+
+.jiahao-stance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+  border-top: 1px dashed var(--bl-border);
+}
+
+.jiahao-dragon-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background: var(--bl-inset);
+  border: 1.5px solid var(--bl-ink);
+  color: var(--bl-text-sec);
+  font-size: 10px;
+  font-weight: 900;
+  min-width: 0;
+}
+
+.jiahao-dragon-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jiahao-dragon-badge.is-prone {
+  border-color: var(--bl-echo);
+  color: var(--bl-echo);
+  background: color-mix(in srgb, var(--bl-echo) 14%, var(--bl-inset));
+}
+
+.jiahao-dragon-badge.is-dragon-active {
+  border-color: #22E58A;
+  color: #22E58A;
+  background: color-mix(in srgb, #22E58A 16%, var(--bl-inset));
+  box-shadow:
+    inset 0 0 0 1px rgba(34, 229, 138, 0.48),
+    0 0 10px rgba(34, 229, 138, 0.34);
+}
+
+.bl-scope[data-bl-mode="light"] .jiahao-dragon-badge.is-dragon-active {
+  background: #0F261C;
+  border-color: #0E8F52;
+  color: #22E58A;
+}
+
+.jiahao-dragon-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.jiahao-dragon-state.is-streak {
+  background: #22E58A;
+  color: #07140D;
+  border-color: #07090D;
+}
+
+.jiahao-dragon-state.is-prone {
+  background: var(--bl-shield-soft);
+  color: var(--bl-echo);
+  border-color: var(--bl-echo);
+}
+
+/* Jiahao Weapon Dock & AWM Infinite Ammo / Bolt-Cycle Bar */
+.slot-role-tag.is-awm {
+  color: #22E58A;
+  background: rgba(34, 229, 138, 0.16);
+}
+
+.bl-scope[data-bl-mode="light"] .slot-role-tag.is-awm {
+  color: #0A7B45;
+  background: rgba(14, 143, 82, 0.16);
+}
+
+.ammo-awm-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ammo-big-num.is-awm {
+  color: #22E58A;
+}
+
+.bl-scope[data-bl-touch="on"] .ammo-big-num.is-awm {
+  color: #22E58A;
+}
+
+.bl-scope[data-bl-mode="light"][data-bl-touch="on"] .ammo-big-num.is-awm {
+  color: #0A8249;
+}
+
+.ammo-awm-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  background: rgba(10, 15, 22, 0.88);
+  border: 1.5px solid #22E58A;
+  box-shadow: 1.5px 1.5px 0 rgba(5, 6, 8, 0.8);
+  color: #22E58A;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ammo-awm-tag.is-parry {
+  border-color: var(--bl-accent);
+  color: var(--bl-accent);
+}
+
+.awm-bolt-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  background: rgba(10, 15, 22, 0.88);
+  border: 1.5px solid #050608;
+  border-left: 3.5px solid #22E58A;
+  box-shadow: 2px 2px 0 rgba(5, 6, 8, 0.8);
+}
+
+.awm-bolt-label {
+  font-size: 9.5px;
+  font-weight: 900;
+  color: #22E58A;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.awm-bolt-track {
+  width: 72px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid #050608;
+  overflow: hidden;
+}
+
+.awm-bolt-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #22E58A 0%, #8CFFC8 100%);
+  transition: width 40ms linear;
+}
+
+@media (max-width: 560px) {
+  .bl-scope[data-bl-touch="on"] .ammo-capsule {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .bl-scope[data-bl-touch="on"] .ammo-awm-tag {
+    font-size: 9.5px;
+    padding: 0 5px;
+  }
+  .bl-scope[data-bl-touch="on"] .awm-bolt-track {
+    width: 56px;
+  }
+}
+
+/* Lethal 0.6s Inescapable Foot-C4 Warning Banner */
+.jiahao-foot-c4-alert {
+  position: fixed;
+  top: clamp(104px, 31%, 236px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 18px 7px;
+  max-width: min(460px, 92%);
+  background: linear-gradient(180deg, rgba(24, 6, 9, 0.96) 0%, rgba(9, 4, 6, 0.98) 100%);
+  border: 3px solid #FF2A2A;
+  border-left: 7px solid #FF2A2A;
+  border-right: 7px solid #FF2A2A;
+  box-shadow:
+    4px 4px 0 #050608,
+    0 0 24px rgba(255, 42, 42, 0.75);
+  color: #FFF5F5;
+  text-align: center;
+  animation: jiahaoFootC4Pulse 0.16s ease-in-out infinite alternate;
+}
+
+.jiahao-foot-c4-text {
+  font-size: 14.5px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: #FFEAEA;
+  text-shadow:
+    -1.5px 0 0 #050608,
+    1.5px 0 0 #050608,
+    0 2px 0 #050608;
+  white-space: nowrap;
+}
+
+.jiahao-foot-c4-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1.5px solid #050608;
+  overflow: hidden;
+}
+
+.jiahao-foot-c4-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #FF1F1F 0%, #FF8A2B 100%);
+}
+
+@keyframes jiahaoFootC4Pulse {
+  from {
+    transform: translateX(-50%) scale(1);
+    border-color: #FF2A2A;
+    box-shadow:
+      4px 4px 0 #050608,
+      0 0 14px rgba(255, 42, 42, 0.65);
+  }
+  to {
+    transform: translateX(-50%) scale(1.03);
+    border-color: #FF7833;
+    box-shadow:
+      5px 5px 0 #050608,
+      0 0 28px rgba(255, 42, 42, 0.95);
+  }
+}
+
+@media (max-width: 640px) {
+  .jiahao-foot-c4-alert {
+    padding: 6px 12px 5px;
+  }
+  .jiahao-foot-c4-text {
+    font-size: 12px;
+    white-space: normal;
+  }
+}
+
+@media (max-height: 520px) {
+  .jiahao-foot-c4-alert {
+    top: clamp(72px, 26%, 138px);
+    padding: 5px 12px;
+  }
+  .jiahao-foot-c4-text {
+    font-size: 12px;
+  }
+}
+
+.bl-scope[data-bl-rotate="cw"] .jiahao-foot-c4-alert {
+  top: clamp(72px, 26%, 138px);
+  max-width: min(420px, 88%);
+  padding: 5px 12px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .jiahao-foot-c4-text {
+  font-size: 12px;
+}
+
+/* InventoryModal Jiahao AWM Slot-1 Lock Badge & Banner */
+.inv-jiahao-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  background: rgba(34, 229, 138, 0.16);
+  border: 1.5px solid #22E58A;
+  color: #22E58A;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+.bl-scope[data-bl-mode="light"] .inv-jiahao-lock-badge {
+  background: #0F261C;
+  border-color: #0E8F52;
+  color: #22E58A;
+}
+
+.inv-jiahao-lock-banner {
+  padding: 7px 10px;
+  background: color-mix(in srgb, #22E58A 11%, var(--bl-inset));
+  border: 1.5px solid #22E58A;
+  border-left: 4px solid #22E58A;
+  font-size: 11.5px;
+  font-weight: 900;
+  color: var(--bl-text);
+  line-height: 1.4;
+}
+
+.bl-scope[data-bl-mode="light"] .inv-jiahao-lock-banner {
+  background: rgba(14, 143, 82, 0.12);
+  border-color: #0E8F52;
+}
+
+/* Mobile Touch Jiahao C4 Detonate Pulse & Reload Grid Spacer */
+.touch-btn.is-tac.is-c4-detonate {
+  border-color: #FF3B1F;
+  background: rgba(255, 59, 31, 0.44);
+  box-shadow:
+    inset 0 0 0 1.5px #FF8A4C,
+    0 0 14px rgba(255, 59, 31, 0.88);
+  animation: jiahaoC4Pulse 0.3s ease-in-out infinite alternate;
+}
+
+.touch-reload-spacer {
+  width: 48px;
+  height: 48px;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+@media (max-height: 520px) {
+  .touch-reload-spacer {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-reload-spacer {
+  width: 44px;
+  height: 44px;
+}
+
+/* Tactical-Radio Voice Callout Pill (anchored below top-left status panel, pointer-events: none) */
+.hud-left-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@keyframes radioCalloutIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.radio-callout-pill {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(292px, 42vw);
+  z-index: 21;
+  pointer-events: none;
+  background: rgba(11, 15, 23, 0.92);
+  border: 2px solid var(--bl-ink);
+  border-left: 5px solid var(--callout-color, var(--bl-accent));
+  box-shadow: 3px 3px 0 var(--bl-shadow-color);
+  padding: 5px 9px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  animation: radioCalloutIn 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.bl-scope[data-bl-mode="light"] .radio-callout-pill {
+  background: rgba(16, 22, 34, 0.95);
+}
+
+.radio-callout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.radio-callout-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  background: var(--callout-color, var(--bl-accent));
+  color: #090D12;
+  border: 1.5px solid #050608;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.radio-callout-live {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--callout-color, var(--bl-accent));
+  opacity: 0.9;
+  white-space: nowrap;
+}
+
+.radio-callout-text {
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1.32;
+  color: #F4F8FF;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 900px) {
+  .radio-callout-pill {
+    max-width: min(240px, 56vw);
+    padding: 4px 8px 5px;
+  }
+  .radio-callout-text {
+    font-size: 11px;
+  }
+}
+
+/* Mobile Touch: clear .fps-telemetry-pill docked right below .hud-panel */
+.bl-scope[data-bl-touch="on"] .radio-callout-pill {
+  top: calc(100% + 28px);
+  min-width: 156px;
+  max-width: min(226px, 44vw);
+  padding: 4px 7px;
+}
+
+.bl-scope[data-bl-touch="on"] .radio-callout-text {
+  font-size: 11px;
+}
+
+@media (max-width: 560px) {
+  .bl-scope[data-bl-touch="on"] .radio-callout-pill {
+    top: calc(100% + 76px);
+    max-width: min(224px, 60vw);
+  }
+}
+
+.bl-scope[data-bl-rotate="cw"] .radio-callout-pill,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .radio-callout-pill {
+  top: calc(100% + 28px);
+  min-width: 152px;
+  max-width: min(220px, 38%);
+  padding: 4px 7px;
 }

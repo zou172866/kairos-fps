@@ -7,6 +7,8 @@ export interface WeaponMeshBundle {
   mesh: BuiltMesh;
   muzzleLocalPos: Vec3;
   ejectLocalPos: Vec3;
+  /** Optional custom ADS viewmodel translation [tx, ty, tz] aligned to optic centerline */
+  adsOffset?: Vec3;
 }
 
 const DARK_STEEL: Vec3 = [0.14, 0.17, 0.23];
@@ -15,6 +17,20 @@ const LIGHT_ALLOY: Vec3 = [0.68, 0.74, 0.82];
 const RUBBER_GRIP: Vec3 = [0.11, 0.13, 0.17];
 const COPPER_COIL: Vec3 = [0.88, 0.56, 0.22];
 const STRUCTURAL_TRIM_NEUTRAL: Vec3 = [0.46, 0.5, 0.58];
+
+// V12.2 Arctic Warfare Magnum (AWM) tactical palette (90%+ matte olive-drab & charcoal steel, <= 8% emerald lens glint)
+const AWM_OLIVE: Vec3 = [0.24, 0.31, 0.22];
+const AWM_OLIVE_DARK: Vec3 = [0.17, 0.23, 0.16];
+const AWM_CHEEK_PAD: Vec3 = [0.14, 0.16, 0.18];
+const AWM_BOLT_STEEL: Vec3 = [0.64, 0.69, 0.75];
+const AWM_BRASS: Vec3 = [0.78, 0.62, 0.26];
+const AWM_LENS_EMERALD: Vec3 = [0.15, 0.9, 0.65];
+
+// V12.2 Tactical C4 charge palette
+const C4_PACK_OLIVE: Vec3 = [0.23, 0.28, 0.21];
+const C4_KEYPAD_SLATE: Vec3 = [0.18, 0.21, 0.27];
+const C4_LED_RED: Vec3 = [1.0, 0.18, 0.12];
+const C4_LED_AMBER: Vec3 = [1.0, 0.44, 0.1];
 
 function mixColor(a: Vec3, b: Vec3, t: number): Vec3 {
   return [
@@ -175,11 +191,209 @@ function buildSidearmMesh(
 }
 
 /**
+ * Iconic comic-ink Accuracy International Arctic Warfare Magnum (AWM) sniper rifle
+ * oriented along +X (muzzle brake at +X, telescopic scope at +Y, right-side bolt handle at +Z).
+ * All parts are closed positive-volume MeshBuilder primitives (computeSignedVolume > 0),
+ * with 90%+ matte tactical olive-drab & charcoal steel and <= 8% subtle emerald-cyan lens glint.
+ */
+function buildAwmMesh(_weapon: WeaponItem): WeaponMeshBundle {
+  const mb = new MeshBuilder();
+
+  // 1. ICONIC OLIVE-DRAB THUMBHOLE POLYMER STOCK, CHEEK RISER & RUBBER BUTTPAD (x = -1.56 .. -0.22)
+  // Upper stock comb spine
+  mb.addChamferBeamX(1.1, 0.15, 0.175, 0.032, AWM_OLIVE, { pos: [-0.91, 0.025, 0] });
+  // Lower stock thumbhole belly strut connecting grip base to rear buttblock (creates real open thumbhole gap!)
+  mb.addChamferBeamX(1.06, 0.12, 0.16, 0.026, AWM_OLIVE, { pos: [-0.91, -0.475, 0], rot: [0, 0, -0.11] });
+  // Rear vertical buttstock block & recessed flank plate
+  mb.addChamferBeamX(0.34, 0.52, 0.18, 0.032, AWM_OLIVE, { pos: [-1.31, -0.21, 0] });
+  mb.addBox(0.22, 0.34, 0.194, AWM_OLIVE_DARK, { pos: [-1.3, -0.21, 0] });
+  // Rear monopod skid lug & buttpad spacer + thick textured rubber buttpad
+  mb.addBox(0.14, 0.065, 0.11, DARK_STEEL, { pos: [-1.34, -0.485, 0] });
+  mb.addBox(0.05, 0.51, 0.186, DARK_STEEL, { pos: [-1.485, -0.21, 0] });
+  mb.addChamferBeamX(0.095, 0.52, 0.195, 0.024, RUBBER_GRIP, { pos: [-1.545, -0.21, 0] });
+  // Adjustable matte charcoal cheek riser pad on twin steel posts + left-side lock wheel
+  mb.addCylinder(0.022, 0.022, 0.11, 8, 'y', DARK_STEEL, { pos: [-1.07, 0.105, 0] });
+  mb.addCylinder(0.022, 0.022, 0.11, 8, 'y', DARK_STEEL, { pos: [-0.79, 0.105, 0] });
+  mb.addChamferBeamX(0.48, 0.088, 0.195, 0.028, AWM_CHEEK_PAD, { pos: [-0.93, 0.152, 0] });
+  mb.addCylinder(0.042, 0.042, 0.032, 10, 'z', GUNMETAL, { pos: [-0.93, 0.03, -0.098] });
+  mb.addBox(0.022, 0.06, 0.024, DARK_STEEL, { pos: [-0.93, 0.03, -0.116] });
+
+  // Angled tactical thumbhole pistol grip (aligned 1:1 with gunRightHandGpu at [-0.34, -0.33, 0])
+  mb.addBox(0.215, 0.5, 0.172, AWM_OLIVE, { pos: [-0.33, -0.35, 0], rot: [0, 0, -0.25] });
+  mb.addBox(0.185, 0.43, 0.184, RUBBER_GRIP, { pos: [-0.32, -0.375, 0], rot: [0, 0, -0.26] });
+  mb.addBox(0.23, 0.068, 0.19, DARK_STEEL, { pos: [-0.39, -0.6, 0], rot: [0, 0, -0.25] });
+
+  // Heavy winter-glove AWM rectangular trigger guard & curved steel trigger
+  mb.addBox(0.32, 0.038, 0.098, DARK_STEEL, { pos: [-0.07, -0.345, 0] });
+  mb.addBox(0.042, 0.18, 0.098, DARK_STEEL, { pos: [0.08, -0.255, 0] });
+  mb.addBox(0.034, 0.115, 0.038, GUNMETAL, { pos: [-0.14, -0.25, 0], rot: [0, 0, 0.22] });
+
+  // 2. OLIVE-DRAB POLYMER CHASSIS BODY, SQUARED FOREND, BOX MAG & FOLDED BIPOD (x = -0.26 .. +1.86)
+  // Main chassis bedding block with left-flank relief panel & hex chassis bolts
+  mb.addChamferBeamX(0.96, 0.235, 0.236, 0.04, AWM_OLIVE, { pos: [0.22, -0.095, 0] });
+  mb.addBox(0.76, 0.125, 0.248, AWM_OLIVE_DARK, { pos: [0.24, -0.095, 0] });
+  for (let i = 0; i < 3; i++) {
+    mb.addCylinder(0.022, 0.022, 0.022, 6, 'z', DARK_STEEL, { pos: [-0.02 + i * 0.26, -0.095, -0.128] });
+  }
+  // Long squared tactical AWM polymer forend (cradled cleanly by gunLeftHandGpu at [0.94, -0.105, -0.02])
+  mb.addChamferBeamX(0.84, 0.185, 0.215, 0.038, AWM_OLIVE, { pos: [1.0, -0.055, 0] });
+  mb.addBox(0.72, 0.068, 0.228, AWM_OLIVE_DARK, { pos: [1.0, -0.048, 0] });
+  // Forend side cooling slots / grip flutes
+  for (let i = 0; i < 4; i++) {
+    mb.addBox(0.095, 0.036, 0.236, DARK_STEEL, { pos: [0.76 + i * 0.155, -0.048, 0] });
+  }
+  // Front forend steel endcap & accessory rail lug
+  mb.addChamferBeamX(0.09, 0.175, 0.205, 0.028, DARK_STEEL, { pos: [1.43, -0.055, 0] });
+
+  // Detachable 5-round .338 Lapua box magazine (compact, authentic AWM profile)
+  mb.addChamferBeamX(0.28, 0.34, 0.155, 0.022, DARK_STEEL, { pos: [0.31, -0.34, 0], rot: [0, 0, 0.08] });
+  mb.addBox(0.31, 0.052, 0.175, GUNMETAL, { pos: [0.325, -0.505, 0], rot: [0, 0, 0.08] });
+  mb.addBox(0.06, 0.095, 0.12, GUNMETAL, { pos: [0.155, -0.255, 0] }); // paddle mag release
+
+  // Compact folded bipod legs tucked cleanly forward under the forend (clear of left hand grip!)
+  mb.addBox(0.14, 0.075, 0.15, DARK_STEEL, { pos: [1.34, -0.165, 0] });
+  mb.addCylinder(0.032, 0.032, 0.21, 8, 'z', GUNMETAL, { pos: [1.35, -0.18, 0] });
+  for (const side of [-1, 1] as const) {
+    mb.addCylinder(0.023, 0.025, 0.54, 8, 'x', DARK_STEEL, { pos: [1.62, -0.175, side * 0.092] });
+    mb.addCylinder(0.03, 0.03, 0.055, 8, 'x', GUNMETAL, { pos: [1.54, -0.175, side * 0.092] });
+    mb.addBox(0.072, 0.068, 0.064, RUBBER_GRIP, { pos: [1.9, -0.175, side * 0.092] });
+  }
+
+  // 3. HEAVY MATTE CHARCOAL STEEL RECEIVER, PICATINNY RAIL & RIGHT-SIDE BOLT-ACTION HANDLE
+  mb.addChamferBeamX(1.12, 0.215, 0.228, 0.034, DARK_STEEL, { pos: [0.16, 0.105, 0] });
+  mb.addBox(0.94, 0.062, 0.238, GUNMETAL, { pos: [0.18, 0.155, 0] });
+  // Full-length top Picatinny optic rail with crisp machined slots
+  mb.addBox(1.06, 0.042, 0.128, DARK_STEEL, { pos: [0.16, 0.232, 0] });
+  for (let i = 0; i < 9; i++) {
+    mb.addBox(0.062, 0.022, 0.142, GUNMETAL, { pos: [-0.3 + i * 0.115, 0.258, 0] });
+  }
+
+  // Recessed right-side (+Z) ejection port, bright fluted steel bolt body & brass shell cue
+  mb.addBox(0.32, 0.092, 0.032, RUBBER_GRIP, { pos: [0.19, 0.118, 0.116] });
+  mb.addCylinder(0.044, 0.044, 0.34, 10, 'x', AWM_BOLT_STEEL, { pos: [0.17, 0.116, 0.095] });
+  mb.addBox(0.11, 0.032, 0.022, AWM_BRASS, { pos: [0.22, 0.104, 0.118] });
+  // Shrouded rear bolt tail & tiny emerald cocking indicator dot
+  mb.addCylinder(0.056, 0.056, 0.12, 10, 'x', DARK_STEEL, { pos: [-0.43, 0.112, 0] });
+  mb.addBox(0.024, 0.024, 0.024, AWM_LENS_EMERALD, { pos: [-0.492, 0.115, 0], emissive: 0.9 });
+
+  // ICONIC RIGHT-SIDE (+Z) BOLT-ACTION HANDLE & OVERSIZED TACTICAL KNOB (faces camera-right in ViewModel!)
+  mb.addCylinder(0.034, 0.034, 0.065, 8, 'z', GUNMETAL, { pos: [-0.22, 0.11, 0.125] });
+  mb.addCylinder(0.021, 0.024, 0.23, 8, 'z', AWM_BOLT_STEEL, {
+    pos: [-0.255, 0.075, 0.225],
+    rot: [0.24, -0.24, 0],
+  });
+  mb.addCylinder(0.046, 0.038, 0.105, 8, 'z', DARK_STEEL, {
+    pos: [-0.3, 0.038, 0.34],
+    rot: [0.24, -0.24, 0],
+  });
+  mb.addCylinder(0.05, 0.05, 0.036, 8, 'z', GUNMETAL, {
+    pos: [-0.305, 0.034, 0.352],
+    rot: [0.24, -0.24, 0],
+  });
+
+  // 4. LONG FLUTED FREE-FLOATING SNIPER BARREL & CHUNKY DUAL-BAFFLE AWM MUZZLE BRAKE (x = +0.70 .. +2.74)
+  mb.addCylinder(0.05, 0.064, 1.76, 12, 'x', DARK_STEEL, { pos: [1.56, 0.105, 0] });
+  // 4 longitudinal machined fluting ridges along exposed barrel
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    mb.addBox(0.92, 0.018, 0.018, GUNMETAL, {
+      pos: [1.88, 0.105 + Math.cos(a) * 0.05, Math.sin(a) * 0.05],
+    });
+  }
+  // Barrel thread collar
+  mb.addCylinder(0.064, 0.064, 0.065, 10, 'x', GUNMETAL, { pos: [2.41, 0.105, 0] });
+  // Chunky rectangular dual-baffle AWM muzzle brake
+  mb.addChamferBeamX(0.32, 0.132, 0.156, 0.022, DARK_STEEL, { pos: [2.58, 0.105, 0] });
+  mb.addBox(0.042, 0.146, 0.168, GUNMETAL, { pos: [2.46, 0.105, 0] });
+  mb.addBox(0.042, 0.146, 0.168, GUNMETAL, { pos: [2.58, 0.105, 0] });
+  mb.addBox(0.042, 0.146, 0.168, GUNMETAL, { pos: [2.7, 0.105, 0] });
+  // Twin recessed side baffle vents (high-contrast dark vents)
+  mb.addBox(0.072, 0.078, 0.164, RUBBER_GRIP, { pos: [2.52, 0.105, 0] });
+  mb.addBox(0.072, 0.078, 0.164, RUBBER_GRIP, { pos: [2.64, 0.105, 0] });
+
+  // 5. TALL PRECISION TELESCOPIC SNIPER SCOPE ON DUAL RINGS (optic centerline y = 0.415, z = 0)
+  // Dual heavy cantilever scope rings + side hex clamp bolts
+  for (const rx of [-0.14, 0.34] as const) {
+    mb.addBox(0.11, 0.135, 0.132, DARK_STEEL, { pos: [rx, 0.31, 0] });
+    mb.addCylinder(0.072, 0.072, 0.105, 10, 'x', DARK_STEEL, { pos: [rx, 0.415, 0] });
+    mb.addBox(0.095, 0.036, 0.148, GUNMETAL, { pos: [rx, 0.478, 0] });
+    mb.addCylinder(0.02, 0.02, 0.025, 6, 'z', GUNMETAL, { pos: [rx, 0.305, -0.075] });
+  }
+  // 34mm main scope tube
+  mb.addCylinder(0.052, 0.052, 0.72, 12, 'x', DARK_STEEL, { pos: [0.1, 0.415, 0] });
+
+  // Rear ocular bell, magnification throw ring, zoom lever & subtle emerald ocular lens glint
+  mb.addCylinder(0.068, 0.068, 0.065, 10, 'x', GUNMETAL, { pos: [-0.26, 0.415, 0] });
+  mb.addBox(0.035, 0.032, 0.055, DARK_STEEL, { pos: [-0.26, 0.468, 0.055], rot: [0.45, 0, 0] });
+  mb.addCylinder(0.064, 0.074, 0.165, 12, 'x', DARK_STEEL, { pos: [-0.365, 0.415, 0] });
+  mb.addCylinder(0.056, 0.056, 0.016, 10, 'x', AWM_LENS_EMERALD, { pos: [-0.448, 0.415, 0], emissive: 0.9 });
+
+  // Front enlarged objective bell, extended tactical olive-charcoal sunshade & emerald objective lens glint
+  mb.addCylinder(0.088, 0.054, 0.22, 12, 'x', DARK_STEEL, { pos: [0.55, 0.415, 0] });
+  mb.addCylinder(0.09, 0.088, 0.26, 12, 'x', AWM_OLIVE_DARK, { pos: [0.79, 0.415, 0] });
+  mb.addCylinder(0.094, 0.094, 0.032, 12, 'x', GUNMETAL, { pos: [0.922, 0.415, 0] });
+  mb.addCylinder(0.072, 0.072, 0.016, 12, 'x', AWM_LENS_EMERALD, { pos: [0.938, 0.415, 0], emissive: 0.9 });
+
+  // Precision elevation, windage & side-parallax turret saddle
+  mb.addBox(0.135, 0.132, 0.132, DARK_STEEL, { pos: [0.1, 0.415, 0] });
+  // Top elevation turret + knurled cap
+  mb.addCylinder(0.044, 0.048, 0.082, 10, 'y', GUNMETAL, { pos: [0.1, 0.505, 0] });
+  mb.addCylinder(0.04, 0.044, 0.022, 10, 'y', DARK_STEEL, { pos: [0.1, 0.552, 0] });
+  // Right windage turret (+Z)
+  mb.addCylinder(0.036, 0.04, 0.072, 10, 'z', GUNMETAL, { pos: [0.1, 0.415, 0.094] });
+  // Left parallax dial (-Z, clearly visible from FPS hip-fire view!) + subtle emerald zero-mark
+  mb.addCylinder(0.042, 0.038, 0.076, 10, 'z', GUNMETAL, { pos: [0.1, 0.415, -0.096] });
+  mb.addBox(0.022, 0.022, 0.014, AWM_LENS_EMERALD, { pos: [0.1, 0.415, -0.138], emissive: 0.9 });
+
+  return {
+    mesh: mb.build(),
+    muzzleLocalPos: [2.76, 0.105, 0],
+    ejectLocalPos: [0.2, 0.135, 0.16],
+    adsOffset: [0.0, -0.172, -0.43],
+  };
+}
+
+/**
+ * Low-poly 3D Tactical Sticky C4 Explosive Charge (compact olive-charcoal brick,
+ * heavy retaining straps, magnetic clamp plate, strapped detonator keypad & pulsing red/amber LED strip).
+ */
+export function buildC4Mesh(): BuiltMesh {
+  const mb = new MeshBuilder();
+
+  // Compact molded Comp-B explosive brick
+  mb.addChamferBeamX(0.38, 0.15, 0.27, 0.024, C4_PACK_OLIVE, { pos: [0, 0, 0] });
+
+  // Twin heavy charcoal-steel retaining straps wrapping the C4 pack
+  mb.addBox(0.056, 0.172, 0.292, DARK_STEEL, { pos: [-0.11, 0, 0] });
+  mb.addBox(0.056, 0.172, 0.292, DARK_STEEL, { pos: [0.11, 0, 0] });
+
+  // Magnetic clamp baseplate underneath
+  mb.addBox(0.34, 0.032, 0.23, GUNMETAL, { pos: [0, -0.082, 0] });
+
+  // Strapped detonator receiver & recessed numeric keypad module on top
+  mb.addBox(0.185, 0.058, 0.175, DARK_STEEL, { pos: [0, 0.096, 0] });
+  mb.addBox(0.115, 0.02, 0.098, C4_KEYPAD_SLATE, { pos: [-0.02, 0.128, 0.02] });
+  // Copper blasting-cap conduit & detonator primer antenna stud
+  mb.addBox(0.09, 0.024, 0.024, COPPER_COIL, { pos: [0.115, 0.092, -0.038] });
+  mb.addCylinder(0.022, 0.024, 0.055, 8, 'y', GUNMETAL, { pos: [0.068, 0.145, -0.055] });
+
+  // High-visibility pulsing red/amber LED strip + armed beacon crystal (emissive 1.0)
+  mb.addBox(0.15, 0.028, 0.038, C4_LED_RED, { pos: [0, 0.132, -0.054], emissive: 1.0 });
+  mb.addBox(0.145, 0.034, 0.296, C4_LED_AMBER, { pos: [0, 0.01, 0], emissive: 1.0 });
+  mb.addOctahedron(0.044, C4_LED_RED, { pos: [0.068, 0.188, -0.055], emissive: 1.0 });
+
+  return mb.build();
+}
+
+/**
  * Builds a modular 3D cel-shaded weapon mesh oriented along +X (muzzle at +X, top rail at +Y,
  * left-flank glowing elemental core at -Z). In FPS ViewModel space, mat4RotateY(+PI/2) maps
  * +X -> -Z (downrange), +Z -> +X (right ejection port), and -Z -> -X (visible elemental core!).
  */
 export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
+  if (weapon.isAwm) {
+    return buildAwmMesh(weapon);
+  }
   const mfg = MANUFACTURER_STYLES[weapon.manufacturer];
   // V12.0: Anchor large painted manufacturer chassis blocks in brushed gunmetal so glowing ports & pips pop cleanly.
   const bodyCol = mixColor(mfg.bodyColor, GUNMETAL, 0.35);

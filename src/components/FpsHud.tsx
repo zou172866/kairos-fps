@@ -56,12 +56,18 @@ export const FpsHud = memo(function FpsHud({
   const shieldPct = Math.max(0, Math.min(100, Math.round((hud.shield / Math.max(1, hud.maxShield)) * 100)));
   const hpPct = Math.max(0, Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100)));
   const heldGun = !hud.isKnifeActive ? (hud.weapons[hud.activeSlot] ?? null) : null;
+  const isJiahao = hud.hunterId === 'jiahao';
+  const isAwmHeld = Boolean(heldGun?.isAwm);
+  const jetReady = hud.novaReadyPct >= 100;
+  const c4Ready = hud.grenadeReadyPct >= 100;
+  const hasActiveC4 = hud.activeC4Count > 0;
   const hunterDef = HUNTER_CLASSES.find((h) => h.id === hud.hunterId) ?? HUNTER_CLASSES[0];
   const grenadeDef = GRENADE_MOD_MAP[hud.grenadeMod];
   const knifeMeta = KNIFE_SKIN_MAP[hud.knifeSkin];
   const knifeRarity = RARITY_TABLE[knifeMeta.rarity];
   const knifeCol = theme === 'light' ? knifeRarity.lightHex : knifeMeta.accentHex;
   const kb = hud.controlPrefs.keybinds;
+  const kSprint = formatKeyCode(kb.sprint);
   const kReload = formatKeyCode(kb.reload);
   const kInteract = formatKeyCode(kb.interact);
   const kSalvage = formatKeyCode(kb.salvage);
@@ -109,9 +115,11 @@ export const FpsHud = memo(function FpsHud({
   // Active slot minimalist visual color (element color bar + rarity dot only, ZERO weapon specs)
   const activeBarColor = hud.isKnifeActive
     ? knifeCol
-    : heldGun
-      ? (heldGun.element === 'kinetic' ? 'var(--bl-text-sec)' : ELEMENT_TABLE[heldGun.element].hex)
-      : 'var(--bl-echo)';
+    : isAwmHeld
+      ? '#22E58A'
+      : heldGun
+        ? (heldGun.element === 'kinetic' ? 'var(--bl-text-sec)' : ELEMENT_TABLE[heldGun.element].hex)
+        : 'var(--bl-echo)';
   const isInfinityGun = heldGun?.legendaryId === 'infinity';
 
   const renderMinimalLootPill = () => {
@@ -128,7 +136,17 @@ export const FpsHud = memo(function FpsHud({
         <span className="loot-mini-dot" />
         <span style={{ color: col, fontWeight: 900 }}>{rar.name}战利品</span>
         <span className="loot-mini-sep">·</span>
-        {touchActive ? (
+        {isJiahao ? (
+          touchActive ? (
+            <span>AWM 锁死 · 点击右侧 拆解</span>
+          ) : (
+            <>
+              <span style={{ color: '#22E58A', fontWeight: 900 }}>AWM 锁死</span>
+              <span><strong className="kbd-tag">[{kSalvage}]</strong> 拆解</span>
+              <span><strong className="kbd-tag">[{kInv}]</strong> 背包详查</span>
+            </>
+          )
+        ) : touchActive ? (
           <span>点击右侧 捡枪 / 拆解</span>
         ) : (
           <>
@@ -176,7 +194,7 @@ export const FpsHud = memo(function FpsHud({
                     </span>
                   )}
                   <span className={`bl-tag ${term.canAfford ? 'is-ok' : ''}`}>
-                    按 [{kInteract}] 立即互动
+                    按 [{isJiahao ? kSalvage : kInteract}] 立即互动
                   </span>
                 </div>
               </div>
@@ -251,6 +269,20 @@ export const FpsHud = memo(function FpsHud({
         </>
       )}
 
+      {hud.jiahaoFootC4Timer > 0 && (
+        <div className="jiahao-foot-c4-alert bl-tabular" role="alert" aria-live="assertive">
+          <div className="jiahao-foot-c4-text">
+            ⚠ 空枪脚底 C4 · {hud.jiahaoFootC4Timer.toFixed(2)}s · 不可逃生
+          </div>
+          <div className="jiahao-foot-c4-track" aria-hidden="true">
+            <div
+              className="jiahao-foot-c4-fill"
+              style={{ width: `${Math.max(0, Math.min(100, (hud.jiahaoFootC4Timer / 0.6) * 100))}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {pointerUnlocked && (
         <div
           className={`lock-prompt-scrim ${hud.ffylActive ? 'is-below-ffyl' : ''}`}
@@ -281,8 +313,9 @@ export const FpsHud = memo(function FpsHud({
       <div className="hud-layer">
         {/* TOP HUD ROW (V11.1 Decluttered Minimalist Tactical HUD) */}
         <div className="hud-top">
-          {/* Top-Left: Compact Shield/HP Bars + 1-Row 4-Slot Ability Strip */}
-          <div className="hud-panel">
+          {/* Top-Left: Compact Shield/HP Bars + Ability Strip + Tactical Radio Voice Callout */}
+          <div className="hud-left-stack">
+            <div className="hud-panel">
             <div className="hud-bar-row">
               <div className="hud-bar-head">
                 <span style={{ color: 'var(--bl-shield)' }}>◆ 护盾</span>
@@ -307,114 +340,217 @@ export const FpsHud = memo(function FpsHud({
               </div>
             </div>
 
-            <div className="hud-abilities is-compact-4">
-              <div className="ability-pill" title="滑铲与二段跳状态">
-                <div className="ability-head">
-                  <span>滑铲{hud.doubleJumpReady && <span className="doublejump-pip">↑2</span>}</span>
-                </div>
-                <div className="bl-track">
-                  <div className="bl-fill is-ok" style={{ width: `${hud.dashReadyPct}%` }} />
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className={`ability-pill ability-skill-btn ${hud.actionSkillActive ? 'is-skill-active' : hud.novaReadyPct >= 100 ? 'is-skill-ready' : ''}`}
-                style={{ '--skill-color': hunterDef.accentHex } as CSSProperties}
-                onClick={onTriggerNova}
-                title={`[${kNova}] ${hud.actionSkillName}`}
-              >
-                <div className="ability-head">
-                  <span style={{ color: hud.actionSkillActive || hud.novaReadyPct >= 100 ? hunterDef.accentHex : 'var(--bl-text-sec)' }}>
-                    {kNova} {hud.actionSkillActive ? `${hud.actionSkillTimeLeft.toFixed(0)}s` : '大招'}
-                  </span>
-                </div>
-                <div className="bl-track">
+            {isJiahao ? (
+              <>
+                <div className="hud-abilities is-jiahao">
                   <div
-                    className={`bl-fill ${hud.actionSkillActive ? '' : 'is-accent'}`}
-                    style={{
-                      width: `${skillBarPct}%`,
-                      ...(hud.actionSkillActive ? { backgroundColor: hunterDef.accentHex } : {}),
-                    }}
-                  />
-                </div>
-              </button>
+                    className={`ability-pill jiahao-jet-btn ${jetReady ? 'is-jet-ready' : ''}`}
+                    style={{ '--skill-color': '#22E58A' } as CSSProperties}
+                    title={`[${kInteract}] 动力喷气（击杀立刻刷新）`}
+                  >
+                    <div className="ability-head">
+                      <span className="jiahao-ability-title">[{kInteract}] 动力喷气</span>
+                      <span className={jetReady ? 'jiahao-ready-tag' : 'jiahao-refresh-hint'}>
+                        {jetReady ? '就绪' : '击杀刷新'}
+                      </span>
+                    </div>
+                    <div className="bl-track">
+                      <div
+                        className="bl-fill is-jiahao-jet"
+                        style={{ width: `${hud.novaReadyPct}%` }}
+                      />
+                    </div>
+                  </div>
 
-              <button
-                type="button"
-                className={`ability-pill ability-skill-btn ${hud.grenadeReadyPct >= 100 ? 'is-grenade-ready' : ''}`}
-                style={{ '--skill-color': grenadeDef.accentHex } as CSSProperties}
-                onClick={onTriggerGrenade}
-                title={`[${kGrenade}] ${grenadeDef.name}`}
-              >
-                <div className="ability-head">
-                  <span style={{ color: hud.grenadeReadyPct >= 100 ? grenadeDef.accentHex : 'var(--bl-text-sec)' }}>
-                    {kGrenade} 雷
-                  </span>
+                  <button
+                    type="button"
+                    className={`ability-pill ability-skill-btn jiahao-c4-btn ${
+                      hasActiveC4 ? 'is-c4-detonate' : c4Ready ? 'is-c4-ready' : ''
+                    }`}
+                    style={{ '--skill-color': hasActiveC4 ? '#FF3B1F' : '#FF6A2B' } as CSSProperties}
+                    onClick={onTriggerGrenade}
+                    title={hasActiveC4 ? `[${kGrenade}] 立即遥控引爆磁吸 C4` : `[${kGrenade}] 投掷磁吸 C4`}
+                  >
+                    <div className="ability-head">
+                      <span className={`jiahao-ability-title ${hasActiveC4 ? 'is-c4-hot' : ''}`}>
+                        {hasActiveC4 ? `[${kGrenade}] 引爆 C4!` : `[${kGrenade}] 磁吸 C4`}
+                      </span>
+                      {!hasActiveC4 && (
+                        <span className={c4Ready ? 'jiahao-c4-ready-tag' : 'jiahao-refresh-hint'}>
+                          {c4Ready ? '就绪' : `${hud.grenadeReadyPct}%`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="bl-track">
+                      <div
+                        className={`bl-fill ${hasActiveC4 ? 'is-c4-live' : 'is-c4-charge'}`}
+                        style={{ width: `${hasActiveC4 ? 100 : hud.grenadeReadyPct}%` }}
+                      />
+                    </div>
+                  </button>
                 </div>
-                <div className="bl-track">
-                  <div
-                    className="bl-fill"
-                    style={{
-                      width: `${hud.grenadeReadyPct}%`,
-                      backgroundColor: grenadeDef.accentHex,
-                    }}
-                  />
-                </div>
-              </button>
 
-              <button
-                type="button"
-                className={`ability-pill ability-skill-btn ${hud.grappleReadyPct >= 100 ? 'is-grapple-ready' : ''}`}
-                style={{ '--skill-color': 'var(--bl-echo)' } as CSSProperties}
-                onClick={onTriggerGrapple}
-                title={`[${kGrapple}] 高空飞索`}
-              >
-                <div className="ability-head">
-                  <span style={{ color: hud.grappleReadyPct >= 100 ? 'var(--bl-echo)' : 'var(--bl-text-sec)' }}>
-                    {kGrapple} 索
-                  </span>
-                </div>
-                <div className="bl-track">
+                <div className="jiahao-stance-row bl-tabular">
                   <div
-                    className="bl-fill"
-                    style={{
-                      width: `${hud.grappleReadyPct}%`,
-                      backgroundColor: 'var(--bl-echo)',
-                    }}
-                  />
+                    className={`jiahao-dragon-badge ${
+                      hud.dragonStepStreak > 0 ? 'is-dragon-active' : hud.isProne ? 'is-prone' : ''
+                    }`}
+                    title="手动交替按 Z（趴下）↔ Shift（冲刺）触发龙游步加速与闪避"
+                  >
+                    <span className="jiahao-dragon-label">[Z↔{kSprint}] 龙游步</span>
+                    {hud.dragonStepStreak > 0 ? (
+                      <span className="jiahao-dragon-state is-streak">
+                        {hud.isProne ? `趴下 ×${hud.dragonStepStreak}` : `×${hud.dragonStepStreak}`}
+                      </span>
+                    ) : hud.isProne ? (
+                      <span className="jiahao-dragon-state is-prone">趴下</span>
+                    ) : null}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {hud.mountainStacks > 0 && <span className="mountain-stack-pill">⛰×{hud.mountainStacks}</span>}
+                    {hud.bulletTimeMode && (
+                      <span className={`bullettime-hud-pill ${hud.worldTimeScale < 0.45 ? 'is-slow' : ''}`}>⏱</span>
+                    )}
+                    {hud.rhythmMode && (
+                      <span className="beat-streak-pill">🎵{hud.beatStreak > 0 ? `×${hud.beatStreak}` : ''}</span>
+                    )}
+                  </div>
                 </div>
-              </button>
+              </>
+            ) : (
+              <>
+                <div className="hud-abilities is-compact-4">
+                  <div className="ability-pill" title="滑铲与二段跳状态">
+                    <div className="ability-head">
+                      <span>滑铲{hud.doubleJumpReady && <span className="doublejump-pip">↑2</span>}</span>
+                    </div>
+                    <div className="bl-track">
+                      <div className="bl-fill is-ok" style={{ width: `${hud.dashReadyPct}%` }} />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`ability-pill ability-skill-btn ${hud.actionSkillActive ? 'is-skill-active' : hud.novaReadyPct >= 100 ? 'is-skill-ready' : ''}`}
+                    style={{ '--skill-color': hunterDef.accentHex } as CSSProperties}
+                    onClick={onTriggerNova}
+                    title={`[${kNova}] ${hud.actionSkillName}`}
+                  >
+                    <div className="ability-head">
+                      <span style={{ color: hud.actionSkillActive || hud.novaReadyPct >= 100 ? hunterDef.accentHex : 'var(--bl-text-sec)' }}>
+                        {kNova} {hud.actionSkillActive ? `${hud.actionSkillTimeLeft.toFixed(0)}s` : '大招'}
+                      </span>
+                    </div>
+                    <div className="bl-track">
+                      <div
+                        className={`bl-fill ${hud.actionSkillActive ? '' : 'is-accent'}`}
+                        style={{
+                          width: `${skillBarPct}%`,
+                          ...(hud.actionSkillActive ? { backgroundColor: hunterDef.accentHex } : {}),
+                        }}
+                      />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`ability-pill ability-skill-btn ${hud.grenadeReadyPct >= 100 ? 'is-grenade-ready' : ''}`}
+                    style={{ '--skill-color': grenadeDef.accentHex } as CSSProperties}
+                    onClick={onTriggerGrenade}
+                    title={`[${kGrenade}] ${grenadeDef.name}`}
+                  >
+                    <div className="ability-head">
+                      <span style={{ color: hud.grenadeReadyPct >= 100 ? grenadeDef.accentHex : 'var(--bl-text-sec)' }}>
+                        {kGrenade} 雷
+                      </span>
+                    </div>
+                    <div className="bl-track">
+                      <div
+                        className="bl-fill"
+                        style={{
+                          width: `${hud.grenadeReadyPct}%`,
+                          backgroundColor: grenadeDef.accentHex,
+                        }}
+                      />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`ability-pill ability-skill-btn ${hud.grappleReadyPct >= 100 ? 'is-grapple-ready' : ''}`}
+                    style={{ '--skill-color': 'var(--bl-echo)' } as CSSProperties}
+                    onClick={onTriggerGrapple}
+                    title={`[${kGrapple}] 高空飞索`}
+                  >
+                    <div className="ability-head">
+                      <span style={{ color: hud.grappleReadyPct >= 100 ? 'var(--bl-echo)' : 'var(--bl-text-sec)' }}>
+                        {kGrapple} 索
+                      </span>
+                    </div>
+                    <div className="bl-track">
+                      <div
+                        className="bl-fill"
+                        style={{
+                          width: `${hud.grappleReadyPct}%`,
+                          backgroundColor: 'var(--bl-echo)',
+                        }}
+                      />
+                    </div>
+                  </button>
+                </div>
+
+                <div className="coin-pip-row bl-tabular">
+                  <button
+                    type="button"
+                    className={`coin-pip-btn ${hud.coinCharges > 0 ? 'has-coin' : ''}`}
+                    onClick={onTossCoin}
+                    title={`按 [${kCoin}] 抛金币（击中锁头瞬填）`}
+                  >
+                    <span>🪙 {kCoin}</span>
+                    <span className="coin-pips" aria-label={`金币充能 ${hud.coinCharges} / ${hud.coinMaxCharges}`}>
+                      {Array.from({ length: hud.coinMaxCharges }, (_, idx) => (
+                        <span
+                          key={idx}
+                          className={`coin-pip ${idx < hud.coinCharges ? 'is-filled' : ''}`}
+                        />
+                      ))}
+                    </span>
+                  </button>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {hud.mountainStacks > 0 && <span className="mountain-stack-pill">⛰×{hud.mountainStacks}</span>}
+                    {hud.bulletTimeMode && (
+                      <span className={`bullettime-hud-pill ${hud.worldTimeScale < 0.45 ? 'is-slow' : ''}`}>⏱</span>
+                    )}
+                    {hud.rhythmMode && (
+                      <span className="beat-streak-pill">🎵{hud.beatStreak > 0 ? `×${hud.beatStreak}` : ''}</span>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
             </div>
 
-            <div className="coin-pip-row bl-tabular">
-              <button
-                type="button"
-                className={`coin-pip-btn ${hud.coinCharges > 0 ? 'has-coin' : ''}`}
-                onClick={onTossCoin}
-                title={`按 [${kCoin}] 抛金币（击中锁头瞬填）`}
+            {!pointerUnlocked && hud.comicCallout && (
+              <div
+                key={`${hud.comicCallout.speaker}-${hud.comicCallout.text}`}
+                className="radio-callout-pill"
+                style={{ '--callout-color': hud.comicCallout.accentHex } as CSSProperties}
+                role="status"
+                aria-live="polite"
               >
-                <span>🪙 {kCoin}</span>
-                <span className="coin-pips" aria-label={`金币充能 ${hud.coinCharges} / ${hud.coinMaxCharges}`}>
-                  {Array.from({ length: hud.coinMaxCharges }, (_, idx) => (
-                    <span
-                      key={idx}
-                      className={`coin-pip ${idx < hud.coinCharges ? 'is-filled' : ''}`}
-                    />
-                  ))}
-                </span>
-              </button>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                {hud.mountainStacks > 0 && <span className="mountain-stack-pill">⛰×{hud.mountainStacks}</span>}
-                {hud.bulletTimeMode && (
-                  <span className={`bullettime-hud-pill ${hud.worldTimeScale < 0.45 ? 'is-slow' : ''}`}>⏱</span>
-                )}
-                {hud.rhythmMode && (
-                  <span className="beat-streak-pill">🎵{hud.beatStreak > 0 ? `×${hud.beatStreak}` : ''}</span>
-                )}
+                <div className="radio-callout-head">
+                  <span className="radio-callout-badge">📡 {hud.comicCallout.speaker}</span>
+                  <span className="radio-callout-live" aria-hidden="true">COMMS</span>
+                </div>
+                <div className="radio-callout-text">
+                  {/^[“「⚠]/.test(hud.comicCallout.text)
+                    ? hud.comicCallout.text
+                    : `「${hud.comicCallout.text}」`}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Top-Center: Unified Single-Row Objective Capsule + Transient Alerts + Boss Bar */}
@@ -782,66 +918,105 @@ export const FpsHud = memo(function FpsHud({
             <div className="ammo-capsule bl-tabular">
               <div className="slot-dots-row">
                 <div className="slot-dots-group" role="group" aria-label="快捷切换槽位">
-                  {[0, 1].map((idx) => {
-                    const w = hud.weapons[idx];
-                    if (!w) return null;
-                    const active = !hud.isKnifeActive && idx === hud.activeSlot;
-                    const rar = RARITY_TABLE[w.rarity];
-                    const col = theme === 'light' ? rar.lightHex : rar.hex;
-                    return (
+                  {isJiahao ? (
+                    <>
+                      {hud.weapons[0] && (
+                        <button
+                          key={hud.weapons[0].id}
+                          type="button"
+                          className={`slot-dot-btn is-awm-slot ${!hud.isKnifeActive && hud.activeSlot === 0 ? 'is-active' : ''}`}
+                          style={{ '--dot-color': '#22E58A' } as CSSProperties}
+                          onClick={() => onSelectSlot(0)}
+                          aria-label="专属主武器 1 AWM"
+                        >
+                          <span className="slot-dot-pip" />
+                          {!touchActive && <span>{slotLabels[0]}</span>}
+                          <span className="slot-role-tag is-awm">AWM</span>
+                        </button>
+                      )}
                       <button
-                        key={w.id}
                         type="button"
-                        className={`slot-dot-btn ${active ? 'is-active' : ''}`}
-                        style={{ '--dot-color': col } as CSSProperties}
-                        onClick={() => onSelectSlot(idx)}
-                        aria-label={`主武器 ${idx + 1}`}
+                        className={`slot-dot-btn is-knife-slot ${hud.isKnifeActive ? 'is-active' : ''}`}
+                        style={{ '--dot-color': knifeCol } as CSSProperties}
+                        onClick={() => {
+                          if (hud.isKnifeActive) {
+                            onInspect?.();
+                          } else {
+                            onSelectSlot(3);
+                          }
+                        }}
+                        title={hud.isKnifeActive ? '再次点击触发连招检视（仅弹反子弹，不伤敌）' : '切换 3 号近战刀（仅弹反子弹）'}
+                        aria-label="近战刀槽 3（仅弹反）"
                       >
                         <span className="slot-dot-pip" />
-                        <span>{slotLabels[idx]}</span>
-                        <span className="slot-role-tag">主</span>
+                        {!touchActive && <span>{slotLabels[2]}</span>}
+                        <span className="slot-role-tag is-knife">{touchActive ? '刀·弹反' : '刀 · 仅弹反'}</span>
                       </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    className={`slot-dot-btn is-knife-slot ${hud.isKnifeActive ? 'is-active' : ''}`}
-                    style={{ '--dot-color': knifeCol } as CSSProperties}
-                    onClick={() => {
-                      if (hud.isKnifeActive) {
-                        onInspect?.();
-                      } else {
-                        onSelectSlot(3);
-                      }
-                    }}
-                    title={hud.isKnifeActive ? '再次点击触发连招检视' : '切换 3 号近战刀'}
-                    aria-label="近战刀槽 3"
-                  >
-                    <span className="slot-dot-pip" />
-                    {!touchActive && <span>{slotLabels[2]}</span>}
-                    <span className="slot-role-tag is-knife">刀</span>
-                  </button>
-                  {(() => {
-                    const sidearm = hud.weapons[2];
-                    if (!sidearm) return null;
-                    const active = !hud.isKnifeActive && hud.activeSlot === 2;
-                    const rar = RARITY_TABLE[sidearm.rarity];
-                    const col = theme === 'light' ? rar.lightHex : rar.hex;
-                    return (
+                    </>
+                  ) : (
+                    <>
+                      {[0, 1].map((idx) => {
+                        const w = hud.weapons[idx];
+                        if (!w) return null;
+                        const active = !hud.isKnifeActive && idx === hud.activeSlot;
+                        const rar = RARITY_TABLE[w.rarity];
+                        const col = theme === 'light' ? rar.lightHex : rar.hex;
+                        return (
+                          <button
+                            key={w.id}
+                            type="button"
+                            className={`slot-dot-btn ${active ? 'is-active' : ''}`}
+                            style={{ '--dot-color': col } as CSSProperties}
+                            onClick={() => onSelectSlot(idx)}
+                            aria-label={`主武器 ${idx + 1}`}
+                          >
+                            <span className="slot-dot-pip" />
+                            <span>{slotLabels[idx]}</span>
+                            <span className="slot-role-tag">主</span>
+                          </button>
+                        );
+                      })}
                       <button
-                        key={sidearm.id}
                         type="button"
-                        className={`slot-dot-btn is-sidearm-slot ${active ? 'is-active' : ''}`}
-                        style={{ '--dot-color': col } as CSSProperties}
-                        onClick={() => onSelectSlot(2)}
-                        aria-label="副武器槽 4"
+                        className={`slot-dot-btn is-knife-slot ${hud.isKnifeActive ? 'is-active' : ''}`}
+                        style={{ '--dot-color': knifeCol } as CSSProperties}
+                        onClick={() => {
+                          if (hud.isKnifeActive) {
+                            onInspect?.();
+                          } else {
+                            onSelectSlot(3);
+                          }
+                        }}
+                        title={hud.isKnifeActive ? '再次点击触发连招检视' : '切换 3 号近战刀'}
+                        aria-label="近战刀槽 3"
                       >
                         <span className="slot-dot-pip" />
-                        <span>{slotLabels[3]}</span>
-                        <span className="slot-role-tag is-sidearm">副</span>
+                        {!touchActive && <span>{slotLabels[2]}</span>}
+                        <span className="slot-role-tag is-knife">刀</span>
                       </button>
-                    );
-                  })()}
+                      {(() => {
+                        const sidearm = hud.weapons[2];
+                        if (!sidearm) return null;
+                        const active = !hud.isKnifeActive && hud.activeSlot === 2;
+                        const rar = RARITY_TABLE[sidearm.rarity];
+                        const col = theme === 'light' ? rar.lightHex : rar.hex;
+                        return (
+                          <button
+                            key={sidearm.id}
+                            type="button"
+                            className={`slot-dot-btn is-sidearm-slot ${active ? 'is-active' : ''}`}
+                            style={{ '--dot-color': col } as CSSProperties}
+                            onClick={() => onSelectSlot(2)}
+                            aria-label="副武器槽 4"
+                          >
+                            <span className="slot-dot-pip" />
+                            <span>{slotLabels[3]}</span>
+                            <span className="slot-role-tag is-sidearm">副</span>
+                          </button>
+                        );
+                      })()}
+                    </>
+                  )}
                 </div>
 
                 {hud.gameMode !== 'speedrun' && (
@@ -863,12 +1038,20 @@ export const FpsHud = memo(function FpsHud({
                   aria-hidden="true"
                 />
                 {hud.isKnifeActive ? (
-                  <span
-                    className="ammo-big-num"
-                    style={{ color: touchActive ? knifeCol : knifeMeta.accentHex }}
-                  >
-                    近战
-                  </span>
+                  <div className="ammo-awm-readout">
+                    <span
+                      className="ammo-big-num"
+                      style={{ color: touchActive ? knifeCol : knifeMeta.accentHex }}
+                    >
+                      近战
+                    </span>
+                    {isJiahao && <span className="ammo-awm-tag is-parry">仅弹反</span>}
+                  </div>
+                ) : isAwmHeld ? (
+                  <div className="ammo-awm-readout">
+                    <span className="ammo-big-num is-awm">∞</span>
+                    <span className="ammo-awm-tag">拉栓 AWM</span>
+                  </div>
                 ) : hud.reloading ? (
                   <span className="ammo-big-num is-reload">
                     换弹 {hud.reloadPct}%
@@ -895,6 +1078,18 @@ export const FpsHud = memo(function FpsHud({
                   </div>
                 )}
               </div>
+
+              {!hud.isKnifeActive && isAwmHeld && hud.awmBoltPct > 0 && (
+                <div className="awm-bolt-bar" role="status" aria-label="拉栓中">
+                  <span className="awm-bolt-label">拉栓中…</span>
+                  <div className="awm-bolt-track">
+                    <div
+                      className="awm-bolt-fill"
+                      style={{ width: `${Math.max(0, Math.min(100, Math.round(hud.awmBoltPct * 100)))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

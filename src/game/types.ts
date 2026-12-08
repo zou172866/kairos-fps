@@ -1313,6 +1313,12 @@ export interface ViewModelAnimState {
   knifeDrawProgress: number;
   inspectChainCount: number;
   inspectIsSidearm: boolean;
+  /** 0..1 while gun smoothly tucks downward during rapid 3-1 quick-switch grace window */
+  quickSwitchTuck: number;
+  /** 0..1 snappy CS/Valorant gun-twitch & bolt-rack rebound after rapid 3-1 switch */
+  weaponTwitchProgress: number;
+  /** 0..1 smooth one-way upward gun pullout curve on normal weapon switch */
+  weaponDrawProgress: number;
 }
 
 export interface RenderFrameState {

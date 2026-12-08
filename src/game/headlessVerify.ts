@@ -5115,21 +5115,32 @@ export function runHeadlessVerification(): VerificationReport {
     loadEng.enemies = [loadEng.spawnEnemy('raider', [0, 4.5, -75])];
     verifySlotMapping(loadEng, 'Speedrun');
 
-    // 45d. Immediate Knife Draw flourish (swapTimer === 0, knifeDrawProgress > 0) & ZERO-delay melee cancel!
+    // 45d. Immediate Knife Draw (0ms attack delay even during 65ms holster tuck!) & ZERO-delay melee cancel!
     loadEng.setGameMode('arena');
     loadEng.setStartArena('plaza');
     loadEng.startNewRun('vex');
     loadEng.enemies = [loadEng.spawnEnemy('raider', [24, 0, -24])];
     loadEng.spawnQueue = [];
-    const loadPriv = loadEng as unknown as { swapTimer: number };
+    const loadPriv = loadEng as unknown as { swapTimer: number; quickSwitchStreak: number };
     loadEng.pressSlotKey('slot3');
-    const rsAfterDraw = loadEng.getRenderState();
+    const rsGrace = loadEng.getRenderState();
     assert(
       loadEng.isKnifeActive() &&
         loadPriv.swapTimer === 0 &&
+        !rsGrace.isKnifeActive &&
+        rsGrace.viewModel.quickSwitchTuck > 0,
+      `Knife holster tuck grace failed: logicKnife=${loadEng.isKnifeActive()}, renderKnife=${rsGrace.isKnifeActive}, tuck=${rsGrace.viewModel.quickSwitchTuck}`
+    );
+    // Step 80ms across real 20ms frames (past 65ms grace) -> seamless transition into full silky knife draw flourish
+    for (let i = 0; i < 4; i++) loadEng.step(0.02);
+    const rsAfterDraw = loadEng.getRenderState();
+    assert(
+      loadEng.isKnifeActive() &&
+        rsAfterDraw.isKnifeActive &&
+        loadPriv.swapTimer === 0 &&
         rsAfterDraw.viewModel.knifeDrawProgress > 0 &&
         rsAfterDraw.viewModel.knifeDrawProgress <= 1,
-      `Knife draw flourish failed: knife=${loadEng.isKnifeActive()}, swapTimer=${loadPriv.swapTimer}, drawProg=${rsAfterDraw.viewModel.knifeDrawProgress}`
+      `Knife draw flourish failed: knife=${loadEng.isKnifeActive()}, renderKnife=${rsAfterDraw.isKnifeActive}, swapTimer=${loadPriv.swapTimer}, drawProg=${rsAfterDraw.viewModel.knifeDrawProgress}`
     );
     // Immediate melee attack cancels draw flourish with zero delay!
     assert(loadEng.triggerMeleeAttack(false), 'Immediate melee attack during knife draw flourish was blocked');
@@ -5193,9 +5204,94 @@ export function runHeadlessVerification(): VerificationReport {
     );
     loadEng.setTouchAds(false);
 
-    // Ensure all 6 knife draw/inspect audio calls are headless safe
+    // 45f. V11.5.1 CS/Valorant Rapid 3-1 Quick-Switch Gun-Twitch (no knife strobe during spam, instant gun snap, seamless knife on hold!)
+    loadEng.pressSlotKey('slot1');
+    for (let i = 0; i < 6; i++) loadEng.step(0.05);
+    assert(loadEng.activeSlot === 0, '45f setup failed: slot1 not active');
+    // Tap 3 -> 30ms -> Tap 1: zero knife flash, immediate activeSlot=0 gun twitch!
+    loadEng.pressSlotKey('slot3');
+    loadEng.step(0.03);
+    let rsQs = loadEng.getRenderState();
+    assert(
+      !rsQs.isKnifeActive && rsQs.viewModel.quickSwitchTuck > 0,
+      `45f tap1 tuck flashed knife prematurely: renderKnife=${rsQs.isKnifeActive}, tuck=${rsQs.viewModel.quickSwitchTuck}`
+    );
+    loadEng.pressSlotKey('slot1');
+    rsQs = loadEng.getRenderState();
+    assert(
+      loadEng.activeSlot === 0 &&
+        !rsQs.isKnifeActive &&
+        rsQs.viewModel.weaponTwitchProgress > 0 &&
+        loadPriv.quickSwitchStreak >= 1 &&
+        loadPriv.swapTimer <= 0.09,
+      `45f rapid 3-1 gun-twitch failed: slot=${loadEng.activeSlot}, twitch=${rsQs.viewModel.weaponTwitchProgress}, streak=${loadPriv.quickSwitchStreak}`
+    );
+    // Second rapid 3-1 at 90ms rhythm (3 × 30ms frames, inside extended 135ms streak grace): still pure gun-twitch, zero knife strobe!
+    loadEng.step(0.04);
+    loadEng.pressSlotKey('slot3');
+    for (let i = 0; i < 3; i++) loadEng.step(0.03);
+    rsQs = loadEng.getRenderState();
+    assert(
+      !rsQs.isKnifeActive && rsQs.viewModel.quickSwitchTuck > 0,
+      `45f streak 3-1 at 90ms flashed knife: renderKnife=${rsQs.isKnifeActive}, tuck=${rsQs.viewModel.quickSwitchTuck}`
+    );
+    loadEng.pressSlotKey('slot1');
+    rsQs = loadEng.getRenderState();
+    assert(
+      loadEng.activeSlot === 0 && rsQs.viewModel.weaponTwitchProgress > 0 && loadPriv.quickSwitchStreak >= 2,
+      `45f second 3-1 twitch failed: twitch=${rsQs.viewModel.weaponTwitchProgress}, streak=${loadPriv.quickSwitchStreak}`
+    );
+    // Now press 3 and hold past 135ms -> seamlessly pulls out full silky knife flourish (and melee works even during grace!)
+    loadEng.pressSlotKey('slot3');
+    assert(loadEng.triggerMeleeAttack(false), '45f zero-delay melee during holster grace was blocked');
+    for (let i = 0; i < 12; i++) loadEng.step(0.05);
+    loadEng.pressSlotKey('slot1');
+    for (let i = 0; i < 6; i++) loadEng.step(0.05);
+    loadEng.pressSlotKey('slot3');
+    for (let i = 0; i < 4; i++) loadEng.step(0.04);
+    rsQs = loadEng.getRenderState();
+    assert(
+      rsQs.isKnifeActive && rsQs.viewModel.knifeDrawProgress > 0,
+      `45f holding slot3 past grace did not flow into knife draw flourish: renderKnife=${rsQs.isKnifeActive}, drawProg=${rsQs.viewModel.knifeDrawProgress}`
+    );
+    // Pausing mid-holster-grace cleanly clears transient tuck so Knife renders cleanly behind Pause
+    loadEng.pressSlotKey('slot1');
+    for (let i = 0; i < 6; i++) loadEng.step(0.05);
+    loadEng.pressSlotKey('slot3');
+    loadEng.step(0.02);
+    loadEng.setPaused(true);
+    rsQs = loadEng.getRenderState();
+    assert(
+      rsQs.phase === 'paused' &&
+        rsQs.isKnifeActive &&
+        rsQs.viewModel.quickSwitchTuck === 0 &&
+        rsQs.viewModel.knifeDrawProgress === 0,
+      `45f pause mid-holster-grace left stale tuck: renderKnife=${rsQs.isKnifeActive}, tuck=${rsQs.viewModel.quickSwitchTuck}`
+    );
+    loadEng.setPaused(false);
+
+    // Speedrun discard right after 3-1 quick-twitch clears stale weaponTwitchTimer cleanly
+    loadEng.setSpeedrunCourse('speedrun-1');
+    loadEng.startNewRun('rift');
+    loadEng.pressSlotKey('slot3');
+    loadEng.step(0.02);
+    loadEng.pressSlotKey('slot1');
+    assert(loadEng.getRenderState().viewModel.weaponTwitchProgress > 0, '45f speedrun 3-1 setup failed');
+    assert(loadEng.triggerDiscardSkill(), '45f speedrun discard failed');
+    rsQs = loadEng.getRenderState();
+    assert(
+      rsQs.viewModel.weaponTwitchProgress === 0 && rsQs.viewModel.quickSwitchTuck === 0,
+      `45f speedrun discard leaked stale twitch=${rsQs.viewModel.weaponTwitchProgress}`
+    );
+
+    // Ensure all 6 knife draw/inspect & quick-switch audio calls are headless safe
     const sfx45 = new FpsSoundSynth();
     sfx45.playShoot('sidearm', 'shock');
+    sfx45.playSwap(false);
+    sfx45.playSwap(true);
+    sfx45.playQuickSwitchTick(false, 'tuck', 1);
+    sfx45.playQuickSwitchTick(false, 'snap', 2);
+    sfx45.playQuickSwitchTick(true, 'snap', 3);
     for (const kId of expectedKnifeIds) {
       sfx45.playKnifeDraw(kId);
       sfx45.playInspect(true, kId, false, 1);
@@ -5203,7 +5299,7 @@ export function runHeadlessVerification(): VerificationReport {
     sfx45.playInspect(false, undefined, true, 1);
 
     setActiveArena('plaza');
-    passed.push('45. V11.5 Loadout 1/2-Knife-Sidearm, 6 Knife Skins & Chain-Inspect Verification');
+    passed.push('45. V11.5 Loadout 1/2-Knife-Sidearm, 6 Knife Skins, 3-1 Quick-Twitch & Chain-Inspect Verification');
   }
 
   return { passed };

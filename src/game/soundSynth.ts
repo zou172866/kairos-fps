@@ -827,21 +827,99 @@ export class FpsSoundSynth {
     osc.stop(now + 0.1);
   }
 
-  public playSwap(): void {
+  /** Crisp tactile weapon pullout & bolt-settle foley (zero raw square waves) */
+  public playSwap(isSidearm = false): void {
     const audio = this.ensure();
     if (!audio) return;
     const { ctx, out } = audio;
     const now = ctx.currentTime;
+
+    // Soft holster-cloth brush
+    if (this.noiseBuf) {
+      const brush = ctx.createBufferSource();
+      brush.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isSidearm ? 1680 : 1120, now);
+      bp.frequency.exponentialRampToValueAtTime(isSidearm ? 2600 : 1850, now + 0.065);
+      bp.Q.setValueAtTime(1.8, now);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.001, now);
+      bg.gain.linearRampToValueAtTime(0.055, now + 0.01);
+      bg.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+      brush.connect(bp).connect(bg).connect(out);
+      brush.start(now);
+      brush.stop(now + 0.085);
+    }
+
+    // Two-stage mechanical receiver seat + crisp latch clack
+    const cues = isSidearm
+      ? [
+          { t: 0.0, f0: 980, f1: 1520, dur: 0.032, amp: 0.048, type: 'triangle' as const },
+          { t: 0.048, f0: 2180, f1: 1460, dur: 0.04, amp: 0.058, type: 'sine' as const },
+        ]
+      : [
+          { t: 0.0, f0: 620, f1: 980, dur: 0.042, amp: 0.052, type: 'triangle' as const },
+          { t: 0.062, f0: 1620, f1: 1080, dur: 0.048, amp: 0.062, type: 'triangle' as const },
+        ];
+    for (const c of cues) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const t0 = now + c.t;
+      osc.type = c.type;
+      osc.frequency.setValueAtTime(this.clampHz(c.f0), t0);
+      osc.frequency.exponentialRampToValueAtTime(this.clampHz(c.f1), t0 + c.dur);
+      g.gain.setValueAtTime(0.0008, t0);
+      g.gain.linearRampToValueAtTime(c.amp, t0 + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + c.dur + 0.01);
+      osc.connect(g).connect(out);
+      osc.start(t0);
+      osc.stop(t0 + c.dur + 0.018);
+    }
+  }
+
+  /** V11.5.1 CS/Valorant rapid 3-1 quick-switch dry bolt/receiver tick-clack (non-fatiguing on rapid spam) */
+  public playQuickSwitchTick(
+    isSidearm = false,
+    phase: 'tuck' | 'snap' = 'snap',
+    streak = 0
+  ): void {
+    const audio = this.ensure();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+    const lift = 1 + Math.min(streak, 6) * 0.025;
+
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(860, now + 0.055);
-    g.gain.setValueAtTime(0.055, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.type = phase === 'snap' ? 'triangle' : 'sine';
+    const base0 = phase === 'snap' ? (isSidearm ? 2350 : 1780) : isSidearm ? 1320 : 960;
+    const base1 = phase === 'snap' ? (isSidearm ? 1560 : 1140) : isSidearm ? 880 : 620;
+    const dur = phase === 'snap' ? 0.036 : 0.024;
+    const amp = phase === 'snap' ? 0.062 : 0.036;
+    osc.frequency.setValueAtTime(this.clampHz(base0 * lift), now);
+    osc.frequency.exponentialRampToValueAtTime(this.clampHz(base1 * lift), now + dur);
+    g.gain.setValueAtTime(0.0008, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur + 0.008);
     osc.connect(g).connect(out);
     osc.start(now);
-    osc.stop(now + 0.07);
+    osc.stop(now + dur + 0.014);
+
+    if (phase === 'snap' && this.noiseBuf) {
+      const click = ctx.createBufferSource();
+      click.buffer = this.noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(this.clampHz((isSidearm ? 3400 : 2700) * lift), now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.055, now + 0.002);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + 0.018);
+      click.connect(hp).connect(ng).connect(out);
+      click.start(now);
+      click.stop(now + 0.024);
+    }
   }
 
   public playReload(): void {

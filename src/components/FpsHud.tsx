@@ -19,6 +19,7 @@ interface FpsHudProps {
   theme: ThemeMode;
   touchActive?: boolean;
   onSelectSlot: (idx: number) => void;
+  onInspect?: () => void;
   onOpenInventory: () => void;
   onTriggerNova: () => void;
   onTriggerGrenade: () => void;
@@ -36,6 +37,7 @@ export function FpsHud({
   theme,
   touchActive = false,
   onSelectSlot,
+  onInspect,
   onOpenInventory,
   onTriggerNova,
   onTriggerGrenade,
@@ -68,6 +70,7 @@ export function FpsHud({
   const kGrapple = formatKeyCode(kb.grapple);
   const kCoin = formatKeyCode(kb.tossCoin);
   const kInv = formatKeyCode(kb.inventory);
+  const kInspect = formatKeyCode(kb.inspect);
   const slotLabels = [
     formatKeyCode(kb.slot1),
     formatKeyCode(kb.slot2),
@@ -181,6 +184,37 @@ export function FpsHud({
           </div>
         </div>
       </button>
+    );
+  };
+
+  const renderInspectBanner = () => {
+    const info = hud.inspectBanner;
+    if (!info || hud.ffylActive) return null;
+    const chain = info.chainCount ?? 0;
+    return (
+      <div
+        className="inspect-banner bl-tabular"
+        style={{ '--inspect-color': info.color } as CSSProperties}
+        role="status"
+      >
+        <div className="inspect-banner-head">
+          <span className="inspect-banner-title" style={{ color: info.color }}>
+            ✨ {info.title}
+          </span>
+          {chain > 0 && (
+            <span className="inspect-chain-pill">连招 ×{chain + 1}</span>
+          )}
+        </div>
+        <div className="inspect-banner-sub">
+          <span>{info.subtitle}</span>
+          <span className="inspect-hint">
+            {touchActive
+              ? '· 点 ✨检视 续接花式'
+              : `· 再按 [${kInspect}]${hud.isKnifeActive ? ` / [${slotLabels[2]}]` : ''} 续接花式`}
+          </span>
+        </div>
+        {info.redText && <div className="inspect-banner-red">{info.redText}</div>}
+      </div>
     );
   };
 
@@ -662,6 +696,7 @@ export function FpsHud({
         {/* BOTTOM MINIMALIST ROW: Centered Transient Prompt + Bottom-Right Slot & Ammo Capsule ONLY */}
         <div className="hud-bottom-minimal">
           <div className="hud-bottom-prompts">
+            {renderInspectBanner()}
             {renderMinimalLootPill()}
             {renderTerminalPrompt()}
           </div>
@@ -727,7 +762,9 @@ export function FpsHud({
             <div className="ammo-capsule bl-tabular">
               <div className="slot-dots-row">
                 <div className="slot-dots-group" role="group" aria-label="快捷切换槽位">
-                  {hud.weapons.map((w, idx) => {
+                  {[0, 1].map((idx) => {
+                    const w = hud.weapons[idx];
+                    if (!w) return null;
                     const active = !hud.isKnifeActive && idx === hud.activeSlot;
                     const rar = RARITY_TABLE[w.rarity];
                     const col = theme === 'light' ? rar.lightHex : rar.hex;
@@ -738,23 +775,53 @@ export function FpsHud({
                         className={`slot-dot-btn ${active ? 'is-active' : ''}`}
                         style={{ '--dot-color': col } as CSSProperties}
                         onClick={() => onSelectSlot(idx)}
-                        aria-label={`武器槽 ${idx + 1}`}
+                        aria-label={`主武器 ${idx + 1}`}
                       >
                         <span className="slot-dot-pip" />
                         <span>{slotLabels[idx]}</span>
+                        <span className="slot-role-tag">主</span>
                       </button>
                     );
                   })}
                   <button
                     type="button"
-                    className={`slot-dot-btn ${hud.isKnifeActive ? 'is-active' : ''}`}
+                    className={`slot-dot-btn is-knife-slot ${hud.isKnifeActive ? 'is-active' : ''}`}
                     style={{ '--dot-color': knifeCol } as CSSProperties}
-                    onClick={() => onSelectSlot(3)}
-                    aria-label="近战刀槽 4"
+                    onClick={() => {
+                      if (hud.isKnifeActive) {
+                        onInspect?.();
+                      } else {
+                        onSelectSlot(3);
+                      }
+                    }}
+                    title={hud.isKnifeActive ? '再次点击触发连招检视' : '切换 3 号近战刀'}
+                    aria-label="近战刀槽 3"
                   >
                     <span className="slot-dot-pip" />
-                    <span>{touchActive ? '刀' : slotLabels[3]}</span>
+                    {!touchActive && <span>{slotLabels[2]}</span>}
+                    <span className="slot-role-tag is-knife">刀</span>
                   </button>
+                  {(() => {
+                    const sidearm = hud.weapons[2];
+                    if (!sidearm) return null;
+                    const active = !hud.isKnifeActive && hud.activeSlot === 2;
+                    const rar = RARITY_TABLE[sidearm.rarity];
+                    const col = theme === 'light' ? rar.lightHex : rar.hex;
+                    return (
+                      <button
+                        key={sidearm.id}
+                        type="button"
+                        className={`slot-dot-btn is-sidearm-slot ${active ? 'is-active' : ''}`}
+                        style={{ '--dot-color': col } as CSSProperties}
+                        onClick={() => onSelectSlot(2)}
+                        aria-label="副武器槽 4"
+                      >
+                        <span className="slot-dot-pip" />
+                        <span>{slotLabels[3]}</span>
+                        <span className="slot-role-tag is-sidearm">副</span>
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 {hud.gameMode !== 'speedrun' && (

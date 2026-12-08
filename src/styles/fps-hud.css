@@ -1189,11 +1189,11 @@
 
 .knife-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-@media (max-width: 780px) {
+@media (max-width: 640px) {
   .knife-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1228,8 +1228,14 @@
 
 .knife-pill-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .knife-pill-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .knife-pill {
@@ -4545,15 +4551,19 @@
     gap: 5px;
   }
   .touch-tactical-strip {
-    top: calc(max(6px, env(safe-area-inset-top)) + 78px);
+    top: calc(max(6px, env(safe-area-inset-top)) + 72px);
     right: max(10px, env(safe-area-inset-right));
     display: grid;
-    grid-template-columns: repeat(2, 42px);
-    gap: 5px;
+    grid-template-columns: repeat(2, 38px);
+    gap: 4px;
   }
   .touch-btn.is-tac {
-    width: 42px;
-    height: 42px;
+    width: 38px;
+    height: 38px;
+  }
+  .touch-interact-pill {
+    padding: 5px 12px;
+    font-size: 12px;
   }
   .touch-action-cluster {
     right: max(12px, env(safe-area-inset-right));
@@ -4757,16 +4767,179 @@
 
 .bl-scope[data-bl-rotate="cw"] .touch-tactical-strip,
 .bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .touch-tactical-strip {
-  top: calc(max(6px, var(--safe-top)) + 78px);
+  top: calc(max(6px, var(--safe-top)) + 72px);
   right: max(10px, var(--safe-right));
   display: grid;
-  grid-template-columns: repeat(2, 42px);
-  gap: 5px;
+  grid-template-columns: repeat(2, 38px);
+  gap: 4px;
 }
 
 .bl-scope[data-bl-rotate="cw"] .touch-btn.is-tac {
-  width: 42px;
-  height: 42px;
+  width: 38px;
+  height: 38px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-interact-pill {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+.bl-scope[data-bl-rotate="cw"] .knife-grid,
+.bl-scope[data-bl-rotate="cw"] .knife-pill-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* ----------------------------------------------------------------------------
+   V11.5 Loadout Slot Role Micro-Tags (1/2主 3刀 4副), Inspect Chain Banner & Mobile Inspect
+   ---------------------------------------------------------------------------- */
+.slot-role-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.35;
+  color: var(--bl-text-muted);
+  background: color-mix(in srgb, var(--bl-border) 28%, transparent);
+  border-radius: 2px;
+}
+
+.slot-dot-btn.is-active .slot-role-tag {
+  color: var(--bl-text);
+  background: color-mix(in srgb, var(--dot-color, var(--bl-accent)) 24%, transparent);
+}
+
+.slot-role-tag.is-knife {
+  color: var(--bl-accent);
+  background: color-mix(in srgb, var(--bl-accent) 16%, transparent);
+}
+
+.bl-scope[data-bl-mode="light"] .slot-role-tag.is-knife {
+  color: var(--bl-warn-text);
+}
+
+.slot-role-tag.is-sidearm {
+  color: var(--bl-echo);
+  background: color-mix(in srgb, var(--bl-echo) 16%, transparent);
+}
+
+.bl-scope[data-bl-touch="on"] .slot-dot-btn {
+  gap: 3px;
+  padding: 3px 6px;
+}
+
+.inspect-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 12px;
+  background: color-mix(in srgb, var(--bl-panel) 92%, transparent);
+  border: 2px solid var(--bl-ink);
+  border-left: 5px solid var(--inspect-color, var(--bl-accent));
+  box-shadow: 3px 3px 0 var(--bl-shadow-color);
+  max-width: min(460px, 92%);
+  pointer-events: none;
+}
+
+.bl-scope[data-bl-mode="light"] .inspect-banner {
+  background: #181E2A;
+  color: #E8EEF5;
+}
+
+.inspect-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.inspect-banner-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.inspect-chain-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  background: var(--bl-accent);
+  color: #10131A;
+  border: 1.5px solid var(--bl-ink);
+  box-shadow: 1.5px 1.5px 0 rgba(5, 6, 9, 0.7);
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.45;
+}
+
+.inspect-banner-sub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bl-text-sec);
+  text-align: center;
+}
+
+.bl-scope[data-bl-mode="light"] .inspect-banner-sub {
+  color: #C7D4E5;
+}
+
+.inspect-hint {
+  color: var(--bl-echo);
+  font-weight: 900;
+}
+
+.inspect-banner-red {
+  font-size: 10.5px;
+  font-style: italic;
+  font-weight: 700;
+  color: var(--bl-red-text);
+  text-align: center;
+}
+
+.touch-btn.is-inspect {
+  width: 44px;
+  height: 30px;
+  border-radius: 8px;
+  border-color: rgba(255, 185, 0, 0.65);
+  background: rgba(18, 23, 34, 0.78);
+}
+
+.touch-btn.is-inspect.is-chaining {
+  border-color: #FFB900;
+  background: rgba(255, 185, 0, 0.24);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 185, 0, 0.75),
+    0 0 10px rgba(255, 185, 0, 0.45);
+}
+
+.touch-inspect-label {
+  font-size: 10px;
+  font-weight: 900;
+  color: #FFE066;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+@media (max-height: 520px) {
+  .touch-btn.is-inspect {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 24px;
+  }
+}
+
+.bl-scope[data-bl-rotate="cw"] .touch-btn.is-inspect {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 24px;
 }
 
 .bl-scope[data-bl-rotate="cw"] .touch-action-cluster,

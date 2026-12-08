@@ -75,6 +75,11 @@ export function InventoryModal({
     formatKeyCode(kb.slot3),
     formatKeyCode(kb.slot4),
   ];
+  const getGunSlotLabel = (idx: number) => {
+    if (idx === 0) return { badge: `1 号主武器 [${slotLabels[0]}]`, short: '1 号主武器' };
+    if (idx === 1) return { badge: `2 号主武器 [${slotLabels[1]}]`, short: '2 号主武器' };
+    return { badge: `4 号副武器 [${slotLabels[3]}]`, short: '4 号副武器' };
+  };
   const hunterDef = HUNTER_CLASSES.find((h) => h.id === hud.hunterId) ?? HUNTER_CLASSES[0];
   const compareSlot = hud.isKnifeActive ? hud.lastGunSlot : hud.activeSlot;
   const compareWeapon = hud.weapons[compareSlot] ?? hud.weapons[0] ?? null;
@@ -350,21 +355,24 @@ export function InventoryModal({
             />
 
             <div className="inv-layout modal-scroll-body">
-              {/* LEFT COLUMN: Equipped Loadout (Slots 1-3 Guns + Slot 4 Melee Knife) */}
+              {/* LEFT COLUMN: Equipped Loadout (1/2 Primary + 3 Melee Knife + 4 Sidearm) */}
               <div className="inv-col">
                 <div className="inv-col-head">
-                  <span>🔫 已装备武器（1–3 号枪械槽 + 4 号近战刀槽）</span>
+                  <span>🔫 已装备武器（1/2 主武器 · 3 近战刀 · 4 副武器）</span>
                   <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>战局已安全暂停</span>
                 </div>
 
                 <div className="inv-list">
-                  {hud.weapons.map((w, idx) => {
+                  {[0, 1].map((idx) => {
+                    const w = hud.weapons[idx];
+                    if (!w) return null;
                     const isHolding = !hud.isKnifeActive && hud.activeSlot === idx;
                     const altElem = w.altElement ? ELEMENT_TABLE[w.altElement] : null;
+                    const slotMeta = getGunSlotLabel(idx);
                     return (
                       <div key={w.id}>
                         {renderWeaponCard(w, {
-                          badgeText: `${idx + 1} 号位 [${slotLabels[idx]}]`,
+                          badgeText: slotMeta.badge,
                           isEquippedActive: isHolding,
                           enchantSlotIdx: idx,
                           actions: (
@@ -377,24 +385,38 @@ export function InventoryModal({
                               >
                                 <span>{isHolding ? '✓ 手持中' : '设为手持'}</span>
                               </button>
-                              <button
-                                type="button"
-                                className="bl-btn is-compact"
-                                disabled={idx === 0}
-                                onClick={() => onSwapSlots(idx, idx - 1)}
-                                title="与上一槽位互换"
-                              >
-                                <span>← 上移</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="bl-btn is-compact"
-                                disabled={idx === hud.weapons.length - 1}
-                                onClick={() => onSwapSlots(idx, idx + 1)}
-                                title="与下一槽位互换"
-                              >
-                                <span>→ 下移</span>
-                              </button>
+                              {idx === 0 && hud.weapons.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact"
+                                  onClick={() => onSwapSlots(0, 1)}
+                                  title="与 2 号主武器互换"
+                                >
+                                  <span>⇄ 换 2 (主)</span>
+                                </button>
+                              )}
+                              {idx === 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="bl-btn is-compact"
+                                    onClick={() => onSwapSlots(1, 0)}
+                                    title="与 1 号主武器互换"
+                                  >
+                                    <span>← 换 1 (主)</span>
+                                  </button>
+                                  {hud.weapons.length > 2 && (
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact"
+                                      onClick={() => onSwapSlots(1, 2)}
+                                      title="与 4 号副武器互换"
+                                    >
+                                      <span>→ 换 4 (副)</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
                               {altElem && (
                                 <button
                                   type="button"
@@ -411,14 +433,14 @@ export function InventoryModal({
                     );
                   })}
 
-                  {/* Slot 4: Dedicated Melee Knife Skin Card */}
+                  {/* Slot 3: Dedicated Melee Knife Skin Card (KNIFE_SLOT = 3) */}
                   <div
                     className={`inv-gun-card ${hud.isKnifeActive ? 'is-equipped-active' : ''}`}
                     style={{ '--gun-color': knifeCol } as CSSProperties}
                   >
                     <div className="inv-gun-head">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span className="inv-slot-badge bl-tabular">4 号近战 [{slotLabels[3]}]</span>
+                        <span className="inv-slot-badge bl-tabular">3 号近战刀 [{slotLabels[2]}]</span>
                         <span className="bl-tag" style={{ borderColor: knifeCol, color: knifeCol, fontSize: 10.5, padding: '1px 6px' }}>
                           {knifeRarity.name}
                         </span>
@@ -465,6 +487,53 @@ export function InventoryModal({
 
                     <div className="bl-red-text">{knifeMeta.flavor}</div>
                   </div>
+
+                  {/* Slot 4: Dedicated Sidearm Card (weapons[2]) */}
+                  {hud.weapons[2] && (() => {
+                    const w = hud.weapons[2];
+                    const idx = 2;
+                    const isHolding = !hud.isKnifeActive && hud.activeSlot === idx;
+                    const altElem = w.altElement ? ELEMENT_TABLE[w.altElement] : null;
+                    const slotMeta = getGunSlotLabel(idx);
+                    return (
+                      <div key={w.id}>
+                        {renderWeaponCard(w, {
+                          badgeText: slotMeta.badge,
+                          isEquippedActive: isHolding,
+                          enchantSlotIdx: idx,
+                          actions: (
+                            <>
+                              <button
+                                type="button"
+                                className={`bl-btn is-compact ${isHolding ? 'is-shield' : 'is-primary'}`}
+                                disabled={isHolding}
+                                onClick={() => onSelectSlot(idx)}
+                              >
+                                <span>{isHolding ? '✓ 手持中' : '设为手持'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="bl-btn is-compact"
+                                onClick={() => onSwapSlots(2, 1)}
+                                title="与 2 号主武器互换"
+                              >
+                                <span>← 换 2 (主)</span>
+                              </button>
+                              {altElem && (
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact is-shield"
+                                  onClick={() => onToggleSlotElement(idx)}
+                                >
+                                  <span>⇄ 切元素 ({altElem.shortName})</span>
+                                </button>
+                              )}
+                            </>
+                          ),
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -509,7 +578,7 @@ export function InventoryModal({
                   <div className="inv-list">
                     {compareWeapon && (
                       <div className="inv-compare-banner">
-                        <span>对比基准（{compareSlot + 1} 号位）：</span>
+                        <span>对比基准（{getGunSlotLabel(compareSlot).short}）：</span>
                         <strong style={{ color: theme === 'light' ? RARITY_TABLE[compareWeapon.rarity].lightHex : RARITY_TABLE[compareWeapon.rarity].hex }}>
                           {compareWeapon.name}
                         </strong>
@@ -548,21 +617,21 @@ export function InventoryModal({
                                   className="bl-btn is-compact is-primary"
                                   onClick={() => onEquipFromBackpack(bIdx, 0)}
                                 >
-                                  <span>装到 1</span>
+                                  <span>装 1 (主)</span>
                                 </button>
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-primary"
                                   onClick={() => onEquipFromBackpack(bIdx, 1)}
                                 >
-                                  <span>装到 2</span>
+                                  <span>装 2 (主)</span>
                                 </button>
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-primary"
                                   onClick={() => onEquipFromBackpack(bIdx, 2)}
                                 >
-                                  <span>装到 3</span>
+                                  <span>装 4 (副)</span>
                                 </button>
                                 <button
                                   type="button"
@@ -591,7 +660,7 @@ export function InventoryModal({
                   <div className="inv-list">
                     {compareWeapon && (
                       <div className="inv-compare-banner">
-                        <span>对比基准（{compareSlot + 1} 号位）：</span>
+                        <span>对比基准（{getGunSlotLabel(compareSlot).short}）：</span>
                         <strong style={{ color: theme === 'light' ? RARITY_TABLE[compareWeapon.rarity].lightHex : RARITY_TABLE[compareWeapon.rarity].hex }}>
                           {compareWeapon.name}
                         </strong>
@@ -629,21 +698,21 @@ export function InventoryModal({
                                   className="bl-btn is-compact is-primary"
                                   onClick={() => onEquipGroundLootDirect(entry.id, 0)}
                                 >
-                                  <span>装到 1</span>
+                                  <span>装 1 (主)</span>
                                 </button>
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-primary"
                                   onClick={() => onEquipGroundLootDirect(entry.id, 1)}
                                 >
-                                  <span>装到 2</span>
+                                  <span>装 2 (主)</span>
                                 </button>
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-primary"
                                   onClick={() => onEquipGroundLootDirect(entry.id, 2)}
                                 >
-                                  <span>装到 3</span>
+                                  <span>装 4 (副)</span>
                                 </button>
                                 <button
                                   type="button"

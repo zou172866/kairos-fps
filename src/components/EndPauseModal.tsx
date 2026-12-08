@@ -784,7 +784,7 @@ export function EndPauseModal({
               {/* In-Run Knife Skin Switcher */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <div style={{ fontSize: 11.5, fontWeight: 900, color: 'var(--bl-text-sec)' }}>
-                  近战刀皮即时切换（[{formatKeyCode(hud.controlPrefs.keybinds.slot4)}] 槽按 [{formatKeyCode(hud.controlPrefs.keybinds.inspect)}] 炫技检视）
+                  近战刀皮即时切换（[{formatKeyCode(hud.controlPrefs.keybinds.slot3)}] 切刀 · [{formatKeyCode(hud.controlPrefs.keybinds.inspect)}] 炫技检视 · 1/2主 3刀 4副）
                 </div>
                 <div className="knife-pill-row">
                   {KNIFE_SKINS.map((k) => {
@@ -861,7 +861,7 @@ export function EndPauseModal({
 
               {isGameOver && (
                 <div className="bl-red-text">
-                  “海伯利安新生命站提示：按 {kCoin} 抛金币锁头折射，4 号刀劈弹反击回满盾，按 {kInv} 打开独立背包给主力枪铭刻 5 种机制附魔，按 {kGrapple} 飞索与 {kGrenade} 手雷掌控全场！”
+                  “海伯利安新生命站提示：按 {kCoin} 抛金币锁头折射，3 号刀劈弹反击回满盾，按 {kInv} 打开独立背包给主力枪铭刻 5 种机制附魔，按 {kGrapple} 飞索与 {kGrenade} 手雷掌控全场！”
                 </div>
               )}
 

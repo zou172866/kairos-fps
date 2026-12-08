@@ -58,10 +58,10 @@ export const KEYBIND_META: readonly KeybindMetaItem[] = [
   { action: 'inspect', label: '枪械 / 刀皮检视', group: 'combat' },
   { action: 'switchElement', label: 'MAL 双元素切换', group: 'combat' },
   { action: 'cycleKnife', label: '快捷轮换刀皮', group: 'combat' },
-  { action: 'slot1', label: '武器槽 1', group: 'combat' },
-  { action: 'slot2', label: '武器槽 2', group: 'combat' },
-  { action: 'slot3', label: '武器槽 3', group: 'combat' },
-  { action: 'slot4', label: '近战刀槽 4', group: 'combat' },
+  { action: 'slot1', label: '主武器 1', group: 'combat' },
+  { action: 'slot2', label: '主武器 2', group: 'combat' },
+  { action: 'slot3', label: '近战刀 3', group: 'combat' },
+  { action: 'slot4', label: '副武器 4', group: 'combat' },
 ];
 
 const ALL_ACTIONS = Object.keys(DEFAULT_KEYBINDS) as KeyAction[];

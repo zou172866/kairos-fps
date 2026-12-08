@@ -209,7 +209,7 @@ const GRAVITY = -24.5;
 const JUMP_SPEED = 9.4;
 const BASE_FOV_DEG = 76;
 const SLIDE_DURATION = 0.48;
-const VALID_KNIFE_SKINS: readonly KnifeSkinId[] = ['butterfly', 'karambit', 'katana', 'phase'];
+const VALID_KNIFE_SKINS: readonly KnifeSkinId[] = ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe'];
 
 type KillSource = 'gun' | 'melee' | 'tediore' | 'grenade' | 'skill' | 'reaction' | 'dot' | 'coin' | 'parry';
 
@@ -430,15 +430,19 @@ export class FpsGameEngine {
   private infinityPhase = 0;
   private fireTimer = 0;
   private swapTimer = 0;
+  private swapDuration = 0.24;
   private pendingSlot: number | null = null;
   public adsAlpha = 0;
   private fovDeg = BASE_FOV_DEG;
 
-  // Inspect, Melee Swing & Maliwan Element Switch Timers
+  // Inspect, Knife Draw Flourish, Melee Swing & Maliwan Element Switch Timers
   private inspectTimer = 0;
   private inspectDuration = 1.6;
   private inspectKind: 'none' | 'weapon' | KnifeSkinId = 'none';
   private inspectBanner: InspectBannerInfo | null = null;
+  private inspectChainCount = 0;
+  private knifeDrawTimer = 0;
+  private knifeDrawDuration = 0.42;
   private meleeCooldown = 0;
   private meleeSwingTimer = 0;
   private meleeSwingDuration = 0.32;
@@ -883,6 +887,8 @@ export class FpsGameEngine {
     this.inspectTimer = 0;
     this.inspectKind = 'none';
     this.inspectBanner = null;
+    this.inspectChainCount = 0;
+    this.knifeDrawTimer = 0;
     this.actionSkillActive = false;
     this.actionSkillRemaining = 0;
     this.timeWarpAlpha = 0;
@@ -1396,6 +1402,7 @@ export class FpsGameEngine {
     this.pendingSlot = null;
     this.ripperHeat = 0;
     this.orderCharge = 0;
+    this.knifeDrawTimer = 0;
     this.cancelInspect();
     this.hitMarkerTimer = 0;
     this.hitMarkerKill = false;
@@ -1726,7 +1733,7 @@ export class FpsGameEngine {
   }
 
   private spawnSpeedrunSoulWeapon(preferredArchetype?: ArchetypeId): WeaponItem {
-    const cycle: readonly ArchetypeId[] = ['carbine', 'scatter', 'rail'];
+    const cycle: readonly ArchetypeId[] = ['carbine', 'scatter', 'sidearm'];
     let arch: ArchetypeId;
     if (preferredArchetype) {
       arch = preferredArchetype;
@@ -1736,9 +1743,23 @@ export class FpsGameEngine {
       arch = missing ?? cycle[this.speedrunKitIdx++ % cycle.length];
     }
     const mfg =
-      arch === 'carbine' ? 'daedalus' : arch === 'scatter' ? 'jakobs' : arch === 'twin' ? 'ripper' : 'order';
+      arch === 'carbine'
+        ? 'daedalus'
+        : arch === 'scatter' || arch === 'sidearm'
+          ? 'jakobs'
+          : arch === 'twin'
+            ? 'ripper'
+            : 'order';
     const elem =
-      arch === 'carbine' ? 'shock' : arch === 'scatter' ? 'incendiary' : arch === 'twin' ? 'shock' : 'cryo';
+      arch === 'carbine'
+        ? 'shock'
+        : arch === 'scatter'
+          ? 'incendiary'
+          : arch === 'sidearm'
+            ? 'cryo'
+            : arch === 'twin'
+              ? 'shock'
+              : 'cryo';
     const w = createWeapon({ wave: 3, rarity: 'rare', manufacturer: mfg, archetype: arch, element: elem, rng: this.rng });
     const effMag = Math.max(1, Math.round(w.baseMagSize * this.mods.magMult));
     w.magSize = effMag;
@@ -2670,7 +2691,7 @@ export class FpsGameEngine {
     this.weapons = [
       this.spawnSpeedrunSoulWeapon('carbine'),
       this.spawnSpeedrunSoulWeapon('scatter'),
-      this.spawnSpeedrunSoulWeapon('rail'),
+      this.spawnSpeedrunSoulWeapon('sidearm'),
     ];
     this.activeSlot = 0;
     this.lastGunSlot = 0;
@@ -2678,6 +2699,8 @@ export class FpsGameEngine {
     this.reloadTimer = 0;
     this.swapTimer = 0;
     this.pendingSlot = null;
+    this.knifeDrawTimer = 0;
+    this.cancelInspect();
     this.speedrunTimerSec = 0;
     this.speedrunBestCache = loadSpeedrunRecords()[this.speedrunCourseId] ?? null;
     this.speedrunCheckpointPos = [...arena.playerSpawn];
@@ -3094,9 +3117,11 @@ export class FpsGameEngine {
     if (this.phase === 'playing' && this.isKnifeActive()) {
       this.cancelInspect();
       if (playSwapDip) {
-        this.swapTimer = 0.2;
+        this.swapTimer = 0;
+        this.knifeDrawDuration = 0.42;
+        this.knifeDrawTimer = 0.42;
       }
-      this.sound.playKnifeDraw();
+      this.sound.playKnifeDraw(skin);
     }
     this.emitHud();
   }
@@ -3110,16 +3135,18 @@ export class FpsGameEngine {
     this.showBanner(`◆ 切换刀皮：${meta.name}（按 ${kInsp} 炫技检视）`, meta.accentHex, 2.0);
     if (this.phase === 'playing' && this.isKnifeActive()) {
       this.swapTimer = 0;
+      this.knifeDrawTimer = 0;
       this.triggerInspect();
     }
     return next;
   }
 
   private cancelInspect(): void {
-    if (this.inspectTimer > 0 || this.inspectBanner) {
+    if (this.inspectTimer > 0 || this.inspectBanner || this.inspectChainCount > 0) {
       this.inspectTimer = 0;
       this.inspectKind = 'none';
       this.inspectBanner = null;
+      this.inspectChainCount = 0;
     }
   }
 
@@ -3127,24 +3154,31 @@ export class FpsGameEngine {
     if (this.phase !== 'playing' || this.reloading || this.swapTimer > 0 || this.meleeSwingTimer > 0) {
       return false;
     }
+    this.knifeDrawTimer = 0;
     if (this.isKnifeActive()) {
       const meta = KNIFE_SKIN_MAP[this.knifeSkin];
+      const isChained = this.inspectTimer > 0 && this.inspectKind === this.knifeSkin;
+      this.inspectChainCount = isChained ? Math.min(9, this.inspectChainCount + 1) : 0;
       this.inspectKind = this.knifeSkin;
-      this.inspectDuration = 1.85;
-      this.inspectTimer = 1.85;
+      this.inspectDuration = isChained ? 1.65 : 1.95;
+      this.inspectTimer = this.inspectDuration;
       this.inspectBanner = {
         title: meta.name,
         subtitle: `${meta.code} · ${meta.inspectStyle}`,
         color: meta.accentHex,
         redText: meta.flavor,
+        chainCount: this.inspectChainCount,
       };
-      this.sound.playInspect(true);
+      this.sound.playInspect(true, this.knifeSkin, false, this.inspectChainCount);
       this.emitHud();
       return true;
     }
 
     const w = this.getActiveWeapon();
     if (!w) return false;
+    const isSidearm = w.archetype === 'sidearm';
+    const isChained = this.inspectTimer > 0 && this.inspectKind === 'weapon';
+    this.inspectChainCount = isChained ? Math.min(9, this.inspectChainCount + 1) : 0;
     const rar = RARITY_TABLE[w.rarity];
     const mfg = MANUFACTURER_STYLES[w.manufacturer];
     const elem = ELEMENT_TABLE[w.element];
@@ -3157,15 +3191,16 @@ export class FpsGameEngine {
           : mfg.perkLabel;
     const perkPart = dynamicPerk ? ` · ${dynamicPerk}` : '';
     this.inspectKind = 'weapon';
-    this.inspectDuration = 1.55;
-    this.inspectTimer = 1.55;
+    this.inspectDuration = isChained ? (isSidearm ? 1.45 : 1.4) : isSidearm ? 1.55 : 1.65;
+    this.inspectTimer = this.inspectDuration;
     this.inspectBanner = {
       title: w.name,
       subtitle: `${mfg.name} · ${rar.name} · ${elem.shortName}${altLabel}${perkPart}`,
       color: rar.hex,
       redText: w.redText,
+      chainCount: this.inspectChainCount,
     };
-    this.sound.playInspect(false);
+    this.sound.playInspect(false, undefined, isSidearm, this.inspectChainCount);
     this.emitHud();
     return true;
   }
@@ -3553,13 +3588,7 @@ export class FpsGameEngine {
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (this.phase !== 'playing') return;
-      const slots = [...this.weapons.map((_, i) => i), KNIFE_SLOT];
-      if (slots.length <= 1) return;
-      const curIdx = Math.max(0, slots.indexOf(this.activeSlot));
-      const dir = e.deltaY > 0 ? 1 : -1;
-      const nextSlot = slots[(curIdx + dir + slots.length) % slots.length];
-      this.switchSlot(nextSlot);
+      this.cycleWeaponWheel(e.deltaY);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -3650,13 +3679,13 @@ export class FpsGameEngine {
       } else if (matchesAction(code, 'cycleKnife', kb)) {
         this.cycleKnifeSkin();
       } else if (matchesAction(code, 'slot1', kb)) {
-        this.switchSlot(0);
+        this.pressSlotKey('slot1');
       } else if (matchesAction(code, 'slot2', kb)) {
-        this.switchSlot(1);
+        this.pressSlotKey('slot2');
       } else if (matchesAction(code, 'slot3', kb)) {
-        this.switchSlot(2);
+        this.pressSlotKey('slot3');
       } else if (matchesAction(code, 'slot4', kb)) {
-        this.switchSlot(KNIFE_SLOT);
+        this.pressSlotKey('slot4');
       }
     };
 
@@ -3928,6 +3957,8 @@ export class FpsGameEngine {
     this.inspectTimer = 0;
     this.inspectKind = 'none';
     this.inspectBanner = null;
+    this.inspectChainCount = 0;
+    this.knifeDrawTimer = 0;
     this.meleeCooldown = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingHeavy = false;
@@ -4108,6 +4139,36 @@ export class FpsGameEngine {
     this.resetTitlePreview();
   }
 
+  /** V11.5 Loadout slot key mapping: 1=Primary1(0), 2=Primary2(1), 3=Knife(3 / re-press chains inspect!), 4=Sidearm(2) */
+  public pressSlotKey(action: 'slot1' | 'slot2' | 'slot3' | 'slot4'): void {
+    if (this.phase !== 'playing') return;
+    if (action === 'slot1') {
+      this.switchSlot(0);
+    } else if (action === 'slot2') {
+      this.switchSlot(1);
+    } else if (action === 'slot3') {
+      if (this.activeSlot === KNIFE_SLOT && this.pendingSlot === null) {
+        this.triggerInspect();
+      } else {
+        this.switchSlot(KNIFE_SLOT);
+      }
+    } else {
+      this.switchSlot(2);
+    }
+  }
+
+  /** V11.5 Wheel cycle order: [0 (主1), 1 (主2), KNIFE_SLOT (3 刀), 2 (副4)] */
+  public cycleWeaponWheel(deltaY: number): void {
+    if (this.phase !== 'playing') return;
+    const slots = [0, 1, KNIFE_SLOT, 2].filter((s) => s === KNIFE_SLOT || s < this.weapons.length);
+    if (slots.length <= 1) return;
+    const current = this.pendingSlot ?? this.activeSlot;
+    const curIdx = Math.max(0, slots.indexOf(current));
+    const dir = deltaY > 0 ? 1 : -1;
+    const nextSlot = slots[(curIdx + dir + slots.length) % slots.length];
+    this.switchSlot(nextSlot);
+  }
+
   public switchSlot(idx: number): void {
     if (idx !== KNIFE_SLOT && (idx < 0 || idx >= this.weapons.length)) return;
     if (idx === this.activeSlot && this.pendingSlot === null) return;
@@ -4120,25 +4181,41 @@ export class FpsGameEngine {
     this.activeReload.perfectBuffShots = 0;
     this.orderCharge = 0;
     this.cancelInspect();
+    this.knifeDrawTimer = 0;
     this.meleeSwingTimer = 0;
     if (idx === KNIFE_SLOT) {
       this.adsHeld = false;
-    } else {
-      this.lastGunSlot = idx;
+      if (this.phase === 'inventory' || this.phase === 'paused') {
+        this.activeSlot = KNIFE_SLOT;
+        this.pendingSlot = null;
+        this.swapTimer = 0;
+      } else {
+        // Immediate knife draw flourish with ZERO attack delay (LMB/RMB cancels flourish instantaneously!)
+        this.activeSlot = KNIFE_SLOT;
+        this.pendingSlot = null;
+        this.swapTimer = 0;
+        this.knifeDrawDuration = 0.42;
+        this.knifeDrawTimer = 0.42;
+        this.camPunchRoll = clamp(this.camPunchRoll + 0.008, -0.055, 0.055);
+        this.fovKick = clamp(this.fovKick + 1.2, -3.2, 4.2);
+      }
+      this.sound.playKnifeDraw(this.knifeSkin);
+      this.emitHud();
+      return;
     }
+
+    this.lastGunSlot = idx;
     if (this.phase === 'inventory' || this.phase === 'paused') {
       this.activeSlot = idx;
       this.pendingSlot = null;
       this.swapTimer = 0;
     } else {
+      const isSidearm = this.weapons[idx]?.archetype === 'sidearm';
       this.pendingSlot = idx;
-      this.swapTimer = 0.24;
+      this.swapDuration = isSidearm ? 0.14 : 0.24;
+      this.swapTimer = this.swapDuration;
     }
-    if (idx === KNIFE_SLOT) {
-      this.sound.playKnifeDraw();
-    } else {
-      this.sound.playSwap();
-    }
+    this.sound.playSwap();
     this.emitHud();
   }
 
@@ -5949,6 +6026,7 @@ export class FpsGameEngine {
       return false;
     }
     this.cancelInspect();
+    this.knifeDrawTimer = 0;
     this.pulseBulletTime(0.24);
     this.meleeSwingHeavy = heavy;
     this.meleeSwingDuration = heavy ? 0.42 : 0.28;
@@ -6014,11 +6092,13 @@ export class FpsGameEngine {
     const meleeElem: ElementId =
       this.knifeSkin === 'karambit'
         ? 'cryo'
-        : this.knifeSkin === 'katana'
+        : this.knifeSkin === 'katana' || this.knifeSkin === 'scythe'
           ? 'incendiary'
           : this.knifeSkin === 'phase'
             ? 'shock'
-            : 'kinetic';
+            : this.knifeSkin === 'kunai'
+              ? 'corrosive'
+              : 'kinetic';
 
     // V9 4th-Slot Knife Projectile Parry (4.2m cone, 65deg): reflect enemy shots & homing missiles at >=48 m/s!
     const parryCos = Math.cos((65 * Math.PI) / 180);
@@ -6614,6 +6694,8 @@ export class FpsGameEngine {
     this.activeSlot = KNIFE_SLOT;
     this.pendingSlot = null;
     this.swapTimer = 0;
+    this.knifeDrawDuration = 0.42;
+    this.knifeDrawTimer = 0.42;
     this.reloading = false;
     this.reloadTimer = 0;
     this.activeReload.active = false;
@@ -6711,31 +6793,37 @@ export class FpsGameEngine {
         ? 0.92
         : w.archetype === 'rail'
           ? 0.86
-          : w.archetype === 'seeker'
-            ? 0.48
-            : w.archetype === 'carbine'
-              ? 0.42
-              : 0.26;
+          : w.archetype === 'sidearm'
+            ? 0.56
+            : w.archetype === 'seeker'
+              ? 0.48
+              : w.archetype === 'carbine'
+                ? 0.42
+                : 0.26;
     const archRollVel =
       w.archetype === 'scatter'
         ? 0.56
         : w.archetype === 'rail'
           ? 0.34
-          : w.archetype === 'seeker'
-            ? 0.28
-            : w.archetype === 'carbine'
-              ? 0.25
-              : 0.22;
+          : w.archetype === 'sidearm'
+            ? 0.3
+            : w.archetype === 'seeker'
+              ? 0.28
+              : w.archetype === 'carbine'
+                ? 0.25
+                : 0.22;
     const archFovVel =
       w.archetype === 'scatter'
         ? 46
         : w.archetype === 'rail'
           ? 42
-          : w.archetype === 'seeker'
-            ? 25
-            : w.archetype === 'carbine'
-              ? 21
-              : 14;
+          : w.archetype === 'sidearm'
+            ? 26
+            : w.archetype === 'seeker'
+              ? 25
+              : w.archetype === 'carbine'
+                ? 21
+                : 14;
     const punchScale =
       (0.72 + w.recoilKick * 0.32) *
       adsPunchScale *
@@ -7239,9 +7327,11 @@ export class FpsGameEngine {
             ? 0.042
             : w.archetype === 'seeker'
               ? 0.036
-              : w.archetype === 'scatter'
-                ? 0.025
-                : 0.022;
+              : w.archetype === 'sidearm'
+                ? 0.028
+                : w.archetype === 'scatter'
+                  ? 0.025
+                  : 0.022;
       const tracerWidth = onBeatFire ? Math.max(baseTracerWidth, 0.034) : baseTracerWidth;
 
       // Advance rapid-fire tracer origin slightly downrange so high-speed strafing never leaves lines in front of the camera
@@ -7294,11 +7384,13 @@ export class FpsGameEngine {
         ? 1.45
         : w.archetype === 'scatter'
           ? 1.35
-          : w.archetype === 'seeker'
-            ? 1.0
-            : w.archetype === 'carbine'
-              ? 0.85
-              : 0.65;
+          : w.archetype === 'sidearm'
+            ? 1.08
+            : w.archetype === 'seeker'
+              ? 1.0
+              : w.archetype === 'carbine'
+                ? 0.85
+                : 0.65;
     let enchantPoolSpawned = false;
     let enchantGravityPulled = false;
     for (const agg of shotAgg.values()) {
@@ -8559,6 +8651,8 @@ export class FpsGameEngine {
     this.activeReload.active = false;
     this.activeReload.perfectBuffShots = 0;
     this.cancelInspect();
+    this.knifeDrawTimer = 0;
+    this.swapDuration = 0.22;
     this.swapTimer = 0.22;
     this.pendingSlot = null;
 
@@ -10569,6 +10663,9 @@ export class FpsGameEngine {
       this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(10, dt));
       this.shakeMag = Math.max(0, this.shakeMag - dt * 4.5);
       this.slideSpeedLines = Math.max(0, this.slideSpeedLines - dt * 3.2);
+      if (this.knifeDrawTimer > 0) {
+        this.knifeDrawTimer = Math.max(0, this.knifeDrawTimer - dt);
+      }
       const hitstopRecoilForce = -135 * this.vmRecoilPos - 16 * this.vmRecoilVel;
       this.vmRecoilVel += hitstopRecoilForce * dt;
       this.vmRecoilPos = clamp(this.vmRecoilPos + this.vmRecoilVel * dt, -0.06, 0.55);
@@ -10820,11 +10917,15 @@ export class FpsGameEngine {
     this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     this.meleeSwingTimer = Math.max(0, this.meleeSwingTimer - dt);
     this.elementSwitchTimer = Math.max(0, this.elementSwitchTimer - dt);
+    if (this.knifeDrawTimer > 0) {
+      this.knifeDrawTimer = Math.max(0, this.knifeDrawTimer - dt);
+    }
     if (this.inspectTimer > 0) {
       this.inspectTimer = Math.max(0, this.inspectTimer - dt);
       if (this.inspectTimer === 0) {
         this.inspectKind = 'none';
         this.inspectBanner = null;
+        this.inspectChainCount = 0;
         this.emitHud();
       }
     }
@@ -10839,11 +10940,12 @@ export class FpsGameEngine {
     this.vmRecoilVel += recoilForce * dt;
     this.vmRecoilPos = clamp(this.vmRecoilPos + this.vmRecoilVel * dt, -0.06, 0.55);
 
-    // Weapon swap dip & midpoint switch
+    // Weapon swap dip & midpoint switch (handles both 0.24s primary and 0.14s fast sidearm draw!)
     if (this.swapTimer > 0) {
       const prevT = this.swapTimer;
+      const mid = this.swapDuration * 0.5;
       this.swapTimer = Math.max(0, this.swapTimer - dt);
-      if (this.pendingSlot !== null && prevT > 0.12 && this.swapTimer <= 0.12) {
+      if (this.pendingSlot !== null && ((prevT > mid && this.swapTimer <= mid) || this.swapTimer <= 0)) {
         this.activeSlot = this.pendingSlot;
         this.pendingSlot = null;
         this.emitHud();
@@ -13791,11 +13893,19 @@ export class FpsGameEngine {
       this.reloading && this.reloadDuration > 0
         ? clamp(1 - this.reloadTimer / this.reloadDuration, 0, 1)
         : 0;
-    const swapDip = this.swapTimer > 0 ? Math.sin((this.swapTimer / 0.24) * Math.PI) : 0;
+    const swapDip =
+      this.swapTimer > 0 && this.swapDuration > 0
+        ? Math.sin(clamp(this.swapTimer / this.swapDuration, 0, 1) * Math.PI)
+        : 0;
     const inspectProgress =
       this.inspectTimer > 0 && this.inspectDuration > 0
         ? clamp(1 - this.inspectTimer / this.inspectDuration, 0, 1)
         : 0;
+    const knifeDrawProgress =
+      this.knifeDrawTimer > 0 && this.knifeDrawDuration > 0
+        ? clamp(1 - this.knifeDrawTimer / this.knifeDrawDuration, 0.001, 1)
+        : 0;
+    const inspectIsSidearm = !this.isKnifeActive() && activeW?.archetype === 'sidearm';
     const meleeSwingProgress =
       this.meleeSwingTimer > 0 && this.meleeSwingDuration > 0
         ? clamp(1 - this.meleeSwingTimer / this.meleeSwingDuration, 0, 1)
@@ -13855,6 +13965,9 @@ export class FpsGameEngine {
         meleeSwingProgress,
         meleeSwingHeavy: this.meleeSwingHeavy,
         elementSwitchDip,
+        knifeDrawProgress,
+        inspectChainCount: this.inspectChainCount,
+        inspectIsSidearm,
       },
       enemies: this.enemies,
       crates: this.crates,

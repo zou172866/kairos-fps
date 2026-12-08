@@ -15,6 +15,7 @@ import type {
   DiscardSkillId,
   ElementId,
   ElementalReactionId,
+  KnifeSkinId,
   MusicTrackId,
   RarityId,
 } from './types';
@@ -308,21 +309,43 @@ export class FpsSoundSynth {
         ? 118
         : archetype === 'rail'
           ? 190
-          : archetype === 'carbine'
-            ? 148
-            : archetype === 'seeker'
-              ? 156
-              : 145;
+          : archetype === 'sidearm'
+            ? 162
+            : archetype === 'carbine'
+              ? 148
+              : archetype === 'seeker'
+                ? 156
+                : 145;
     const subEnd =
       archetype === 'scatter'
         ? 32
         : archetype === 'rail'
           ? 44
-          : archetype === 'carbine'
-            ? 42
-            : 36;
-    const subDur = archetype === 'scatter' ? 0.175 : archetype === 'rail' ? 0.155 : archetype === 'twin' ? 0.08 : 0.105;
-    const subAmp = archetype === 'scatter' ? 0.29 : archetype === 'rail' ? 0.25 : archetype === 'twin' ? 0.17 : 0.21;
+          : archetype === 'sidearm'
+            ? 40
+            : archetype === 'carbine'
+              ? 42
+              : 36;
+    const subDur =
+      archetype === 'scatter'
+        ? 0.175
+        : archetype === 'rail'
+          ? 0.155
+          : archetype === 'sidearm'
+            ? 0.09
+            : archetype === 'twin'
+              ? 0.08
+              : 0.105;
+    const subAmp =
+      archetype === 'scatter'
+        ? 0.29
+        : archetype === 'rail'
+          ? 0.25
+          : archetype === 'sidearm'
+            ? 0.225
+            : archetype === 'twin'
+              ? 0.17
+              : 0.21;
     subOsc.frequency.setValueAtTime(subStart * jitter, now);
     subOsc.frequency.exponentialRampToValueAtTime(subEnd, now + subDur);
     subGain.gain.setValueAtTime(subAmp, now);
@@ -336,7 +359,16 @@ export class FpsSoundSynth {
     noise.buffer = this.noiseBuf;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    const crackDur = archetype === 'scatter' ? 0.17 : archetype === 'rail' ? 0.155 : archetype === 'twin' ? 0.072 : 0.095;
+    const crackDur =
+      archetype === 'scatter'
+        ? 0.17
+        : archetype === 'rail'
+          ? 0.155
+          : archetype === 'sidearm'
+            ? 0.084
+            : archetype === 'twin'
+              ? 0.072
+              : 0.095;
     if (archetype === 'rail') {
       bp.frequency.setValueAtTime(2600 * jitter, now);
       bp.frequency.exponentialRampToValueAtTime(900, now + crackDur);
@@ -345,6 +377,10 @@ export class FpsSoundSynth {
       bp.frequency.setValueAtTime(540 * jitter, now);
       bp.frequency.exponentialRampToValueAtTime(260, now + crackDur);
       bp.Q.setValueAtTime(0.8, now);
+    } else if (archetype === 'sidearm') {
+      bp.frequency.setValueAtTime(1780 * jitter, now);
+      bp.frequency.exponentialRampToValueAtTime(1120, now + crackDur);
+      bp.Q.setValueAtTime(1.65, now);
     } else if (archetype === 'carbine') {
       bp.frequency.setValueAtTime(1450 * jitter, now);
       bp.Q.setValueAtTime(1.25, now);
@@ -358,10 +394,18 @@ export class FpsSoundSynth {
     const shelf = ctx.createBiquadFilter();
     shelf.type = 'highshelf';
     shelf.frequency.setValueAtTime(2200, now);
-    shelf.gain.setValueAtTime(archetype === 'scatter' ? 2.5 : 4.0, now);
+    shelf.gain.setValueAtTime(archetype === 'scatter' ? 2.5 : archetype === 'sidearm' ? 4.5 : 4.0, now);
     const nGain = ctx.createGain();
     nGain.gain.setValueAtTime(
-      archetype === 'scatter' ? 0.25 : archetype === 'rail' ? 0.2 : archetype === 'twin' ? 0.14 : 0.17,
+      archetype === 'scatter'
+        ? 0.25
+        : archetype === 'rail'
+          ? 0.2
+          : archetype === 'sidearm'
+            ? 0.185
+            : archetype === 'twin'
+              ? 0.14
+              : 0.17,
       now
     );
     nGain.gain.exponentialRampToValueAtTime(0.001, now + crackDur);
@@ -402,14 +446,16 @@ export class FpsSoundSynth {
     const boltFreq =
       archetype === 'rail'
         ? 4950
-        : archetype === 'scatter'
-          ? 3550
-          : archetype === 'twin'
-            ? 4400
-            : 4050;
+        : archetype === 'sidearm'
+          ? 4650
+          : archetype === 'scatter'
+            ? 3550
+            : archetype === 'twin'
+              ? 4400
+              : 4050;
     boltOsc.frequency.setValueAtTime(boltFreq * jitter, now);
     boltOsc.frequency.exponentialRampToValueAtTime(1650, now + 0.018);
-    boltGain.gain.setValueAtTime(0.085, now);
+    boltGain.gain.setValueAtTime(archetype === 'sidearm' ? 0.095 : 0.085, now);
     boltGain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
     boltOsc.connect(boltGain).connect(out);
     boltOsc.start(now);
@@ -419,9 +465,9 @@ export class FpsSoundSynth {
     boltNoise.buffer = this.noiseBuf;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.setValueAtTime(3600, now);
+    hp.frequency.setValueAtTime(archetype === 'sidearm' ? 3850 : 3600, now);
     const bnGain = ctx.createGain();
-    bnGain.gain.setValueAtTime(0.09, now);
+    bnGain.gain.setValueAtTime(archetype === 'sidearm' ? 0.098 : 0.09, now);
     bnGain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
     boltNoise.connect(hp).connect(bnGain).connect(out);
     boltNoise.start(now);
@@ -895,27 +941,132 @@ export class FpsSoundSynth {
     osc.stop(now + 0.16);
   }
 
-  /** Crisp metallic draw / flick sound when pulling out the melee knife */
-  public playKnifeDraw(): void {
+  /** V11.5 6-Skin Signature Knife Draw SFX (zero harsh square waves — crisp tactile metallic/air/crystal foley) */
+  public playKnifeDraw(skin?: KnifeSkinId): void {
     const audio = this.ensure();
     if (!audio) return;
     const { ctx, out } = audio;
     const now = ctx.currentTime;
-    [
-      { t: 0, f0: 980, f1: 2450, dur: 0.09, type: 'triangle' as OscillatorType },
-      { t: 0.055, f0: 2150, f1: 3180, dur: 0.08, type: 'sine' as OscillatorType },
-    ].forEach((n) => {
+    const s: KnifeSkinId = skin ?? 'butterfly';
+
+    const playTone = (
+      tOff: number,
+      f0: number,
+      f1: number,
+      dur: number,
+      amp: number,
+      type: 'sine' | 'triangle' = 'triangle',
+      attack = 0.004
+    ) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = n.type;
-      osc.frequency.setValueAtTime(n.f0, now + n.t);
-      osc.frequency.exponentialRampToValueAtTime(n.f1, now + n.t + n.dur);
-      g.gain.setValueAtTime(0.075, now + n.t);
-      g.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.dur + 0.02);
+      const t0 = now + tOff;
+      osc.type = type;
+      osc.frequency.setValueAtTime(this.clampHz(f0), t0);
+      osc.frequency.exponentialRampToValueAtTime(this.clampHz(f1), t0 + dur);
+      g.gain.setValueAtTime(0.0008, t0);
+      g.gain.linearRampToValueAtTime(amp, t0 + Math.min(attack, dur * 0.35));
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur + 0.015);
       osc.connect(g).connect(out);
-      osc.start(now + n.t);
-      osc.stop(now + n.t + n.dur + 0.03);
-    });
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.025);
+    };
+
+    const playFilteredAir = (
+      tOff: number,
+      f0: number,
+      f1: number,
+      q: number,
+      dur: number,
+      amp: number,
+      filterType: 'bandpass' | 'highpass' = 'bandpass'
+    ) => {
+      if (!this.noiseBuf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const flt = ctx.createBiquadFilter();
+      flt.type = filterType;
+      const t0 = now + tOff;
+      flt.frequency.setValueAtTime(this.clampHz(f0), t0);
+      flt.frequency.exponentialRampToValueAtTime(this.clampHz(f1), t0 + dur);
+      flt.Q.setValueAtTime(q, t0);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0008, t0);
+      g.gain.linearRampToValueAtTime(amp, t0 + Math.min(0.012, dur * 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur + 0.012);
+      src.connect(flt).connect(g).connect(out);
+      src.start(t0);
+      src.stop(t0 + dur + 0.02);
+    };
+
+    if (s === 'butterfly') {
+      // Crisp double-handle metallic clack-clack-LOCK (t = 0, 0.065, 0.14)
+      const clicks = [
+        { t: 0.0, fA: 1720, fB: 2880, dur: 0.036, amp: 0.072, nFreq: 3600 },
+        { t: 0.065, fA: 2120, fB: 3480, dur: 0.04, amp: 0.078, nFreq: 4200 },
+        { t: 0.14, fA: 2560, fB: 3920, dur: 0.085, amp: 0.095, nFreq: 4650 },
+      ];
+      for (const c of clicks) {
+        playTone(c.t, c.fA, c.fA * 1.16, c.dur, c.amp, 'triangle', 0.002);
+        playTone(c.t, c.fB, c.fB * 1.08, c.dur * 0.9, c.amp * 0.62, 'sine', 0.002);
+        playFilteredAir(c.t, c.nFreq, c.nFreq * 0.72, 3.2, 0.018, 0.08, 'bandpass');
+      }
+      // Solid tang lock-in low metallic seat click at t = 0.14
+      playTone(0.14, 1180, 620, 0.042, 0.07, 'triangle', 0.002);
+    } else if (s === 'karambit') {
+      // Silky bandpass air-spin whoosh + razor ring-catch chime
+      playFilteredAir(0.0, 1120, 3150, 2.8, 0.11, 0.11, 'bandpass');
+      playFilteredAir(0.09, 2950, 1380, 2.6, 0.11, 0.09, 'bandpass');
+      playTone(0.125, 2640, 3520, 0.145, 0.082, 'sine', 0.004);
+      playTone(0.132, 3960, 4680, 0.11, 0.052, 'triangle', 0.003);
+      playFilteredAir(0.125, 4200, 2600, 3.8, 0.022, 0.075, 'highpass');
+    } else if (s === 'katana') {
+      // Subtle saya hilt release click + iconic long steel unsheathe 'shing~' harmonic sweep
+      playTone(0.0, 940, 580, 0.028, 0.068, 'triangle', 0.002);
+      playFilteredAir(0.022, 2350, 5400, 6.2, 0.28, 0.125, 'bandpass');
+      playTone(0.025, 1960, 2120, 0.3, 0.068, 'sine', 0.014);
+      playTone(0.032, 2940, 3160, 0.27, 0.055, 'triangle', 0.016);
+      playTone(0.042, 4180, 4460, 0.22, 0.038, 'sine', 0.018);
+    } else if (s === 'phase') {
+      // Ascending crystal-prism phase-lock chord + airy pulse
+      playFilteredAir(0.0, 1650, 4400, 3.4, 0.19, 0.095, 'bandpass');
+      playTone(0.0, 220, 330, 0.22, 0.075, 'sine', 0.015);
+      [880, 1318.5, 1760, 2637].forEach((hz, idx) => {
+        playTone(idx * 0.036, hz, hz * 1.05, 0.18, idx === 3 ? 0.06 : 0.072, idx % 2 === 0 ? 'sine' : 'triangle', 0.006);
+      });
+    } else if (s === 'kunai') {
+      // Rapid triple whistle-whip spin + crisp metal catch tick
+      [
+        { t: 0.0, f0: 2100, f1: 3400, t0: 1480, t1: 2240 },
+        { t: 0.06, f0: 2520, f1: 3920, t0: 1840, t1: 2720 },
+        { t: 0.12, f0: 2940, f1: 4450, t0: 2220, t1: 3180 },
+      ].forEach((w) => {
+        playFilteredAir(w.t, w.f0, w.f1, 4.4, 0.062, 0.095, 'bandpass');
+        playTone(w.t, w.t0, w.t1, 0.055, 0.048, 'sine', 0.004);
+      });
+      // Sharp shinobi ring-catch tick at t = 0.19
+      playTone(0.19, 2860, 3420, 0.07, 0.088, 'triangle', 0.002);
+      playTone(0.192, 4320, 4960, 0.06, 0.055, 'sine', 0.002);
+      playFilteredAir(0.19, 4400, 2800, 2.5, 0.018, 0.085, 'highpass');
+    } else {
+      // Scythe: deep resonant war-blade metallic thrum + sharp crescent hiss
+      const clipper = this.createSoftClipper(ctx);
+      const thrum = ctx.createOscillator();
+      const tg = ctx.createGain();
+      thrum.type = 'triangle';
+      thrum.frequency.setValueAtTime(242, now);
+      thrum.frequency.exponentialRampToValueAtTime(126, now + 0.25);
+      tg.gain.setValueAtTime(0.001, now);
+      tg.gain.linearRampToValueAtTime(0.14, now + 0.016);
+      tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.27);
+      thrum.connect(tg).connect(clipper).connect(out);
+      thrum.start(now);
+      thrum.stop(now + 0.29);
+
+      playTone(0.01, 486, 288, 0.24, 0.072, 'triangle', 0.01);
+      playFilteredAir(0.015, 2650, 940, 2.3, 0.22, 0.135, 'bandpass');
+      playTone(0.105, 1740, 2180, 0.19, 0.068, 'sine', 0.008);
+    }
   }
 
   /** Whoosh + blade ring for light slash / heavy stab */
@@ -950,33 +1101,163 @@ export class FpsSoundSynth {
     osc.stop(now + (heavy ? 0.2 : 0.12));
   }
 
-  /** Multi-click metallic clack / energy hum for F-key knife & weapon inspection */
-  public playInspect(isKnife: boolean): void {
+  /**
+   * V11.5 Multi-Cue Inspect Foley: 6 bespoke knife skin trick rhythms, Western revolver cylinder
+   * ratchet + barrel spin for sidearms, crisp rifle handling clicks, and musical chain-pitch lift.
+   */
+  public playInspect(
+    isKnife: boolean,
+    skin?: KnifeSkinId,
+    isSidearm?: boolean,
+    chainCount?: number
+  ): void {
     const audio = this.ensure();
     if (!audio) return;
     const { ctx, out } = audio;
     const now = ctx.currentTime;
-    const steps = isKnife
-      ? [
-          { t: 0.0, f0: 1450, f1: 2300, dur: 0.06 },
-          { t: 0.16, f0: 1920, f1: 2880, dur: 0.06 },
-          { t: 0.34, f0: 2400, f1: 3420, dur: 0.09 },
-        ]
-      : [
-          { t: 0.0, f0: 620, f1: 940, dur: 0.07 },
-          { t: 0.18, f0: 880, f1: 1240, dur: 0.07 },
-        ];
-    steps.forEach((s) => {
+    const chain = Math.max(0, Math.min(6, chainCount ?? 0));
+    const lift = Math.pow(2, (chain * 1.15) / 12);
+    const energy = 1 + Math.min(0.22, chain * 0.055);
+
+    const tone = (
+      tOff: number,
+      f0: number,
+      f1: number,
+      dur: number,
+      amp: number,
+      type: 'sine' | 'triangle' = 'triangle',
+      attack = 0.004
+    ) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = isKnife ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(s.f0, now + s.t);
-      osc.frequency.exponentialRampToValueAtTime(s.f1, now + s.t + s.dur);
-      g.gain.setValueAtTime(0.06, now + s.t);
-      g.gain.exponentialRampToValueAtTime(0.001, now + s.t + s.dur + 0.02);
+      const t0 = now + tOff;
+      osc.type = type;
+      osc.frequency.setValueAtTime(this.clampHz(f0 * lift), t0);
+      osc.frequency.exponentialRampToValueAtTime(this.clampHz(f1 * lift), t0 + dur);
+      g.gain.setValueAtTime(0.0008, t0);
+      g.gain.linearRampToValueAtTime(Math.min(0.16, amp * energy), t0 + Math.min(attack, dur * 0.35));
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur + 0.015);
       osc.connect(g).connect(out);
-      osc.start(now + s.t);
-      osc.stop(now + s.t + s.dur + 0.03);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.025);
+    };
+
+    const air = (
+      tOff: number,
+      f0: number,
+      f1: number,
+      q: number,
+      dur: number,
+      amp: number,
+      filterType: 'bandpass' | 'highpass' = 'bandpass'
+    ) => {
+      if (!this.noiseBuf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const flt = ctx.createBiquadFilter();
+      flt.type = filterType;
+      const t0 = now + tOff;
+      flt.frequency.setValueAtTime(this.clampHz(f0 * Math.min(1.25, lift)), t0);
+      flt.frequency.exponentialRampToValueAtTime(this.clampHz(f1 * Math.min(1.25, lift)), t0 + dur);
+      flt.Q.setValueAtTime(q, t0);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0008, t0);
+      g.gain.linearRampToValueAtTime(Math.min(0.16, amp * energy), t0 + Math.min(0.01, dur * 0.28));
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur + 0.012);
+      src.connect(flt).connect(g).connect(out);
+      src.start(t0);
+      src.stop(t0 + dur + 0.02);
+    };
+
+    if (isKnife) {
+      const s: KnifeSkinId = skin ?? 'butterfly';
+      if (s === 'butterfly') {
+        // Rhythmic balisong double-flip ticks + crisp lock ring
+        const beats = chain > 0 ? [0.0, 0.085, 0.17, 0.27, 0.39] : [0.0, 0.11, 0.26, 0.41];
+        beats.forEach((t, idx) => {
+          const base = 1620 + idx * 240;
+          tone(t, base, base * 1.18, 0.042, 0.068, 'triangle', 0.002);
+          tone(t, base * 1.68, base * 1.82, 0.036, 0.042, 'sine', 0.002);
+          air(t, 3400 + idx * 260, 2200, 3.2, 0.018, 0.068, 'bandpass');
+        });
+        air(0.08, 1500, 2900, 2.5, 0.16, 0.065, 'bandpass');
+      } else if (s === 'karambit') {
+        // Silky continuous ring-whirl air pulses + cryo shimmer pings
+        const pulses = chain > 0 ? [0.0, 0.12, 0.24, 0.36] : [0.02, 0.18, 0.34];
+        pulses.forEach((t, idx) => {
+          air(t, 1250 + idx * 220, 2950 + idx * 180, 3.0, 0.11, 0.085, 'bandpass');
+          tone(t + 0.05, 2280 + idx * 280, 2960 + idx * 240, 0.085, 0.052, 'sine', 0.005);
+        });
+      } else if (s === 'katana') {
+        // Ceremonial steel singing shimmer + diagonal air glides + tsuba chime
+        air(0.05, 2100, 4200, 5.2, 0.18, 0.085, 'bandpass');
+        air(0.27, 3600, 1900, 4.4, 0.16, 0.072, 'bandpass');
+        tone(0.04, 1480, 1560, 0.34, 0.058, 'sine', 0.018);
+        tone(0.06, 2220, 2360, 0.3, 0.048, 'triangle', 0.016);
+        tone(0.28, 3120, 3540, 0.16, 0.05, 'sine', 0.006);
+      } else if (s === 'phase') {
+        // Ethereal hovering harmonic crystal arpeggio + magnetic levitation hum
+        tone(0.0, 220, 276, 0.38, 0.065, 'sine', 0.02);
+        const notes = chain > 0 ? [659.25, 987.77, 1318.5, 1760, 2217.5] : [659.25, 987.77, 1318.5, 1975.5];
+        notes.forEach((hz, idx) => {
+          tone(idx * 0.075, hz, hz * 1.06, 0.19, 0.058, idx % 2 === 0 ? 'sine' : 'triangle', 0.008);
+        });
+        air(0.04, 1800, 3900, 3.6, 0.24, 0.06, 'bandpass');
+      } else if (s === 'kunai') {
+        // Brisk shinobi ring-whip whistles + aerial toss shimmer + sharp catch tick
+        const whips = chain > 0 ? [0.0, 0.075, 0.15, 0.225, 0.30] : [0.0, 0.09, 0.18, 0.27];
+        whips.forEach((t, idx) => {
+          air(t, 2000 + idx * 280, 3600 + idx * 240, 4.5, 0.068, 0.088, 'bandpass');
+          tone(t, 1520 + idx * 220, 2380 + idx * 200, 0.055, 0.045, 'sine', 0.004);
+        });
+        tone(0.35, 2940, 3780, 0.09, 0.072, 'triangle', 0.003);
+        air(0.35, 4200, 2600, 3.0, 0.02, 0.07, 'highpass');
+      } else {
+        // Scythe: sweeping low-mid crescent air-arc whooshes + resonant crimson war-steel ring
+        air(0.02, 2200, 860, 2.2, 0.18, 0.105, 'bandpass');
+        air(0.24, 1050, 2500, 2.4, 0.18, 0.095, 'bandpass');
+        tone(0.03, 280, 175, 0.22, 0.075, 'triangle', 0.01);
+        tone(0.11, 660, 700, 0.28, 0.062, 'triangle', 0.01);
+        tone(0.15, 1320, 1410, 0.24, 0.052, 'sine', 0.01);
+        tone(0.26, 1980, 2240, 0.18, 0.048, 'sine', 0.006);
+      }
+      return;
+    }
+
+    if (isSidearm) {
+      // Western Revolver Spin Inspect: tactile 5-click cylinder ratchet + spin whoosh + crisp lock-in!
+      const ratchetCount = chain > 0 ? 7 : 5;
+      const ratchetStep = chain > 0 ? 0.036 : 0.044;
+      for (let i = 0; i < ratchetCount; i++) {
+        const t = i * ratchetStep;
+        const hz = 2080 + i * 115;
+        tone(t, hz, hz * 0.78, 0.022, 0.062, 'triangle', 0.0015);
+        air(t, 3600 + i * 160, 2400, 3.6, 0.014, 0.065, 'bandpass');
+      }
+      // Barrel trigger-guard spin air-whoosh
+      air(0.02, 960, 2480, 2.4, 0.16, 0.095, 'bandpass');
+      air(0.16, 2320, 1080, 2.4, 0.16, 0.082, 'bandpass');
+      if (chain > 0) {
+        air(0.26, 1240, 2950, 2.8, 0.12, 0.088, 'bandpass');
+      }
+      // Decisive cylinder/hammer seat lock-in
+      const lockT = chain > 0 ? 0.36 : 0.32;
+      tone(lockT, 940, 1460, 0.055, 0.082, 'triangle', 0.002);
+      tone(lockT + 0.01, 2680, 3240, 0.075, 0.052, 'sine', 0.002);
+      air(lockT, 4100, 2500, 2.8, 0.02, 0.075, 'highpass');
+      return;
+    }
+
+    // Primary Rifle Inspect: smooth tactical handling shift + crisp dual-stage mechanical bolt ticks
+    air(0.0, 920, 1680, 1.8, 0.07, 0.062, 'bandpass');
+    [
+      { t: 0.05, f0: 660, f1: 980, dur: 0.058, amp: 0.062 },
+      { t: 0.21, f0: 920, f1: 1340, dur: 0.062, amp: 0.064 },
+      { t: 0.36, f0: 1180, f1: 1580, dur: 0.068, amp: 0.058 },
+    ].forEach((s) => {
+      tone(s.t, s.f0, s.f1, s.dur, s.amp, 'triangle', 0.003);
+      tone(s.t + 0.006, s.f1 * 1.45, s.f1 * 1.62, s.dur * 0.85, s.amp * 0.45, 'sine', 0.003);
+      air(s.t, 3200, 2000, 3.0, 0.016, 0.048, 'bandpass');
     });
   }
 

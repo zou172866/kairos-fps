@@ -722,10 +722,10 @@ export function TitleOverlay({
                     </div>
                   </div>
 
-                  {/* 4-Skin 3D Melee Knife Selector */}
+                  {/* 6-Skin 3D Melee Knife Selector */}
                   <div className="title-adv-section">
                     <div className="title-adv-label">
-                      近战刀皮（[{formatKeyCode(kb.slot4)}] 切刀 · [{formatKeyCode(kb.inspect)}] 检视 · [{formatKeyCode(kb.cycleKnife)}] 换皮）
+                      近战刀皮（[{formatKeyCode(kb.slot3)}] 切刀 · [{formatKeyCode(kb.inspect)}] 检视 · [{formatKeyCode(kb.cycleKnife)}] 换皮 · 1/2主 3刀 4副）
                     </div>
                     <div className="knife-grid">
                       {KNIFE_SKINS.map((k) => {
@@ -808,7 +808,7 @@ export function TitleOverlay({
                     <span><span className="kbd-tag">{kSprint}+{kCrouch}</span> 滑铲/{kJump}滑铲跳</span>
                     <span><span className="kbd-tag">左/右</span> 射/瞄(刀:轻/重斩)</span>
                     <span><span className="kbd-tag">{formatKeyCode(kb.reload)}</span> 换弹</span>
-                    <span><span className="kbd-tag">{formatKeyCode(kb.slot1)}-{formatKeyCode(kb.slot4)}</span> 切枪/刀</span>
+                    <span><span className="kbd-tag">{formatKeyCode(kb.slot1)}/{formatKeyCode(kb.slot2)}/{formatKeyCode(kb.slot3)}/{formatKeyCode(kb.slot4)}</span> 主/主/刀/副</span>
                     <span><span className="kbd-tag">{kGrenade}</span> 手雷</span>
                     <span><span className="kbd-tag">{kGrapple}</span> 飞索</span>
                     <span><span className="kbd-tag">{kCoin}</span> 抛金币</span>

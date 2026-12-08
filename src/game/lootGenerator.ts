@@ -534,6 +534,7 @@ export const DISCARD_SKILL_META: Record<DiscardSkillId, DiscardSkillMeta> = {
 export function getDiscardSkillForArchetype(archetype: ArchetypeId): DiscardSkillId {
   if (archetype === 'scatter') return 'blast-jump';
   if (archetype === 'rail' || archetype === 'seeker') return 'meteor-slam';
+  // carbine, twin, sidearm -> fast mobility phantom-dash!
   return 'phantom-dash';
 }
 
@@ -1353,7 +1354,7 @@ export const HUNTER_CLASSES: HunterClassDef[] = [
     actionSkillDuration: 6.0,
     actionSkillCooldown: 17,
     perkSummary: '移速 +15% · 射速 +20% · 专属大招【裂隙剑刃风暴】拔刀远程月牙剑气',
-    flavor: '“谁说 4 号槽刀皮只能用来检视？看我六秒斩穿整座竞技场！”',
+    flavor: '“谁说 3 号槽刀皮只能用来检视？看我六秒斩穿整座竞技场！”',
   },
 ];
 
@@ -1689,7 +1690,7 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'MOD-BST',
     name: '幽影背刺处决',
     rarity: 'epic',
-    desc: '4 号刀槽背刺伤害额外 +85%，背刺击杀立刻重置滑铲冷却并回复 35 护盾！',
+    desc: '3 号刀槽背刺伤害额外 +85%，背刺击杀立刻重置滑铲冷却并回复 35 护盾！',
     tag: '近战刀客',
   },
   {
@@ -1919,6 +1920,20 @@ const ARCHETYPE_META: Record<
     pierce: 0,
     chain: 2,
   },
+  sidearm: {
+    name: '战术手枪',
+    dmg: 42,
+    pellets: 1,
+    fireRate: 4.2,
+    magSize: 12,
+    reload: 1.05,
+    spread: 0.008,
+    adsSpreadMult: 0.16,
+    adsFovDeg: 54,
+    recoil: 0.72,
+    pierce: 0,
+    chain: 0,
+  },
 };
 
 const EPIC_FLAVOR_TEXTS = [
@@ -1989,6 +2004,7 @@ function chooseVisualMagazine(mfg: ManufacturerId, elem: ElementId, rarity: Rari
 }
 
 function chooseVisualOptic(arch: ArchetypeId, rarity: RarityId): OpticId {
+  if (arch === 'sidearm') return rarity === 'common' || rarity === 'uncommon' ? 'iron' : 'reflex';
   if (rarity === 'legendary' || rarity === 'pearl' || rarity === 'seraph') return 'vault';
   if (arch === 'rail') return 'thermal';
   if (arch === 'scatter') return 'iron';
@@ -2105,8 +2121,8 @@ export function createWeapon(opts: {
   const mfg = MFG_META[manufacturer];
 
   const archPool: ArchetypeId[] = isHighTier
-    ? ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'seeker']
-    : ['carbine', 'twin', 'rail', 'scatter'];
+    ? ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'seeker', 'sidearm']
+    : ['carbine', 'twin', 'rail', 'scatter', 'sidearm'];
   const archetype = opts.archetype ?? pick(archPool, rng);
   const arch = ARCHETYPE_META[archetype];
 
@@ -2136,7 +2152,9 @@ export function createWeapon(opts: {
   const fireRate = Number(Math.max(1.4, arch.fireRate * mfg.rofMult * (isHighTier ? 1.08 : 1)).toFixed(1));
   const baseMagSize = Math.max(5, Math.round(arch.magSize * mfg.magMult * (isHighTier ? 1.15 : 1)));
   const reloadTime = Number(Math.max(0.75, arch.reload * (isHighTier ? 0.9 : 1)).toFixed(2));
-  const critChance = Number(Math.min(0.55, 0.14 + mfg.critAdd + (isHighTier ? 0.08 : 0)).toFixed(2));
+  const critChance = Number(
+    Math.min(0.58, 0.14 + mfg.critAdd + (archetype === 'sidearm' ? 0.05 : 0) + (isHighTier ? 0.08 : 0)).toFixed(2)
+  );
   const critMult = Number((1.85 + elemMeta.critBonus + (isHighTier ? 0.3 : 0)).toFixed(2));
   const chainCount = arch.chain + (rarity === 'pearl' || rarity === 'seraph' ? 1 : 0);
   const pierce = arch.pierce + (rarity === 'seraph' ? 1 : 0);
@@ -2196,7 +2214,7 @@ export function createStarterLoadout(hunterId: HunterId, rng: () => number = Mat
         wave: 1,
         rarity: 'rare',
         manufacturer: 'maliwan',
-        archetype: 'scatter',
+        archetype: 'sidearm',
         element: 'incendiary',
         altElement: 'corrosive',
         rng,
@@ -2207,7 +2225,7 @@ export function createStarterLoadout(hunterId: HunterId, rng: () => number = Mat
     return [
       createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'jakobs', archetype: 'scatter', element: 'kinetic', rng }),
       createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'daedalus', archetype: 'carbine', element: 'corrosive', rng }),
-      createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'tediore', archetype: 'carbine', element: 'shock', rng }),
+      createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'tediore', archetype: 'sidearm', element: 'shock', rng }),
     ];
   }
   return [
@@ -2221,7 +2239,7 @@ export function createStarterLoadout(hunterId: HunterId, rng: () => number = Mat
       altElement: 'cryo',
       rng,
     }),
-    createWeapon({ wave: 1, rarity: 'uncommon', manufacturer: 'tediore', archetype: 'scatter', element: 'corrosive', rng }),
+    createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'jakobs', archetype: 'sidearm', element: 'corrosive', rng }),
   ];
 }
 

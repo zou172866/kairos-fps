@@ -19,6 +19,7 @@ export interface MobileTouchControlsProps {
   onActionSkill: () => void;
   onGrenade: () => void;
   onGrapple: () => void;
+  onInspect?: () => void;
 }
 
 const JOY_RING_RADIUS = 56;
@@ -55,6 +56,7 @@ export function MobileTouchControls({
   onActionSkill,
   onGrenade,
   onGrapple,
+  onInspect,
 }: MobileTouchControlsProps) {
   const [joyVisual, setJoyVisual] = useState<JoyVisualState>({
     active: false,
@@ -471,6 +473,17 @@ export function MobileTouchControls({
             <span className="touch-btn-k">{secondaryConfig.keyTag}</span>
             <span className="touch-btn-l bl-tabular">{secondaryConfig.label}</span>
           </button>
+
+          {onInspect && (
+            <button
+              type="button"
+              className={`touch-btn is-inspect ${hud.inspectBanner ? 'is-chaining' : ''}`}
+              aria-label="武器与近战刀炫技检视"
+              {...bindInstantTap(onInspect)}
+            >
+              <span className="touch-inspect-label">✨ 检视</span>
+            </button>
+          )}
         </div>
 
         {/* Right-Thumb Ergonomic Action Cluster */}

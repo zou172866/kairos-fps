@@ -429,6 +429,7 @@ export function App() {
           onActionSkill={() => engineRef.current?.triggerActionSkill()}
           onGrenade={() => engineRef.current?.triggerGrenade()}
           onGrapple={() => engineRef.current?.triggerGrapple()}
+          onInspect={() => engineRef.current?.triggerInspect()}
         />
       )}
 
@@ -438,6 +439,7 @@ export function App() {
           theme={theme}
           touchActive={touchActive}
           onSelectSlot={(idx) => engineRef.current?.switchSlot(idx)}
+          onInspect={() => engineRef.current?.triggerInspect()}
           onOpenInventory={() => engineRef.current?.setInventoryOpen(true)}
           onTriggerNova={() => engineRef.current?.triggerActionSkill()}
           onTriggerGrenade={() => engineRef.current?.triggerGrenade()}

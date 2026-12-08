@@ -37,7 +37,7 @@ export type ActionSkillId = 'phase-hunt' | 'kairos-aegis' | 'rift-blade-storm';
 export type GrenadeModId = 'singularity' | 'cluster-bounce' | 'arc-seeker';
 export type CrosshairShape = 'cross' | 'dot' | 'diamond' | 'bracket';
 export type ManufacturerId = 'daedalus' | 'order' | 'ripper' | 'jakobs' | 'tediore' | 'maliwan';
-export type KnifeSkinId = 'butterfly' | 'karambit' | 'katana' | 'phase';
+export type KnifeSkinId = 'butterfly' | 'karambit' | 'katana' | 'phase' | 'kunai' | 'scythe';
 export type MovementStance = 'stand' | 'sprint' | 'crouch' | 'slide' | 'slidejump';
 export type StyleRankId = 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | 'SSS';
 export type MayhemLevel = 0 | 1 | 2 | 3 | 4 | 5;
@@ -167,7 +167,7 @@ export interface GrenadeModDef {
   cooldown: number;
 }
 
-export type ArchetypeId = 'carbine' | 'twin' | 'rail' | 'scatter' | 'seeker';
+export type ArchetypeId = 'carbine' | 'twin' | 'rail' | 'scatter' | 'seeker' | 'sidearm';
 export type BarrelId = ArchetypeId;
 export type MagazineId = 'tactical' | 'drum' | 'plasma' | 'extended';
 export type OpticId = 'reflex' | 'thermal' | 'iron' | 'vault';
@@ -1310,6 +1310,9 @@ export interface ViewModelAnimState {
   meleeSwingProgress: number;
   meleeSwingHeavy: boolean;
   elementSwitchDip: number;
+  knifeDrawProgress: number;
+  inspectChainCount: number;
+  inspectIsSidearm: boolean;
 }
 
 export interface RenderFrameState {
@@ -1439,6 +1442,7 @@ export interface InspectBannerInfo {
   subtitle: string;
   color: string;
   redText: string | null;
+  chainCount?: number;
 }
 
 export interface NearbyLootEntry {

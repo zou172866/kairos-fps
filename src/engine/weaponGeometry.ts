@@ -23,13 +23,153 @@ function mixColor(a: Vec3, b: Vec3, t: number): Vec3 {
   ];
 }
 
+function buildSidearmMesh(
+  weapon: WeaponItem,
+  bodyCol: Vec3,
+  trimCol: Vec3,
+  elemCol: Vec3,
+  rarityCol: Vec3,
+  bodyDark: Vec3,
+  bodyLight: Vec3
+): WeaponMeshBundle {
+  const mb = new MeshBuilder();
+  const isRevolver =
+    weapon.manufacturer === 'jakobs' ||
+    weapon.manufacturer === 'ripper' ||
+    weapon.manufacturer === 'daedalus';
+
+  // 1. COMPACT HAND-CANNON FRAME (NO rear rifle stock! Stops cleanly at rear grip/hammer tang x = -0.44)
+  // Lower dust cover & trigger housing
+  mb.addChamferBeamX(0.92, 0.15, 0.20, 0.032, DARK_STEEL, { pos: [0.18, -0.075, 0] });
+  // Rear tang & beaver-tail frame cap
+  mb.addChamferBeamX(0.32, 0.22, 0.22, 0.04, bodyCol, { pos: [-0.22, 0.055, 0] });
+  // Sculpted angled rear hammer / striker spur
+  mb.addBox(0.11, 0.13, 0.075, trimCol, { pos: [-0.39, 0.145, 0], rot: [0, 0, 0.42] });
+  mb.addBox(0.06, 0.045, 0.095, GUNMETAL, { pos: [-0.43, 0.20, 0] });
+
+  // 2. SCULPTED ANGLED PISTOL GRIP & TRIGGER GUARD
+  mb.addBox(0.21, 0.50, 0.175, RUBBER_GRIP, { pos: [-0.27, -0.34, 0], rot: [0, 0, -0.32] });
+  // Manufacturer colored inlaid grip side scales (clearly visible from -Z camera flank!)
+  mb.addBox(0.145, 0.36, 0.198, weapon.manufacturer === 'jakobs' ? [0.46, 0.26, 0.14] : bodyDark, {
+    pos: [-0.27, -0.34, 0],
+    rot: [0, 0, -0.32],
+  });
+  mb.addBox(0.055, 0.22, 0.208, trimCol, { pos: [-0.25, -0.33, 0], rot: [0, 0, -0.32] });
+  // Flared beveled tactical magwell / pommel basepad
+  mb.addBox(0.25, 0.082, 0.21, trimCol, { pos: [-0.35, -0.57, 0], rot: [0, 0, -0.32] });
+  mb.addBox(0.18, 0.035, 0.22, elemCol, { pos: [-0.36, -0.60, 0], rot: [0, 0, -0.32], emissive: 0.92 });
+
+  // Crisp enclosed trigger guard loop + curved metallic trigger
+  mb.addBox(0.30, 0.038, 0.095, DARK_STEEL, { pos: [-0.02, -0.295, 0] });
+  mb.addBox(0.042, 0.165, 0.095, DARK_STEEL, { pos: [0.13, -0.215, 0] });
+  mb.addBox(0.036, 0.115, 0.042, trimCol, { pos: [-0.07, -0.205, 0], rot: [0, 0, 0.24] });
+
+  // 3. MID-FRAME ACTION: Fluted 6-Chamber Revolver Cylinder OR Sleek Beveled Sci-Fi Power Slide
+  if (isRevolver) {
+    // Reinforced revolver top strap & front crane bridge
+    mb.addChamferBeamX(0.68, 0.072, 0.21, 0.02, bodyCol, { pos: [0.16, 0.205, 0] });
+    mb.addBox(0.12, 0.24, 0.20, bodyDark, { pos: [0.44, 0.06, 0] });
+    // Main heavy 6-chamber fluted revolver cylinder
+    const cylCol = weapon.manufacturer === 'jakobs' ? COPPER_COIL : GUNMETAL;
+    mb.addCylinder(0.152, 0.152, 0.36, 12, 'x', cylCol, { pos: [0.16, 0.055, 0] });
+    // 6 radial chamber flutes / glowing elemental chamber strips around cylinder circumference
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const cy = 0.055 + Math.cos(a) * 0.138;
+      const cz = Math.sin(a) * 0.138;
+      mb.addCylinder(0.034, 0.034, 0.33, 6, 'x', i % 2 === 0 ? DARK_STEEL : trimCol, {
+        pos: [0.16, cy, cz],
+      });
+    }
+    // Glowing elemental cylinder ring collar & crane latch
+    mb.addHoop(0.158, 0.017, 12, 'yz', elemCol, { pos: [0.16, 0.055, 0], emissive: 1.0 });
+    mb.addBox(0.16, 0.055, 0.04, trimCol, { pos: [-0.14, 0.08, -0.125] });
+  } else {
+    // Sleek beveled sci-fi hand-cannon upper power slide
+    mb.addChamferBeamX(0.96, 0.22, 0.23, 0.05, bodyCol, { pos: [0.16, 0.115, 0] });
+    mb.addChamferBeamX(0.64, 0.12, 0.255, 0.032, bodyLight, { pos: [0.22, 0.135, 0] });
+    // Rear slide serration ribs
+    for (let i = 0; i < 4; i++) {
+      mb.addBox(0.038, 0.145, 0.258, DARK_STEEL, { pos: [-0.20 + i * 0.07, 0.115, 0] });
+    }
+    // Right ejection port + glowing left-flank energy charge channel
+    mb.addBox(0.20, 0.078, 0.035, RUBBER_GRIP, { pos: [0.18, 0.145, 0.128] });
+    if (weapon.manufacturer === 'maliwan') {
+      const altCol = weapon.altElement ? ELEMENT_TABLE[weapon.altElement].rgb : trimCol;
+      mb.addHoop(0.145, 0.018, 12, 'yz', elemCol, { pos: [0.46, 0.095, 0], emissive: 1.0 });
+      mb.addHoop(0.125, 0.016, 12, 'yz', altCol, { pos: [0.24, 0.095, 0], emissive: 0.94 });
+    } else if (weapon.manufacturer === 'tediore') {
+      mb.addBox(0.28, 0.24, 0.27, trimCol, { pos: [0.36, 0.09, 0] });
+      mb.addBox(0.18, 0.055, 0.29, elemCol, { pos: [0.36, 0.155, 0], emissive: 1.0 });
+    } else {
+      // Order sleek prism side bevels
+      mb.addBox(0.56, 0.042, 0.275, trimCol, { pos: [0.24, 0.175, 0], emissive: 0.92 });
+      mb.addBox(0.46, 0.036, 0.27, elemCol, { pos: [0.28, 0.05, 0], emissive: 0.96 });
+    }
+  }
+
+  // 4. SHORT HEAVY VENTED BARREL + COMPENSATOR MUZZLE BRAKE + UNDER-BARREL NEON LASER RAIL
+  mb.addChamferBeamX(0.76, 0.195, 0.185, 0.045, bodyDark, { pos: [0.84, 0.115, 0] });
+  mb.addBox(0.62, 0.045, 0.13, trimCol, { pos: [0.84, 0.215, 0] });
+  // 3 heavy barrel cooling vents with glowing elemental core ports
+  for (let i = 0; i < 3; i++) {
+    mb.addBox(0.10, 0.058, 0.202, elemCol, { pos: [0.64 + i * 0.18, 0.125, 0], emissive: 0.95 });
+  }
+  // Rifled gunmetal barrel bore & crisp ported muzzle brake
+  mb.addCylinder(0.056, 0.06, 0.34, 10, 'x', GUNMETAL, { pos: [1.18, 0.115, 0] });
+  mb.addChamferBeamX(0.22, 0.165, 0.165, 0.036, DARK_STEEL, { pos: [1.32, 0.115, 0] });
+  mb.addBox(0.08, 0.18, 0.175, trimCol, { pos: [1.26, 0.115, 0] });
+  mb.addBox(0.045, 0.075, 0.182, elemCol, { pos: [1.34, 0.115, 0], emissive: 0.92 });
+
+  // Under-barrel tactical laser / neon energy rail + glowing front lens
+  mb.addChamferBeamX(0.62, 0.092, 0.135, 0.024, DARK_STEEL, { pos: [0.82, -0.045, 0] });
+  mb.addBox(0.52, 0.032, 0.15, elemCol, { pos: [0.82, -0.045, 0], emissive: 1.0 });
+  mb.addCylinder(0.032, 0.036, 0.10, 8, 'x', elemCol, { pos: [1.15, -0.045, 0], emissive: 1.0 });
+
+  // 5. COMPACT OPEN-CENTER PISTOL MICRO-OPTIC (zero crosshair occlusion!)
+  if (weapon.optic === 'reflex') {
+    mb.addBox(0.28, 0.035, 0.15, DARK_STEEL, { pos: [0.14, 0.245, 0] });
+    mb.addBox(0.16, 0.072, 0.022, bodyLight, { pos: [0.14, 0.295, 0.095] });
+    mb.addBox(0.16, 0.072, 0.022, bodyLight, { pos: [0.14, 0.295, -0.095] });
+    mb.addBox(0.042, 0.022, 0.026, elemCol, { pos: [0.14, 0.332, 0.095], emissive: 1.0 });
+    mb.addBox(0.042, 0.022, 0.026, elemCol, { pos: [0.14, 0.332, -0.095], emissive: 1.0 });
+  } else if (weapon.optic === 'vault') {
+    mb.addBox(0.30, 0.035, 0.16, DARK_STEEL, { pos: [0.14, 0.245, 0] });
+    mb.addHoop(0.056, 0.012, 10, 'yz', rarityCol, { pos: [0.16, 0.30, 0.115], emissive: 1.0 });
+    mb.addHoop(0.056, 0.012, 10, 'yz', elemCol, { pos: [0.16, 0.30, -0.115], emissive: 1.0 });
+  } else if (weapon.optic === 'thermal') {
+    mb.addBox(0.08, 0.06, 0.11, DARK_STEEL, { pos: [0.06, 0.255, 0] });
+    mb.addBox(0.08, 0.06, 0.11, DARK_STEEL, { pos: [0.34, 0.255, 0] });
+    mb.addCylinder(0.048, 0.048, 0.52, 10, 'x', bodyDark, { pos: [0.22, 0.31, 0] });
+    mb.addCylinder(0.056, 0.056, 0.022, 10, 'x', elemCol, { pos: [0.49, 0.31, 0], emissive: 1.0 });
+  } else {
+    // Crisp high-visibility pistol combat iron sights (twin rear tritium ears + glowing front blade)
+    mb.addBox(0.08, 0.052, 0.026, trimCol, { pos: [-0.22, 0.265, 0.068] });
+    mb.addBox(0.08, 0.052, 0.026, trimCol, { pos: [-0.22, 0.265, -0.068] });
+    mb.addBox(0.03, 0.022, 0.028, elemCol, { pos: [-0.25, 0.28, 0.068], emissive: 1.0 });
+    mb.addBox(0.03, 0.022, 0.028, elemCol, { pos: [-0.25, 0.28, -0.068], emissive: 1.0 });
+    mb.addBox(0.075, 0.062, 0.028, elemCol, { pos: [1.14, 0.255, 0], emissive: 1.0 });
+  }
+
+  // 6. LEFT-FLANK (-Z) ELEMENTAL REACTOR CELL & RARITY CREST (directly visible to FPS player!)
+  mb.addBox(0.32, 0.085, 0.055, DARK_STEEL, { pos: [0.36, -0.05, -0.12] });
+  mb.addCylinder(0.036, 0.036, 0.26, 8, 'x', elemCol, { pos: [0.36, -0.05, -0.145], emissive: 1.0 });
+  mb.addBox(0.24, 0.042, 0.045, rarityCol, { pos: [-0.14, 0.02, -0.125], emissive: 0.94 });
+  mb.addBox(0.24, 0.042, 0.045, rarityCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.94 });
+
+  return {
+    mesh: mb.build(),
+    muzzleLocalPos: [1.46, 0.115, 0],
+    ejectLocalPos: [0.18, 0.145, 0.15],
+  };
+}
+
 /**
  * Builds a modular 3D cel-shaded weapon mesh oriented along +X (muzzle at +X, top rail at +Y,
  * left-flank glowing elemental core at -Z). In FPS ViewModel space, mat4RotateY(+PI/2) maps
  * +X -> -Z (downrange), +Z -> +X (right ejection port), and -Z -> -X (visible elemental core!).
  */
 export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
-  const mb = new MeshBuilder();
   const mfg = MANUFACTURER_STYLES[weapon.manufacturer];
   const bodyCol = mfg.bodyColor;
   const trimCol = mfg.trimColor;
@@ -37,6 +177,12 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
   const rarityCol = RARITY_TABLE[weapon.rarity].rgb;
   const bodyDark = mixColor(bodyCol, DARK_STEEL, 0.45);
   const bodyLight = mixColor(bodyCol, LIGHT_ALLOY, 0.32);
+
+  if (weapon.archetype === 'sidearm' || weapon.barrel === 'sidearm') {
+    return buildSidearmMesh(weapon, bodyCol, trimCol, elemCol, rarityCol, bodyDark, bodyLight);
+  }
+
+  const mb = new MeshBuilder();
 
   // 1. RECEIVER & MANUFACTURER CHASSIS
   mb.addChamferBeamX(1.38, 0.34, 0.28, 0.065, bodyCol, { pos: [0.1, 0.08, 0] });

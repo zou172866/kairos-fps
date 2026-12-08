@@ -300,7 +300,7 @@ export function runHeadlessVerification(): VerificationReport {
     for (const k of ['raider', 'trooper', 'loader', 'drone', 'boss'] as const) {
       assert(buildEnemyMesh(k, true).vertexCount > 30, `Enemy mesh ${k} empty`);
     }
-    for (const arch of ['carbine', 'twin', 'rail', 'scatter', 'seeker'] as const) {
+    for (const arch of ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'sidearm'] as const) {
       const wLeg = createWeapon({ wave: 5, archetype: arch, rarity: 'legendary' });
       const wRare = createWeapon({ wave: 1, archetype: arch, rarity: 'rare' });
       assert(buildWeaponMesh(wLeg).mesh.vertexCount > 100, `Weapon mesh ${arch} (vault) empty`);
@@ -326,8 +326,9 @@ export function runHeadlessVerification(): VerificationReport {
     passed.push(`10. GLSL ES 3.00 smoothstep(lo < hi) static audit (${checked} calls verified)`);
   }
 
-  // 11. 4-Skin 3D Knife Geometry + Tediore/Maliwan & Thrown Weapon Outward Signed Volumes
+  // 11. 6-Skin 3D Knife Geometry + Tediore/Maliwan & Thrown Weapon Outward Signed Volumes
   {
+    assert(KNIFE_SKINS.length === 6, `Expected 6 knife skins, got ${KNIFE_SKINS.length}`);
     for (const skin of KNIFE_SKINS) {
       const mesh = buildKnifeMesh(skin.id);
       assert(mesh.vertexCount > 60, `Knife mesh ${skin.id} too sparse: ${mesh.vertexCount}`);
@@ -341,7 +342,7 @@ export function runHeadlessVerification(): VerificationReport {
     assert(malWpn.altElement === 'corrosive', 'Maliwan weapon missing distinct altElement');
     const thrownMesh = buildThrownWeaponMesh([1, 0.5, 0.1]);
     assert(computeSignedVolume(thrownMesh) > 0.001, 'Thrown Tediore weapon mesh non-positive signed volume');
-    passed.push('11. 4x 3D knife skins, Tediore/Maliwan chassis & thrown ordnance signed volume proof');
+    passed.push('11. 6x 3D knife skins, Tediore/Maliwan chassis & thrown ordnance signed volume proof');
   }
 
   // 12. 4th-Slot Melee Knife Attacks, Backstab/Crate Breach & Dual F-Key Inspect Cancel
@@ -468,11 +469,10 @@ export function runHeadlessVerification(): VerificationReport {
   // 14. Shotgun Per-Shot Damage Aggregation, Target Damage Accumulator & Leaderboard Ordering
   {
     const engine = new FpsGameEngine(() => {});
-    engine.startNewRun('vex');
+    engine.startNewRun('titan'); // Slot 0 is Jakobs 6-pellet scatter
     engine.enemies = [];
     engine.spawnQueue = [];
-    engine.switchSlot(2); // 6-pellet scatter
-    for (let i = 0; i < 6; i++) engine.step(0.05);
+    for (let i = 0; i < 4; i++) engine.step(0.05);
 
     const boss = engine.spawnEnemy('boss', [engine.playerX, engine.playerY, engine.playerZ - 5.0]);
     engine.floatingTexts = [];
@@ -2526,7 +2526,7 @@ export function runHeadlessVerification(): VerificationReport {
 
     // 31d. 3-Layer & Material Web Audio Synth headless no-throw smoke check
     const synth = new FpsSoundSynth();
-    for (const arch of ['carbine', 'twin', 'rail', 'scatter', 'seeker'] as const) {
+    for (const arch of ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'sidearm'] as const) {
       synth.playShoot(arch, 'shock');
     }
     for (const layer of ['shield', 'armor', 'flesh'] as const) {
@@ -5039,6 +5039,171 @@ export function runHeadlessVerification(): VerificationReport {
 
     setActiveArena('plaza');
     passed.push('44. V11.4 Mobile Touch Input Engine (Analog Stick, Touch Slide, Look w/o PointerLock, Double Jump, Fire, Perfect Reload & Cleanup)');
+  }
+
+  // 45. V11.5 Loadout 1/2-Knife-Sidearm, 6 Knife Skins & Chain-Inspect Verification
+  {
+    // 45a. Sidearm 3D mesh & all 6 Knife Skin meshes positive signed volume proof
+    const sidearmWpn = createWeapon({ wave: 3, rarity: 'legendary', manufacturer: 'jakobs', archetype: 'sidearm', element: 'shock' });
+    const sidearmVol = computeSignedVolume(buildWeaponMesh(sidearmWpn).mesh);
+    assert(sidearmVol > 0.0005, `Sidearm 3D mesh non-positive signed volume: ${sidearmVol}`);
+    const expectedKnifeIds = ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe'] as const;
+    assert(
+      KNIFE_SKINS.length === 6 && expectedKnifeIds.every((id, i) => KNIFE_SKINS[i]?.id === id),
+      `Expected exact 6 knife skins order [${expectedKnifeIds.join(',')}], got [${KNIFE_SKINS.map((k) => k.id).join(',')}]`
+    );
+    for (const kId of expectedKnifeIds) {
+      const kVol = computeSignedVolume(buildKnifeMesh(kId));
+      assert(kVol > 0.0005, `Knife skin ${kId} non-positive signed volume: ${kVol}`);
+    }
+
+    // 45b. Starter loadout for all 3 hunters (vex, titan, rift): 2 primaries + Slot 4 sidearm (weapons[2])
+    const loadEng = new FpsGameEngine(() => {});
+    loadEng.setRhythmMode(false);
+    loadEng.setBulletTimeMode(false);
+    for (const h of ['vex', 'titan', 'rift'] as const) {
+      loadEng.setGameMode('arena');
+      loadEng.setStartArena('plaza');
+      loadEng.startNewRun(h);
+      assert(
+        loadEng.weapons.length === 3 &&
+          loadEng.weapons[0].archetype !== 'sidearm' &&
+          loadEng.weapons[1].archetype !== 'sidearm' &&
+          loadEng.weapons[2].archetype === 'sidearm',
+        `Hunter ${h} starter loadout mismatch: [${loadEng.weapons.map((w) => w.archetype).join(', ')}]`
+      );
+    }
+
+    // 45c. Slot keys (1/2/3/4) & mouse wheel cycle strictly map to 0 / 1 / KNIFE_SLOT(3) / 2 in BOTH Arena & Speedrun!
+    const verifySlotMapping = (eng: FpsGameEngine, label: string) => {
+      eng.pressSlotKey('slot1');
+      for (let i = 0; i < 6; i++) eng.step(0.05);
+      assert(eng.activeSlot === 0 && !eng.isKnifeActive(), `${label}: slot1 did not equip weapons[0]`);
+
+      eng.pressSlotKey('slot2');
+      for (let i = 0; i < 6; i++) eng.step(0.05);
+      assert(eng.activeSlot === 1 && !eng.isKnifeActive(), `${label}: slot2 did not equip weapons[1]`);
+
+      eng.pressSlotKey('slot3');
+      assert(eng.activeSlot === 3 && eng.isKnifeActive(), `${label}: slot3 did not immediately equip knife (slot 3)`);
+
+      eng.pressSlotKey('slot4');
+      for (let i = 0; i < 5; i++) eng.step(0.05);
+      assert(
+        eng.activeSlot === 2 && !eng.isKnifeActive() && eng.getActiveWeapon()?.archetype === 'sidearm',
+        `${label}: slot4 did not equip Slot 4 sidearm (weapons[2])`
+      );
+
+      // Wheel down cycles: 2 -> 0 -> 1 -> 3 (knife) -> 2
+      const expectedCycle = [0, 1, 3, 2];
+      for (const expSlot of expectedCycle) {
+        eng.cycleWeaponWheel(1);
+        for (let i = 0; i < 6; i++) eng.step(0.05);
+        assert(eng.activeSlot === expSlot, `${label}: wheel cycle expected slot ${expSlot}, got ${eng.activeSlot}`);
+      }
+    };
+
+    loadEng.setGameMode('arena');
+    loadEng.setStartArena('plaza');
+    loadEng.startNewRun('vex');
+    loadEng.enemies = [loadEng.spawnEnemy('raider', [24, 0, -24])];
+    loadEng.spawnQueue = [];
+    verifySlotMapping(loadEng, 'Arena');
+
+    loadEng.setSpeedrunCourse('speedrun-1');
+    loadEng.startNewRun('rift');
+    loadEng.enemies = [loadEng.spawnEnemy('raider', [0, 4.5, -75])];
+    verifySlotMapping(loadEng, 'Speedrun');
+
+    // 45d. Immediate Knife Draw flourish (swapTimer === 0, knifeDrawProgress > 0) & ZERO-delay melee cancel!
+    loadEng.setGameMode('arena');
+    loadEng.setStartArena('plaza');
+    loadEng.startNewRun('vex');
+    loadEng.enemies = [loadEng.spawnEnemy('raider', [24, 0, -24])];
+    loadEng.spawnQueue = [];
+    const loadPriv = loadEng as unknown as { swapTimer: number };
+    loadEng.pressSlotKey('slot3');
+    const rsAfterDraw = loadEng.getRenderState();
+    assert(
+      loadEng.isKnifeActive() &&
+        loadPriv.swapTimer === 0 &&
+        rsAfterDraw.viewModel.knifeDrawProgress > 0 &&
+        rsAfterDraw.viewModel.knifeDrawProgress <= 1,
+      `Knife draw flourish failed: knife=${loadEng.isKnifeActive()}, swapTimer=${loadPriv.swapTimer}, drawProg=${rsAfterDraw.viewModel.knifeDrawProgress}`
+    );
+    // Immediate melee attack cancels draw flourish with zero delay!
+    assert(loadEng.triggerMeleeAttack(false), 'Immediate melee attack during knife draw flourish was blocked');
+    loadEng.step(0.02);
+    const rsAfterSlash = loadEng.getRenderState();
+    assert(
+      rsAfterSlash.viewModel.knifeDrawProgress === 0 && rsAfterSlash.viewModel.meleeSwingProgress > 0,
+      `Melee attack did not cancel knife draw flourish cleanly: drawProg=${rsAfterSlash.viewModel.knifeDrawProgress}, swingProg=${rsAfterSlash.viewModel.meleeSwingProgress}`
+    );
+    // Step past melee swing so we can inspect cleanly
+    for (let i = 0; i < 12; i++) loadEng.step(0.05);
+
+    // 45e. Chain-Inspect on Knife (F + F + Digit3) + Sidearm Inspect (inspectIsSidearm === true) + Fire/ADS cancel
+    loadEng.setKnifeSkin('kunai', false);
+    assert(loadEng.triggerInspect(), 'Knife fresh inspect failed');
+    let rsInsp = loadEng.getRenderState();
+    assert(
+      rsInsp.viewModel.inspectKind === 'kunai' &&
+        rsInsp.viewModel.inspectChainCount === 0 &&
+        !rsInsp.viewModel.inspectIsSidearm,
+      `Knife fresh inspect mismatch: kind=${rsInsp.viewModel.inspectKind}, chain=${rsInsp.viewModel.inspectChainCount}`
+    );
+    assert(loadEng.triggerInspect(), 'Knife chained F-key inspect failed');
+    rsInsp = loadEng.getRenderState();
+    assert(
+      rsInsp.viewModel.inspectChainCount === 1 && loadEng.buildHudSnapshot().inspectBanner?.chainCount === 1,
+      `Knife chained inspect did not increment chainCount to 1: got ${rsInsp.viewModel.inspectChainCount}`
+    );
+    // Pressing Digit3 while already holding knife chains inspect again!
+    loadEng.pressSlotKey('slot3');
+    rsInsp = loadEng.getRenderState();
+    assert(
+      rsInsp.viewModel.inspectChainCount === 2 && loadEng.buildHudSnapshot().inspectBanner?.chainCount === 2,
+      `Re-pressing slot3 while holding knife did not chain inspect to 2: got ${rsInsp.viewModel.inspectChainCount}`
+    );
+
+    // Switch to Slot 4 Sidearm -> inspectIsSidearm === true -> chain -> fire cancels -> re-inspect -> ADS cancels!
+    loadEng.pressSlotKey('slot4');
+    for (let i = 0; i < 5; i++) loadEng.step(0.05);
+    assert(loadEng.triggerInspect(), 'Sidearm inspect failed');
+    rsInsp = loadEng.getRenderState();
+    assert(
+      rsInsp.viewModel.inspectKind === 'weapon' &&
+        rsInsp.viewModel.inspectIsSidearm &&
+        rsInsp.viewModel.inspectChainCount === 0,
+      `Sidearm inspect flags mismatch: kind=${rsInsp.viewModel.inspectKind}, isSidearm=${rsInsp.viewModel.inspectIsSidearm}`
+    );
+    assert(loadEng.triggerInspect() && loadEng.getRenderState().viewModel.inspectChainCount === 1, 'Sidearm chain inspect failed');
+    loadEng.fireActiveWeapon();
+    rsInsp = loadEng.getRenderState();
+    assert(
+      rsInsp.viewModel.inspectKind === 'none' && rsInsp.viewModel.inspectChainCount === 0,
+      `Firing sidearm did not cancel inspect cleanly: kind=${rsInsp.viewModel.inspectKind}, chain=${rsInsp.viewModel.inspectChainCount}`
+    );
+    assert(loadEng.triggerInspect(), 'Second sidearm inspect failed');
+    loadEng.setTouchAds(true);
+    rsInsp = loadEng.getRenderState();
+    assert(
+      rsInsp.viewModel.inspectKind === 'none' && rsInsp.viewModel.inspectChainCount === 0,
+      `ADS did not cancel sidearm inspect cleanly: kind=${rsInsp.viewModel.inspectKind}`
+    );
+    loadEng.setTouchAds(false);
+
+    // Ensure all 6 knife draw/inspect audio calls are headless safe
+    const sfx45 = new FpsSoundSynth();
+    sfx45.playShoot('sidearm', 'shock');
+    for (const kId of expectedKnifeIds) {
+      sfx45.playKnifeDraw(kId);
+      sfx45.playInspect(true, kId, false, 1);
+    }
+    sfx45.playInspect(false, undefined, true, 1);
+
+    setActiveArena('plaza');
+    passed.push('45. V11.5 Loadout 1/2-Knife-Sidearm, 6 Knife Skins & Chain-Inspect Verification');
   }
 
   return { passed };

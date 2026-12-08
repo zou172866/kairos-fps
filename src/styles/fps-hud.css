@@ -19,6 +19,7 @@
   width: 100%;
   height: 100%;
   display: block;
+  transform: translateZ(0);
 }
 
 .fps-canvas-3d {
@@ -115,6 +116,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  contain: layout style;
 }
 
 .hud-top {
@@ -298,10 +300,10 @@
 
 @keyframes skillGlowPulse {
   from {
-    filter: brightness(1);
+    opacity: 0.86;
   }
   to {
-    filter: brightness(1.18);
+    opacity: 1;
   }
 }
 
@@ -424,11 +426,11 @@
 @keyframes goblinAlertPulse {
   from {
     transform: scale(1);
-    filter: brightness(0.98);
+    opacity: 0.88;
   }
   to {
     transform: scale(1.03);
-    filter: brightness(1.12);
+    opacity: 1;
   }
 }
 
@@ -4972,6 +4974,194 @@
 .bl-scope[data-bl-rotate="cw"] .touch-btn.is-reload {
   width: 44px;
   height: 44px;
+}
+
+/* ----------------------------------------------------------------------------
+   V11.6 Zero-React Live FPS/ms Telemetry Pill & Graphics/FPS Limit Controls
+   ---------------------------------------------------------------------------- */
+.fps-telemetry-pill {
+  position: absolute;
+  left: 14px;
+  bottom: 124px;
+  z-index: 23;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: color-mix(in srgb, var(--bl-panel) 84%, transparent);
+  border: 1.5px solid var(--bl-ink);
+  border-left: 3.5px solid var(--bl-echo);
+  box-shadow: 2px 2px 0 rgba(5, 6, 9, 0.72);
+  color: var(--bl-text);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 90ms ease, border-color 90ms ease;
+}
+
+.fps-telemetry-pill:hover {
+  background: var(--bl-hover);
+  border-left-color: var(--bl-accent);
+}
+
+.bl-scope[data-bl-mode="light"] .fps-telemetry-pill {
+  background: rgba(24, 30, 42, 0.88);
+  color: #E8EEF5;
+}
+
+.bl-scope[data-bl-mode="light"] .fps-telemetry-pill:hover {
+  background: rgba(16, 20, 30, 0.96);
+  border-left-color: var(--bl-accent);
+}
+
+.fps-preset-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  background: var(--bl-accent);
+  color: #10131A;
+  border: 1px solid var(--bl-ink);
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+@media (max-width: 900px) {
+  .fps-telemetry-pill {
+    left: 10px;
+    bottom: 12px;
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+}
+
+/* Mobile Touch Mode: dock cleanly on Top-Left right below compact Shield/HP bars (zero Radar/Joystick collision!) */
+.bl-scope[data-bl-touch="on"] .fps-telemetry-pill {
+  top: calc(max(6px, env(safe-area-inset-top)) + 64px);
+  left: max(10px, env(safe-area-inset-left));
+  bottom: auto;
+  font-size: 9.5px;
+  padding: 2px 6px;
+}
+
+@media (max-width: 560px) {
+  .bl-scope[data-bl-touch="on"] .fps-telemetry-pill {
+    top: calc(max(10px, env(safe-area-inset-top)) + 106px);
+    left: max(10px, env(safe-area-inset-left));
+    bottom: auto;
+  }
+}
+
+.bl-scope[data-bl-rotate="cw"] .fps-telemetry-pill,
+.bl-scope[data-bl-touch="on"][data-bl-rotate="cw"] .fps-telemetry-pill {
+  top: calc(max(6px, var(--safe-top)) + 64px);
+  left: max(10px, var(--safe-left));
+  bottom: auto;
+  font-size: 9.5px;
+  padding: 2px 6px;
+}
+
+.perf-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  background: var(--bl-inset);
+  border: 2px solid var(--bl-ink);
+  border-left: 5px solid var(--bl-echo);
+  box-shadow: 2.5px 2.5px 0 var(--bl-shadow-color);
+}
+
+.perf-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.perf-card-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--bl-echo);
+}
+
+.perf-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.perf-row-label {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--bl-text-sec);
+}
+
+.perf-pill-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.perf-pill-row.is-fps {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+@media (max-width: 560px) {
+  .perf-pill-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .perf-pill-row.is-fps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.bl-scope[data-bl-rotate="cw"] .perf-pill-row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.bl-scope[data-bl-rotate="cw"] .perf-pill-row.is-fps {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.perf-pill {
+  font-family: inherit;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--bl-panel);
+  color: var(--bl-text-sec);
+  border: 1.5px solid var(--bl-ink);
+  box-shadow: 1.5px 1.5px 0 var(--bl-shadow-color);
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 80ms ease, color 80ms ease;
+}
+
+.perf-pill:hover {
+  background: var(--bl-hover);
+  color: var(--bl-text);
+}
+
+.perf-pill.is-selected {
+  background: var(--bl-accent);
+  color: var(--bl-accent-fg);
+  font-weight: 900;
+  border-color: var(--bl-ink);
+  box-shadow: inset 0 0 0 1px var(--bl-ink), 2px 2px 0 var(--bl-shadow-color);
+}
+
+.perf-desc {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bl-text-muted);
+  line-height: 1.35;
 }
 
 .webgl-fallback {

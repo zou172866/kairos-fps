@@ -727,6 +727,14 @@ export class FpsGameEngine {
   private bannerColor = '#FFB900';
   private bannerTimer = 0;
   private hudEmitAccum = 0;
+  private hudDirty = false;
+  private hudFlushAccum = 0;
+  private controlPrefsSnapDirty = true;
+  private controlPrefsSnapCache: ControlPrefs | null = null;
+  private leaderboardSnapDirty = true;
+  private leaderboardSnapCache: LeaderboardEntry[] = [];
+  private metaSnapDirty = true;
+  private metaSnapCache: MetaProgression | null = null;
   private inspectedLootCache: GroundLoot3D | null = null;
 
   constructor(onHud: (snap: HudSnapshot) => void) {
@@ -774,6 +782,57 @@ export class FpsGameEngine {
     }
     this.sound.setMusicVolume(this.musicVolume);
     this.resetTitlePreview();
+  }
+
+  private persistMeta(): void {
+    this.metaSnapDirty = true;
+    saveMetaProgression(this.meta);
+  }
+
+  private getCachedControlPrefsSnap(): ControlPrefs {
+    if (this.controlPrefsSnapDirty || !this.controlPrefsSnapCache) {
+      this.controlPrefsSnapCache = cloneControlPrefs(this.controlPrefs);
+      this.controlPrefsSnapDirty = false;
+    }
+    return this.controlPrefsSnapCache;
+  }
+
+  private getCachedLeaderboardSnap(): LeaderboardEntry[] {
+    if (this.leaderboardSnapDirty || this.leaderboardSnapCache.length !== this.leaderboard.length) {
+      this.leaderboardSnapCache = this.leaderboard.map((r) => ({ ...r }));
+      this.leaderboardSnapDirty = false;
+    }
+    return this.leaderboardSnapCache;
+  }
+
+  private getCachedMetaSnap(): MetaProgression {
+    if (
+      this.metaSnapDirty ||
+      !this.metaSnapCache ||
+      this.metaSnapCache.vaultShards !== this.meta.vaultShards ||
+      this.metaSnapCache.achievements.length !== this.meta.achievements.length ||
+      this.metaSnapCache.discoveredLegendaries.length !== this.meta.discoveredLegendaries.length
+    ) {
+      this.metaSnapCache = {
+        ...this.meta,
+        ranks: { ...this.meta.ranks },
+        discoveredLegendaries: [...this.meta.discoveredLegendaries],
+        achievements: [...this.meta.achievements],
+      };
+      this.metaSnapDirty = false;
+    }
+    return this.metaSnapCache;
+  }
+
+  private tickHudFlush(dt: number): void {
+    this.hudFlushAccum += dt;
+    this.hudEmitAccum += dt;
+    if (
+      this.knifeHolsterGraceTimer <= 0 &&
+      ((this.hudDirty && this.hudFlushAccum >= 0.05) || this.hudEmitAccum >= 0.066)
+    ) {
+      this.emitHud(true);
+    }
   }
 
   private getHunterDef(): HunterClassDef {
@@ -1029,7 +1088,7 @@ export class FpsGameEngine {
       active: true,
       beamOn: true,
     }));
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public isKnifeActive(): boolean {
@@ -1057,7 +1116,7 @@ export class FpsGameEngine {
     if (this.phase === 'title') {
       this.resetTitlePreview();
     } else {
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -1073,7 +1132,7 @@ export class FpsGameEngine {
     if (this.phase === 'title') {
       this.resetTitlePreview();
     } else {
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -1098,7 +1157,7 @@ export class FpsGameEngine {
     if (this.phase === 'title') {
       this.resetTitlePreview();
     } else {
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -1116,7 +1175,7 @@ export class FpsGameEngine {
     if (this.phase === 'title') {
       this.resetTitlePreview();
     } else {
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -1136,7 +1195,7 @@ export class FpsGameEngine {
         return;
       }
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public startSpeedrunRush(): void {
@@ -1165,7 +1224,7 @@ export class FpsGameEngine {
         return;
       }
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public startCampaignRun(hunterId?: HunterId): void {
@@ -1470,7 +1529,7 @@ export class FpsGameEngine {
       );
     }
     this.requestPointerLock();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   private advanceCampaignStage(opts: {
@@ -1563,7 +1622,7 @@ export class FpsGameEngine {
       this.bulletTimeWasSlow = false;
       this.bulletTimeActionPulse = 0;
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   /**
@@ -1597,7 +1656,7 @@ export class FpsGameEngine {
       this.phase = 'playing';
       this.initSpeedrunStageEntities(true);
       this.requestPointerLock();
-      this.emitHud();
+      this.emitHud(true);
       return;
     }
     if (this.speedrunRushActive || this.speedrunRushEnabled) {
@@ -1698,7 +1757,7 @@ export class FpsGameEngine {
     );
     const cpLabel = this.speedrunCheckpointIndex > 0 ? `重生点 ${this.speedrunCheckpointIndex}` : '本关起点';
     this.showBanner(`🚩 已回${cpLabel} (+${penaltySec.toFixed(1)}s · 进度已保留)`, '#22FF94', 1.7);
-    this.emitHud();
+    this.emitHud(true);
     return true;
   }
 
@@ -1755,7 +1814,7 @@ export class FpsGameEngine {
     // Strict Red Line #5: ALWAYS set phase BEFORE releasePointerLock()!
     this.phase = 'upgrade';
     this.releasePointerLock();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   private spawnSpeedrunSoulWeapon(preferredArchetype?: ArchetypeId): WeaponItem {
@@ -2251,7 +2310,7 @@ export class FpsGameEngine {
     if (this.phase === 'victory') return;
     this.grantVaultShards(opts.shardsBonus);
     this.evaluateAchievements();
-    saveMetaProgression(this.meta);
+    this.persistMeta();
     if (this.score > 0) {
       this.recordRunToLeaderboard();
     }
@@ -2290,7 +2349,7 @@ export class FpsGameEngine {
     // Strict Red Line #5: ALWAYS set this.phase BEFORE releasePointerLock()!
     this.phase = 'victory';
     this.releasePointerLock();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   private spawnTrainCarSquad(carIdx: number): void {
@@ -2941,7 +3000,7 @@ export class FpsGameEngine {
     this.initWorldModeRun();
     this.sound.playStyleRankUp();
     this.requestPointerLock();
-    this.emitHud();
+    this.emitHud(true);
     return true;
   }
 
@@ -2949,7 +3008,7 @@ export class FpsGameEngine {
     if (!(mod in GRENADE_MOD_MAP)) return;
     this.grenadeMod = mod;
     this.grenadeMaxCooldown = this.getEffectiveGrenadeCooldown();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setCrosshairPrefs(prefs: CrosshairPrefs): void {
@@ -2958,26 +3017,26 @@ export class FpsGameEngine {
       thickness: clamp(Number(prefs.thickness.toFixed(1)), 1.5, 4),
     };
     saveCrosshairPrefs(this.crosshairPrefs);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public resetCrosshairPrefs(): void {
     this.crosshairPrefs = { ...DEFAULT_CROSSHAIR_PREFS };
     saveCrosshairPrefs(this.crosshairPrefs);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setMayhemLevel(level: MayhemLevel): void {
     const clamped = clamp(Math.floor(level), 0, 5) as MayhemLevel;
     this.mayhemLevel = clamped;
     this.grenadeMaxCooldown = this.getEffectiveGrenadeCooldown();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setDailySeedEnabled(enabled: boolean): void {
     this.dailySeedEnabled = Boolean(enabled);
     this.dailySeed = this.dailySeedEnabled ? getDailySeedString() : null;
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setMasterVolume(vol: number): void {
@@ -2990,14 +3049,14 @@ export class FpsGameEngine {
         // Ignore storage errors
       }
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setMusicVolume(vol: number): void {
     this.musicVolume = clamp(Number.isFinite(vol) ? vol : 0.68, 0, 1);
     saveMusicVolumePref(this.musicVolume);
     this.sound.setMusicVolume(this.musicVolume);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setMusicSelection(sel: MusicSelectionId): void {
@@ -3016,7 +3075,7 @@ export class FpsGameEngine {
       }
     }
     this.musicStepIndex = -1;
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public getActiveMusicTrackId(): MusicTrackId {
@@ -3073,9 +3132,9 @@ export class FpsGameEngine {
 
     this.meta.vaultShards -= cost;
     this.meta.ranks[field] = curLvl + 1;
-    saveMetaProgression(this.meta);
+    this.persistMeta();
     this.sound.playSalvage();
-    this.emitHud();
+    this.emitHud(true);
     return true;
   }
 
@@ -3090,10 +3149,10 @@ export class FpsGameEngine {
     }
     if (refunded > 0) {
       this.meta.vaultShards += refunded;
-      saveMetaProgression(this.meta);
+      this.persistMeta();
       this.sound.playSwap();
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   private grantVaultShards(amount: number): void {
@@ -3104,7 +3163,7 @@ export class FpsGameEngine {
     this.runShardsEarned += add;
     this.meta.vaultShards += add;
     this.meta.totalShardsEarned += add;
-    saveMetaProgression(this.meta);
+    this.persistMeta();
   }
 
   private discoverLegendary(legendaryId?: LegendaryEffectId): void {
@@ -3114,7 +3173,7 @@ export class FpsGameEngine {
       if (!this.newCodexDiscoveries.includes(legendaryId)) {
         this.newCodexDiscoveries.push(legendaryId);
       }
-      saveMetaProgression(this.meta);
+      this.persistMeta();
       this.evaluateAchievements();
     }
   }
@@ -3144,7 +3203,7 @@ export class FpsGameEngine {
       }
     }
     if (changed) {
-      saveMetaProgression(this.meta);
+      this.persistMeta();
     }
   }
 
@@ -3196,7 +3255,7 @@ export class FpsGameEngine {
         this.sound.playKnifeDraw(skin);
       }
     }
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public cycleKnifeSkin(): KnifeSkinId {
@@ -3326,6 +3385,7 @@ export class FpsGameEngine {
       .sort((a, b) => b.score - a.score || b.wave - a.wave)
       .slice(0, 8);
     this.leaderboard = merged;
+    this.leaderboardSnapDirty = true;
     const rankIdx = merged.findIndex((r) => r.id === entry.id);
     this.lastRunRank = rankIdx >= 0 ? rankIdx + 1 : null;
     if (this.score > this.bestScore) {
@@ -3349,16 +3409,17 @@ export class FpsGameEngine {
 
   public setSensitivity(sens: number): void {
     this.sensitivity = clamp(sens, 0.0007, 0.006);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public rebindKey(action: KeyAction, newCode: string): void {
     this.controlPrefs = rebindAction(this.controlPrefs, action, newCode);
+    this.controlPrefsSnapDirty = true;
     saveControlPrefs(this.controlPrefs);
     this.keys.clear();
     this.sprintToggleActive = false;
     this.crouchToggleActive = false;
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setMovementToggle(kind: 'sprint' | 'crouch', enabled: boolean): void {
@@ -3367,19 +3428,21 @@ export class FpsGameEngine {
       sprintToggle: kind === 'sprint' ? enabled : this.controlPrefs.sprintToggle,
       crouchToggle: kind === 'crouch' ? enabled : this.controlPrefs.crouchToggle,
     };
+    this.controlPrefsSnapDirty = true;
     this.sprintToggleActive = false;
     this.crouchToggleActive = false;
     saveControlPrefs(this.controlPrefs);
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public resetKeybinds(): void {
     this.controlPrefs = cloneControlPrefs(DEFAULT_CONTROL_PREFS);
+    this.controlPrefsSnapDirty = true;
     saveControlPrefs(this.controlPrefs);
     this.keys.clear();
     this.sprintToggleActive = false;
     this.crouchToggleActive = false;
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public getPlayerBodyHeight(): number {
@@ -3412,7 +3475,7 @@ export class FpsGameEngine {
     this.novaMaxCooldown = def.actionSkillCooldown;
     this.weapons = createStarterLoadout(hunterId);
     this.activeSlot = 0;
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public requestPointerLock(): void {
@@ -3778,7 +3841,7 @@ export class FpsGameEngine {
         this.setPaused(true);
         return;
       }
-      this.emitHud();
+      this.emitHud(true);
     };
 
     const onBlur = () => {
@@ -3833,7 +3896,7 @@ export class FpsGameEngine {
     }
 
     this.meta.totalRuns += 1;
-    saveMetaProgression(this.meta);
+    this.persistMeta();
 
     this.mods = defaultMods();
     this.mods.critChanceBonus = def.critBonus;
@@ -4140,7 +4203,7 @@ export class FpsGameEngine {
     }
     this.syncActiveMusicTrack(false);
     this.requestPointerLock();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public setPaused(paused: boolean): void {
@@ -4153,14 +4216,14 @@ export class FpsGameEngine {
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
       this.releasePointerLock();
-      this.emitHud();
+      this.emitHud(true);
     } else if (!paused && this.phase === 'paused') {
       this.phase = 'playing';
       this.keys.clear();
       this.clearTouchInputs();
       this.prevCrouchHeld = false;
       this.requestPointerLock();
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -4188,7 +4251,7 @@ export class FpsGameEngine {
       this.cancelInspect();
       this.releasePointerLock();
       this.sound.playInventoryOpen(true);
-      this.emitHud();
+      this.emitHud(true);
     } else if (!open && this.phase === 'inventory') {
       this.phase = 'playing';
       this.keys.clear();
@@ -4196,7 +4259,7 @@ export class FpsGameEngine {
       this.prevCrouchHeld = false;
       this.sound.playInventoryOpen(false);
       this.requestPointerLock();
-      this.emitHud();
+      this.emitHud(true);
     }
   }
 
@@ -4476,7 +4539,7 @@ export class FpsGameEngine {
     if (this.pendingExtraUpgrades > 0) {
       this.pendingExtraUpgrades -= 1;
       this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng);
-      this.emitHud();
+      this.emitHud(true);
       return;
     }
 
@@ -4486,7 +4549,7 @@ export class FpsGameEngine {
     if (this.gameMode !== 'arena') {
       this.upgradeTitle = '';
       this.requestPointerLock();
-      this.emitHud();
+      this.emitHud(true);
       return;
     }
 
@@ -4510,14 +4573,14 @@ export class FpsGameEngine {
       this.triggerComicCallout('portal');
       this.showBanner('✦ 秘藏传送门已开 · 走入中央或按 [E] 进第二幕', '#00D2FF', 2.4);
       this.requestPointerLock();
-      this.emitHud();
+      this.emitHud(true);
       return;
     }
 
     this.wave += 1;
     this.startWave(this.wave);
     this.requestPointerLock();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public spawnCrates(): void {
@@ -5029,7 +5092,7 @@ export class FpsGameEngine {
     this.musicNextStepAudioTime = null;
     this.beatLastRewardedIdx = -1;
     this.clearTriggerFlow();
-    this.emitHud();
+    this.emitHud(true);
   }
 
   private getBeatPhase(): number {
@@ -5328,7 +5391,7 @@ export class FpsGameEngine {
       this.enchantScrolls -= 1;
     } else if (this.meta.vaultShards >= ENCHANT_SHARD_COST) {
       this.meta.vaultShards -= ENCHANT_SHARD_COST;
-      saveMetaProgression(this.meta);
+      this.persistMeta();
     } else {
       return false;
     }
@@ -5337,7 +5400,7 @@ export class FpsGameEngine {
     const em = WEAPON_ENCHANT_META[enchantId];
     this.sound.playEnchantForge();
     this.showBanner(`✨ 武器附魔成功：【${w.name}】注入「${em.name}」!`, em.hex, 2.5);
-    this.emitHud();
+    this.emitHud(true);
     return true;
   }
 
@@ -8291,7 +8354,7 @@ export class FpsGameEngine {
       }
       if (curIdx > STYLE_RANK_ORDER.indexOf(this.meta.highestStyleRank)) {
         this.meta.highestStyleRank = this.styleRank;
-        saveMetaProgression(this.meta);
+        this.persistMeta();
       }
       if (this.styleRank === 'SSS') {
         if (!this.sssQuipPlayedThisRun) {
@@ -8530,7 +8593,7 @@ export class FpsGameEngine {
         this.runBossCrystalKills += 1;
       }
       this.grantVaultShards(Math.round(10 * mayhem.shardMult));
-      saveMetaProgression(this.meta);
+      this.persistMeta();
       this.pushText(e.x, e.y + 3.8, e.z, 'VAULT FOUNTAIN! 秘藏喷泉!', '#FFB900', 26, true, false);
       const bossDrop1 = this.dropLootAt(e.x - 1.8, e.z + 0.6, this.wave + 1, 'legendary');
       const bossDrop2 = this.dropLootAt(e.x + 1.8, e.z + 0.6, this.wave + 2, 'pearl');
@@ -8570,7 +8633,7 @@ export class FpsGameEngine {
         this.runBossCrystalKills += 1;
       }
       this.grantVaultShards(Math.round(15 * mayhem.shardMult));
-      saveMetaProgression(this.meta);
+      this.persistMeta();
       this.triggerComicCallout('archonKill');
       this.pushText(e.x, e.y + 3.5, e.z, 'ARCHON SLAIN! 猩红执政官击坠!', '#FF3B30', 26, true, false);
       const archonDrop1 = this.dropLootAt(e.x - 1.8, e.z + 0.6, this.wave + 1, 'pearl');
@@ -9912,7 +9975,7 @@ export class FpsGameEngine {
     this.spawnRing(this.playerX, this.playerY + 0.5, this.playerZ, [0.0, 0.88, 1.0], 8.0);
     this.triggerComicCallout('portal');
     this.showBanner('✦ 已跃迁至第二幕【轨道裂隙堡垒】· 全装备继承 · 准备迎战猩红执政官!', '#FF4D4D', 3.4);
-    this.emitHud();
+    this.emitHud(true);
     return true;
   }
 
@@ -9922,7 +9985,7 @@ export class FpsGameEngine {
 
     if (this.meta.vaultShards >= 3) {
       this.meta.vaultShards -= 3;
-      saveMetaProgression(this.meta);
+      this.persistMeta();
     } else if (this.score >= 500) {
       this.score -= 500;
     } else if (!forcedOutcome) {
@@ -10029,7 +10092,7 @@ export class FpsGameEngine {
     if (!cur) return false;
 
     this.meta.vaultShards -= 3;
-    saveMetaProgression(this.meta);
+    this.persistMeta();
 
     const { weapon: upgraded, overcharged } = upgradeWeaponToWave(cur, this.wave);
     upgraded.magSize = Math.max(1, Math.round(upgraded.baseMagSize * this.mods.magMult));
@@ -10635,7 +10698,7 @@ export class FpsGameEngine {
   }
 
   public step(rawDt: number): void {
-    const dt = clamp(rawDt, 0.001, 0.05);
+    const dt = clamp(rawDt, 0.0004, 0.05);
     this.elapsed += dt;
 
     if (this.phase === 'title') {
@@ -10817,11 +10880,7 @@ export class FpsGameEngine {
         this.updateWorldModeState(dt, 0);
         if (this.phase !== 'playing') return;
       }
-      this.hudEmitAccum += dt;
-      if (this.hudEmitAccum >= 0.066) {
-        this.hudEmitAccum = 0;
-        this.emitHud();
-      }
+      this.tickHudFlush(dt);
       return;
     }
 
@@ -11128,11 +11187,11 @@ export class FpsGameEngine {
           this.grantVaultShards(runEndShards);
           this.meta.highestWave = Math.max(this.meta.highestWave, this.wave);
           this.evaluateAchievements();
-          saveMetaProgression(this.meta);
+          this.persistMeta();
           this.recordRunToLeaderboard();
         }
         this.releasePointerLock();
-        this.emitHud();
+        this.emitHud(true);
         return;
       }
     } else if (!this.mods.shieldLockedZero) {
@@ -11288,7 +11347,7 @@ export class FpsGameEngine {
         }
         this.grantVaultShards(Math.max(1, Math.round((1 + Math.floor(this.wave / 2)) * mayhem.shardMult)));
         this.evaluateAchievements();
-        saveMetaProgression(this.meta);
+        this.persistMeta();
         this.emitHud();
       }
       this.waveClearDelay += dt;
@@ -11334,7 +11393,7 @@ export class FpsGameEngine {
         // Set phase BEFORE exitPointerLock so pointerlockchange never switches to paused!
         this.phase = 'upgrade';
         this.releasePointerLock();
-        this.emitHud();
+        this.emitHud(true);
         return;
       }
     }
@@ -11421,12 +11480,8 @@ export class FpsGameEngine {
     this.inspectedLootCache = this.findInspectedLoot();
     this.nearbyTerminal = this.computeNearbyTerminal();
 
-    // Emit React HUD snapshot at ~15Hz
-    this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.066) {
-      this.hudEmitAccum = 0;
-      this.emitHud();
-    }
+    // Coalesced React HUD flush (max ~20Hz during active combat, zero DOM spikes during rapid 3-1 tuck!)
+    this.tickHudFlush(dt);
   }
 
   private updateWorldModeState(dt: number, worldDt: number): void {
@@ -14352,7 +14407,7 @@ export class FpsGameEngine {
           ? 100
           : Math.round((1 - this.novaCooldown / Math.max(0.1, skillMaxCd)) * 100),
       stance: this.getMovementStance(),
-      controlPrefs: cloneControlPrefs(this.controlPrefs),
+      controlPrefs: this.getCachedControlPrefsSnap(),
       ffylActive: this.ffylActive,
       ffylTimeLeft: Math.max(0, Number(this.ffylTimeLeft.toFixed(1))),
       ffylMaxTime: this.ffylMaxTime,
@@ -14374,7 +14429,7 @@ export class FpsGameEngine {
       adsActive: this.adsAlpha > 0.45,
       inspectedLoot: this.inspectedLootCache ? { ...this.inspectedLootCache.weapon } : null,
       inspectBanner: this.inspectBanner ? { ...this.inspectBanner } : null,
-      leaderboard: this.leaderboard.map((r) => ({ ...r })),
+      leaderboard: this.getCachedLeaderboardSnap(),
       lastRunRank: this.lastRunRank,
       waveContract: this.waveContract ? { ...this.waveContract } : null,
       goblinActive: Boolean(goblinEntity),
@@ -14382,12 +14437,7 @@ export class FpsGameEngine {
       mayhemLevel: this.mayhemLevel,
       mayhemModifierText: `${mayhem.badge} ${mayhem.modifierTitle}：${mayhem.modifierDesc}`,
       dailySeed: this.dailySeed,
-      meta: {
-        ...this.meta,
-        ranks: { ...this.meta.ranks },
-        discoveredLegendaries: [...this.meta.discoveredLegendaries],
-        achievements: [...this.meta.achievements],
-      },
+      meta: this.getCachedMetaSnap(),
       runShardsEarned: this.runShardsEarned,
       newCodexDiscoveries: [...this.newCodexDiscoveries],
       boss: bossEntity
@@ -14489,7 +14539,14 @@ export class FpsGameEngine {
     };
   }
 
-  public emitHud(): void {
-    this.onHud(this.buildHudSnapshot());
+  public emitHud(immediate = false): void {
+    if (immediate || this.phase !== 'playing') {
+      this.hudDirty = false;
+      this.hudFlushAccum = 0;
+      this.hudEmitAccum = 0;
+      this.onHud(this.buildHudSnapshot());
+      return;
+    }
+    this.hudDirty = true;
   }
 }

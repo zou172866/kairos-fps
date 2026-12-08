@@ -3,6 +3,25 @@ import type { Vec3 } from '../engine/math3d';
 export type ThemeMode = 'mocha' | 'light';
 export type LineworkMode = 'comic' | 'clean';
 
+export type GraphicsPresetId = 'ultra' | 'balanced' | 'esports' | 'potato';
+export type FpsLimitOption = 0 | 60 | 120 | 144 | 180 | 240;
+
+export interface GraphicsPresetMeta {
+  id: GraphicsPresetId;
+  label: string;
+  shortLabel: string;
+  desc: string;
+}
+
+export const GRAPHICS_PRESETS: readonly GraphicsPresetMeta[] = [
+  { id: 'ultra', label: '原生高清', shortLabel: '高清', desc: '满血漫画描边与高分屏细节' },
+  { id: 'balanced', label: '高帧均衡', shortLabel: '均衡', desc: '1080p 像素上限 · 兼顾锐度与 120-240Hz' },
+  { id: 'esports', label: '电竞 300Hz', shortLabel: '300Hz', desc: '去远景杂边 · 仅保留敌人/枪刀锐利轮廓冲满帧' },
+  { id: 'potato', label: '低配流畅', shortLabel: '流畅', desc: '720p 轻量渲染 · 集显/老机稳 60-120 FPS' },
+];
+
+export const FPS_LIMIT_OPTIONS: readonly FpsLimitOption[] = [0, 60, 120, 144, 180, 240];
+
 export type MusicTrackId =
   | 'lobby-horizon'
   | 'plaza-synthwave'

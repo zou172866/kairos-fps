@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CodexModal } from './components/CodexModal';
 import { EndPauseModal } from './components/EndPauseModal';
 import { FpsHud } from './components/FpsHud';
@@ -9,11 +9,84 @@ import { UpgradeModal } from './components/UpgradeModal';
 import { FpsWebGLRenderer } from './engine/fpsWebglRenderer';
 import { FpsGameEngine } from './game/fpsEngine';
 import { renderOverlay2D } from './game/overlay2d';
-import type { HudSnapshot, LineworkMode, ThemeMode } from './game/types';
+import {
+  FPS_LIMIT_OPTIONS,
+  GRAPHICS_PRESETS,
+  type FpsLimitOption,
+  type GraphicsPresetId,
+  type HudSnapshot,
+  type LineworkMode,
+  type ThemeMode,
+} from './game/types';
 
 export type TouchModePref = 'auto' | 'on' | 'off';
 
 const TOUCH_MODE_STORAGE_KEY = 'kairos-fps-touch-mode-v1';
+const GRAPHICS_PRESET_STORAGE_KEY = 'kairos-fps-gfx-preset-v1';
+const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v1';
+const SHOW_FPS_STORAGE_KEY = 'kairos-fps-show-fps-v1';
+
+function loadGraphicsPreset(): GraphicsPresetId {
+  if (typeof window === 'undefined') return 'balanced';
+  try {
+    const raw = window.localStorage.getItem(GRAPHICS_PRESET_STORAGE_KEY);
+    if (raw === 'ultra' || raw === 'balanced' || raw === 'esports' || raw === 'potato') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'balanced';
+}
+
+function saveGraphicsPreset(preset: GraphicsPresetId): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GRAPHICS_PRESET_STORAGE_KEY, preset);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadFpsLimit(): FpsLimitOption {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = Number(window.localStorage.getItem(FPS_LIMIT_STORAGE_KEY));
+    if (FPS_LIMIT_OPTIONS.includes(raw as FpsLimitOption)) {
+      return raw as FpsLimitOption;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 0;
+}
+
+function saveFpsLimit(limit: FpsLimitOption): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(FPS_LIMIT_STORAGE_KEY, String(limit));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadShowFps(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(SHOW_FPS_STORAGE_KEY);
+    if (raw === '0') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+function saveShowFps(show: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SHOW_FPS_STORAGE_KEY, show ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadTouchModePref(): TouchModePref {
   if (typeof window === 'undefined') return 'auto';
@@ -51,11 +124,16 @@ export function App() {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<FpsGameEngine | null>(null);
+  const rendererRef = useRef<FpsWebGLRenderer | null>(null);
+  const fpsPillTextRef = useRef<HTMLSpanElement | null>(null);
 
   const [theme, setTheme] = useState<ThemeMode>('mocha');
   const [linework, setLinework] = useState<LineworkMode>('comic');
   const [scanOn, setScanOn] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPresetId>(loadGraphicsPreset);
+  const [fpsLimit, setFpsLimit] = useState<FpsLimitOption>(loadFpsLimit);
+  const [showFps, setShowFps] = useState<boolean>(loadShowFps);
   const [touchModePref, setTouchModePref] = useState<TouchModePref>(loadTouchModePref);
   const [detectedTouch, setDetectedTouch] = useState<boolean>(detectCoarseTouchDevice);
   const [landscapeLocked, setLandscapeLocked] = useState(false);
@@ -71,6 +149,10 @@ export function App() {
 
   const touchActiveRef = useRef(touchActive);
   touchActiveRef.current = touchActive;
+  const graphicsPresetRef = useRef(graphicsPreset);
+  graphicsPresetRef.current = graphicsPreset;
+  const fpsLimitRef = useRef(fpsLimit);
+  fpsLimitRef.current = fpsLimit;
   const landscapeActiveRef = useRef(landscapeActive);
   landscapeActiveRef.current = landscapeActive;
   const virtualRotateCwRef = useRef(virtualRotateCw);
@@ -91,11 +173,14 @@ export function App() {
     let renderer: FpsWebGLRenderer | null = null;
     try {
       renderer = new FpsWebGLRenderer(glCanvas);
+      renderer.setGraphicsPreset(graphicsPresetRef.current);
+      rendererRef.current = renderer;
     } catch (err) {
       setGlError(err instanceof Error ? err.message : 'WebGL2 初始化失败');
       return () => {
         engine.sound.dispose();
         engineRef.current = null;
+        rendererRef.current = null;
       };
     }
 
@@ -138,18 +223,57 @@ export function App() {
     };
     window.addEventListener('pointerdown', handleTouchDetect, { capture: true, passive: true });
 
-    // Single synchronized requestAnimationFrame loop:
+    // Single synchronized requestAnimationFrame loop with precision FPS cap & zero-React telemetry:
     // engine.step(dt) -> WebGL2 render -> 2D comic overlay projection using exact viewProj!
     let rafId = 0;
-    let lastTime = performance.now();
+    let lastRenderTime = performance.now();
+    let frameGateTime = lastRenderTime;
+    let fpsSampleStart = lastRenderTime;
+    let fpsFrameCount = 0;
+    let cpuMsSum = 0;
+
     const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
+      rafId = requestAnimationFrame(tick);
+
+      const limit = fpsLimitRef.current;
+      if (limit > 0) {
+        const minFrameMs = 1000 / limit;
+        if (now - frameGateTime < minFrameMs - 0.35) {
+          return;
+        }
+        frameGateTime = now - frameGateTime > minFrameMs * 2 ? now : frameGateTime + minFrameMs;
+      } else {
+        frameGateTime = now;
+      }
+
+      const dt = Math.min(0.05, Math.max(0.0004, (now - lastRenderTime) / 1000));
+      lastRenderTime = now;
+
+      const tStart = performance.now();
       engine.step(dt);
       const frame = engine.getRenderState();
       const viewProj = renderer!.render(frame);
-      renderOverlay2D(hudCanvas, frame, viewProj);
-      rafId = requestAnimationFrame(tick);
+      renderOverlay2D(hudCanvas, frame, viewProj, graphicsPresetRef.current);
+      const tEnd = performance.now();
+
+      fpsFrameCount += 1;
+      cpuMsSum += Math.max(0, tEnd - tStart);
+      const elapsedSampleMs = now - fpsSampleStart;
+      if (elapsedSampleMs > 1500) {
+        fpsSampleStart = now;
+        fpsFrameCount = 0;
+        cpuMsSum = 0;
+      } else if (elapsedSampleMs >= 250) {
+        const fps = Math.round((fpsFrameCount * 1000) / Math.max(1, elapsedSampleMs));
+        const avgCpuMs = cpuMsSum / Math.max(1, fpsFrameCount);
+        const pillEl = fpsPillTextRef.current;
+        if (pillEl) {
+          pillEl.textContent = `${fps} FPS · ${avgCpuMs.toFixed(1)}ms`;
+        }
+        fpsSampleStart = now;
+        fpsFrameCount = 0;
+        cpuMsSum = 0;
+      }
     };
     rafId = requestAnimationFrame(tick);
 
@@ -160,6 +284,7 @@ export function App() {
       detachDom();
       engine.sound.dispose();
       renderer?.destroy();
+      rendererRef.current = null;
       engineRef.current = null;
     };
   }, []);
@@ -177,6 +302,10 @@ export function App() {
   useEffect(() => {
     engineRef.current?.setTouchMode(touchActive);
   }, [touchActive]);
+
+  useEffect(() => {
+    rendererRef.current?.setGraphicsPreset(graphicsPreset);
+  }, [graphicsPreset]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -223,6 +352,29 @@ export function App() {
   const toggleLinework = () => setLinework((l) => (l === 'comic' ? 'clean' : 'comic'));
   const toggleScan = () => setScanOn((s) => !s);
   const toggleSound = () => setSoundOn((s) => !s);
+  const handleSelectGraphicsPreset = (preset: GraphicsPresetId) => {
+    setGraphicsPreset(preset);
+    saveGraphicsPreset(preset);
+  };
+  const cycleGraphicsPreset = () => {
+    setGraphicsPreset((prev) => {
+      const idx = GRAPHICS_PRESETS.findIndex((p) => p.id === prev);
+      const next = GRAPHICS_PRESETS[(idx + 1) % GRAPHICS_PRESETS.length].id;
+      saveGraphicsPreset(next);
+      return next;
+    });
+  };
+  const handleSelectFpsLimit = (limit: FpsLimitOption) => {
+    setFpsLimit(limit);
+    saveFpsLimit(limit);
+  };
+  const toggleShowFps = () => {
+    setShowFps((prev) => {
+      const next = !prev;
+      saveShowFps(next);
+      return next;
+    });
+  };
   const cycleTouchMode = () => {
     setTouchModePref((prev) => {
       const next: TouchModePref = prev === 'auto' ? 'on' : prev === 'on' ? 'off' : 'auto';
@@ -230,6 +382,23 @@ export function App() {
       return next;
     });
   };
+
+  // Stable callbacks for React.memo(FpsHud)
+  const handleHudSelectSlot = useCallback((idx: number) => engineRef.current?.switchSlot(idx), []);
+  const handleHudInspect = useCallback(() => engineRef.current?.triggerInspect(), []);
+  const handleHudOpenInventory = useCallback(() => engineRef.current?.setInventoryOpen(true), []);
+  const handleHudTriggerNova = useCallback(() => engineRef.current?.triggerActionSkill(), []);
+  const handleHudTriggerGrenade = useCallback(() => engineRef.current?.triggerGrenade(), []);
+  const handleHudTriggerGrapple = useCallback(() => engineRef.current?.triggerGrapple(), []);
+  const handleHudTossCoin = useCallback(() => engineRef.current?.tossVaultCoin(), []);
+  const handleHudTriggerDiscard = useCallback(() => engineRef.current?.triggerDiscardSkill(), []);
+  const handleHudRestartSpeedrun = useCallback(() => engineRef.current?.restartSpeedrun(), []);
+  const handleHudInteractTerminal = useCallback(() => engineRef.current?.interactNearbyTerminal(), []);
+  const handleHudRequestLock = useCallback(() => engineRef.current?.requestPointerLock(), []);
+  const handleHudPause = useCallback(() => engineRef.current?.setPaused(true), []);
+
+  const activePresetMeta =
+    GRAPHICS_PRESETS.find((p) => p.id === graphicsPreset) ?? GRAPHICS_PRESETS[1];
 
   const toggleLandscape = async () => {
     const reqId = ++landscapeReqSeqRef.current;
@@ -320,6 +489,20 @@ export function App() {
       <canvas ref={hudCanvasRef} className="fps-canvas-2d" aria-hidden="true" />
       <div className="fps-scanlines" aria-hidden="true" />
 
+      {!glError && showFps && (
+        <button
+          type="button"
+          className="fps-telemetry-pill bl-tabular"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={cycleGraphicsPreset}
+          title={`当前画质：${activePresetMeta.label}（${activePresetMeta.desc}）· 帧率上限：${fpsLimit === 0 ? '不限' : `${fpsLimit} FPS`} · 点击快速切换画质档位`}
+          aria-label={`实时帧率与画质档位：${activePresetMeta.label}，点击切换画质`}
+        >
+          <span ref={fpsPillTextRef}>-- FPS · 0.0ms</span>
+          <span className="fps-preset-tag">{activePresetMeta.shortLabel}</span>
+        </button>
+      )}
+
       {glError && (
         <div className="webgl-fallback" role="alert">
           <div className="bl-card-wrap modal-compact">
@@ -395,6 +578,12 @@ export function App() {
           onToggleTheme={toggleTheme}
           onToggleLinework={toggleLinework}
           onToggleSound={toggleSound}
+          graphicsPreset={graphicsPreset}
+          fpsLimit={fpsLimit}
+          showFps={showFps}
+          onChangeGraphicsPreset={handleSelectGraphicsPreset}
+          onChangeFpsLimit={handleSelectFpsLimit}
+          onToggleShowFps={toggleShowFps}
           touchActive={touchActive}
           landscapeActive={landscapeActive}
           onToggleLandscape={() => void toggleLandscape()}
@@ -438,18 +627,18 @@ export function App() {
           hud={hud}
           theme={theme}
           touchActive={touchActive}
-          onSelectSlot={(idx) => engineRef.current?.switchSlot(idx)}
-          onInspect={() => engineRef.current?.triggerInspect()}
-          onOpenInventory={() => engineRef.current?.setInventoryOpen(true)}
-          onTriggerNova={() => engineRef.current?.triggerActionSkill()}
-          onTriggerGrenade={() => engineRef.current?.triggerGrenade()}
-          onTriggerGrapple={() => engineRef.current?.triggerGrapple()}
-          onTossCoin={() => engineRef.current?.tossVaultCoin()}
-          onTriggerDiscardSkill={() => engineRef.current?.triggerDiscardSkill()}
-          onRestartSpeedrun={() => engineRef.current?.restartSpeedrun()}
-          onInteractTerminal={() => engineRef.current?.interactNearbyTerminal()}
-          onRequestLock={() => engineRef.current?.requestPointerLock()}
-          onPause={() => engineRef.current?.setPaused(true)}
+          onSelectSlot={handleHudSelectSlot}
+          onInspect={handleHudInspect}
+          onOpenInventory={handleHudOpenInventory}
+          onTriggerNova={handleHudTriggerNova}
+          onTriggerGrenade={handleHudTriggerGrenade}
+          onTriggerGrapple={handleHudTriggerGrapple}
+          onTossCoin={handleHudTossCoin}
+          onTriggerDiscardSkill={handleHudTriggerDiscard}
+          onRestartSpeedrun={handleHudRestartSpeedrun}
+          onInteractTerminal={handleHudInteractTerminal}
+          onRequestLock={handleHudRequestLock}
+          onPause={handleHudPause}
         />
       )}
 
@@ -495,6 +684,12 @@ export function App() {
           soundOn={soundOn}
           touchModePref={touchModePref}
           onCycleTouchMode={cycleTouchMode}
+          graphicsPreset={graphicsPreset}
+          fpsLimit={fpsLimit}
+          showFps={showFps}
+          onChangeGraphicsPreset={handleSelectGraphicsPreset}
+          onChangeFpsLimit={handleSelectFpsLimit}
+          onToggleShowFps={toggleShowFps}
           landscapeActive={landscapeActive}
           onToggleLandscape={() => void toggleLandscape()}
           onSelectGrenadeMod={(mod) => engineRef.current?.setGrenadeMod(mod)}

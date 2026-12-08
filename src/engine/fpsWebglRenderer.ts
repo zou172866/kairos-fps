@@ -10,6 +10,7 @@ import type {
   ArenaId,
   ElementId,
   EnemyKind,
+  GraphicsPresetId,
   GrenadeModId,
   KnifeSkinId,
   ModeObjectiveNode3D,
@@ -343,6 +344,8 @@ export class FpsWebGLRenderer {
   private cachedCssW = 1280;
   private cachedCssH = 720;
   private lastDpr = 1;
+  private effectiveDpr = 1;
+  private graphicsPreset: GraphicsPresetId = 'balanced';
   private sizeDirty = true;
   private resizeObserver: ResizeObserver | null = null;
   private onWindowResize: (() => void) | null = null;
@@ -351,11 +354,14 @@ export class FpsWebGLRenderer {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', {
+    const baseAttrs: WebGLContextAttributes = {
       antialias: true,
       alpha: false,
       powerPreference: 'high-performance',
-    });
+    };
+    const gl =
+      canvas.getContext('webgl2', { ...baseAttrs, desynchronized: true } as WebGLContextAttributes) ??
+      canvas.getContext('webgl2', baseAttrs);
     if (!gl) {
       throw new Error('WebGL2 is unavailable in this browser context');
     }
@@ -587,7 +593,7 @@ export class FpsWebGLRenderer {
 
     this.rebuildArena('mocha', 'plaza');
     gl.enable(gl.DEPTH_TEST);
-    gl.depthFunc(gl.LEQUAL);
+    gl.depthFunc(gl.LESS);
 
     // Measure CSS size once & track changes asynchronously via ResizeObserver (zero per-frame layout reflow)
     this.cachedCssW = Math.max(1, canvas.clientWidth || window.innerWidth || 1280);
@@ -696,15 +702,39 @@ export class FpsWebGLRenderer {
     this.arenaPropsGpu = this.uploadMesh(built.propsMesh);
   }
 
+  public setGraphicsPreset(preset: GraphicsPresetId): void {
+    if (this.graphicsPreset === preset) return;
+    this.graphicsPreset = preset;
+    this.sizeDirty = true;
+  }
+
   public resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rawDpr = window.devicePixelRatio || 1;
+    const dpr =
+      this.graphicsPreset === 'ultra'
+        ? Math.min(rawDpr, Math.max(this.cachedCssW, this.cachedCssH) >= 2000 ? 1.5 : 2.0)
+        : Math.min(rawDpr, 1.0);
     if (!this.sizeDirty && dpr === this.lastDpr) {
       return;
     }
     this.lastDpr = dpr;
     this.sizeDirty = false;
-    const w = Math.max(1, Math.round(this.cachedCssW * dpr));
-    const h = Math.max(1, Math.round(this.cachedCssH * dpr));
+    let w = Math.max(1, Math.round(this.cachedCssW * dpr));
+    let h = Math.max(1, Math.round(this.cachedCssH * dpr));
+    const maxPixels =
+      this.graphicsPreset === 'ultra'
+        ? 0
+        : this.graphicsPreset === 'balanced'
+          ? 1920 * 1080
+          : this.graphicsPreset === 'esports'
+            ? 1600 * 900
+            : 1280 * 720;
+    if (maxPixels > 0 && w * h > maxPixels) {
+      const scale = Math.sqrt(maxPixels / (w * h));
+      w = Math.max(1, Math.round(w * scale));
+      h = Math.max(1, Math.round(h * scale));
+    }
+    this.effectiveDpr = w / Math.max(1, this.cachedCssW);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -715,8 +745,10 @@ export class FpsWebGLRenderer {
   private resetLineStream(): void {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, STREAM_LINE_MAX_VERTS * 3 * 4, gl.STREAM_DRAW);
-    this.lineCursor = 0;
+    if (this.lineCursor > 0) {
+      gl.bufferData(gl.ARRAY_BUFFER, STREAM_LINE_MAX_VERTS * 3 * 4, gl.STREAM_DRAW);
+      this.lineCursor = 0;
+    }
   }
 
   private drawStreamLineVerts(mode: number, verts: Float32Array, vertCount: number): void {
@@ -794,7 +826,7 @@ export class FpsWebGLRenderer {
       gl.drawArrays(gl.TRIANGLES, 0, gpu.vertexCount);
     }
 
-    if (gpu.creaseVertexCount > 0) {
+    if (gpu.creaseVertexCount > 0 && shared.creaseAlpha > 0.001) {
       gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -870,7 +902,7 @@ export class FpsWebGLRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
 
     // Pass 3: Hard-Crease Interior Ink Panel Lines
-    if (opts.gpu.creaseVertexCount > 0) {
+    if (opts.gpu.creaseVertexCount > 0 && opts.creaseAlpha > 0.001) {
       gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -965,44 +997,18 @@ export class FpsWebGLRenderer {
     const viewProj = mat4Multiply(proj, view);
     this.lastViewProj = viewProj;
 
-    // =========================================================================
-    // PASS 0: Procedural Kairos Comic Sky Dome (depth & cull disabled cleanly)
-    // =========================================================================
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.useProgram(this.skyProg);
-    gl.uniform3fv(this.skyU.uCamForward, fwd);
-    gl.uniform3fv(this.skyU.uCamRight, right);
-    gl.uniform3fv(this.skyU.uCamUp, up);
-    gl.uniform1f(this.skyU.uTanHalfFov, Math.tan(fovRad * 0.5));
-    gl.uniform1f(this.skyU.uAspect, aspect);
-    gl.uniform1f(this.skyU.uLightMode, lightMode);
-    gl.uniform1f(this.skyU.uLineworkStrength, lineStrength);
-    const btWarp = state.bulletTimeMode
-      ? Math.max(0, Math.min(0.68, (1 - state.worldTimeScale) * 0.72))
-      : 0;
-    const effTimeWarp = Math.max(state.timeWarpAlpha, btWarp);
-    const arenaSkyMode =
-      state.arenaId === 'citadel'
-        ? 1.0
-        : state.arenaId === 'train-foundry'
-          ? 0.88
-          : state.arenaId === 'speedrun-5'
-            ? 0.85
-            : state.arenaId === 'speedrun-3'
-              ? 0.65
-              : state.arenaId === 'train-heist'
-                ? 0.35
-                : 0.0;
-    gl.uniform1f(this.skyU.uTime, state.elapsed);
-    gl.uniform1f(this.skyU.uTimeWarp, effTimeWarp);
-    gl.uniform1f(this.skyU.uArenaMode, arenaSkyMode);
-    gl.bindVertexArray(this.skyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindVertexArray(null);
-    gl.depthMask(true);
+    // Ensure clean depth state before opaque world geometry (Early-Z Sky Dome runs after opaque pass!)
     gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
+
+    // V11.6 Per-preset cel/outline/crease budget (Enemies & ViewModel always retain full crisp silhouettes!)
+    const preset = this.graphicsPreset;
+    const arenaPropsOutline = preset === 'ultra';
+    const worldCreaseAlpha = preset === 'esports' || preset === 'potato' ? 0 : creaseAlpha;
+    const propOutline = preset !== 'potato';
+    const propCreaseAlpha = preset === 'potato' ? 0 : creaseAlpha;
+    const allowKnifeSmear = preset !== 'potato';
 
     const identity = mat4Identity();
     const arenaRim: Vec3 =
@@ -1029,7 +1035,7 @@ export class FpsWebGLRenderer {
                   : [0.0, 0.72, 0.92];
 
     // =========================================================================
-    // PASS 1+2+3: Static Arena (Arch without Pass 1 hull + Props with full 3-pass)
+    // PASS 1+2+3: Static Arena (Arch without Pass 1 hull + Props with preset budget)
     // =========================================================================
     if (this.arenaArchGpu) {
       this.drawCelObject({
@@ -1047,7 +1053,7 @@ export class FpsWebGLRenderer {
         flashAmt: 0,
         rimRgb: arenaRim,
         lineStrength,
-        creaseAlpha: creaseAlpha * 0.85,
+        creaseAlpha: worldCreaseAlpha * 0.85,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1060,7 +1066,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: arenaPropsOutline,
         outlineWidth: worldOutlineW * 0.85,
         outlineDistFactor: 0.075,
         outlineMinClamp: 0.45,
@@ -1069,7 +1075,7 @@ export class FpsWebGLRenderer {
         flashAmt: 0,
         rimRgb: arenaRim,
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: worldCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1086,7 +1092,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1094,7 +1100,7 @@ export class FpsWebGLRenderer {
         depthBias: 0.002,
         rimRgb: [0.0, 0.82, 1.0],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1110,7 +1116,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW * 0.9,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1118,7 +1124,7 @@ export class FpsWebGLRenderer {
         depthBias: 0.002,
         rimRgb: [0.0, 0.88, 1.0],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1141,7 +1147,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW * 0.95,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1149,7 +1155,7 @@ export class FpsWebGLRenderer {
         depthBias: 0.002,
         rimRgb: [0.0, 0.92, 1.0],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1164,7 +1170,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW * 1.15,
         outlineDistFactor: 0.085,
         outlineMinClamp: 0.5,
@@ -1173,7 +1179,7 @@ export class FpsWebGLRenderer {
         flashAmt: Math.min(0.7, 0.15 + vp.pulse * 0.45 + 0.1 * Math.sin(state.elapsed * 6)),
         rimRgb: [0.0, 0.92, 1.0],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1200,7 +1206,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1209,7 +1215,7 @@ export class FpsWebGLRenderer {
         flashAmt,
         rimRgb: sm.lastOutcome === 'bomb' && sm.lastOutcomeTimer > 0 ? [1.0, 0.25, 0.2] : [1.0, 0.72, 0.12],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1227,7 +1233,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1236,7 +1242,7 @@ export class FpsWebGLRenderer {
         flashAmt: Math.min(0.85, us.flash * 1.1),
         rimRgb: [0.0, 0.85, 1.0],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1370,7 +1376,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW * 1.15,
         outlineDistFactor: 0.085,
         outlineMinClamp: 0.5,
@@ -1378,7 +1384,7 @@ export class FpsWebGLRenderer {
         depthBias: 0.0022,
         rimRgb: isOrbital ? [0.0, 0.88, 1.0] : isFoundry ? [1.0, 0.28, 0.14] : [1.0, 0.58, 0.22],
         lineStrength,
-        creaseAlpha: creaseAlpha * 0.85,
+        creaseAlpha: worldCreaseAlpha * 0.85,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1428,7 +1434,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW * (sh.used ? 0.85 : 1.1),
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1437,7 +1443,7 @@ export class FpsWebGLRenderer {
         flashAmt: shFlash,
         rimRgb: shRim,
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1654,7 +1660,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1663,7 +1669,7 @@ export class FpsWebGLRenderer {
         flashAmt: Math.min(0.8, bar.flash * 0.85),
         rimRgb: [1.0, 0.78, 0.14],
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1796,7 +1802,7 @@ export class FpsWebGLRenderer {
         viewProj,
         cameraPos: eye,
         inkRgb,
-        outline: true,
+        outline: propOutline,
         outlineWidth: worldOutlineW * (isInspected ? 1.25 : 0.9),
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
@@ -1805,7 +1811,7 @@ export class FpsWebGLRenderer {
         flashAmt: isInspected ? 0.25 : 0,
         rimRgb: rar.rgb,
         lineStrength,
-        creaseAlpha,
+        creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
       });
@@ -1922,6 +1928,47 @@ export class FpsWebGLRenderer {
         elapsed: state.elapsed,
       });
     }
+
+    // =========================================================================
+    // PASS 3.5: Early-Z Procedural Kairos Comic Sky Dome (after opaque geometry,
+    // before translucent VFX — hardware Early-Z skips ~70% of sky fragment shading!)
+    // =========================================================================
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.useProgram(this.skyProg);
+    gl.uniform3fv(this.skyU.uCamForward, fwd);
+    gl.uniform3fv(this.skyU.uCamRight, right);
+    gl.uniform3fv(this.skyU.uCamUp, up);
+    gl.uniform1f(this.skyU.uTanHalfFov, Math.tan(fovRad * 0.5));
+    gl.uniform1f(this.skyU.uAspect, aspect);
+    gl.uniform1f(this.skyU.uLightMode, lightMode);
+    gl.uniform1f(this.skyU.uLineworkStrength, lineStrength);
+    const btWarp = state.bulletTimeMode
+      ? Math.max(0, Math.min(0.68, (1 - state.worldTimeScale) * 0.72))
+      : 0;
+    const effTimeWarp = Math.max(state.timeWarpAlpha, btWarp);
+    const arenaSkyMode =
+      state.arenaId === 'citadel'
+        ? 1.0
+        : state.arenaId === 'train-foundry'
+          ? 0.88
+          : state.arenaId === 'speedrun-5'
+            ? 0.85
+            : state.arenaId === 'speedrun-3'
+              ? 0.65
+              : state.arenaId === 'train-heist'
+                ? 0.35
+                : 0.0;
+    gl.uniform1f(this.skyU.uTime, state.elapsed);
+    gl.uniform1f(this.skyU.uTimeWarp, effTimeWarp);
+    gl.uniform1f(this.skyU.uArenaMode, arenaSkyMode);
+    gl.bindVertexArray(this.skyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.depthFunc(gl.LESS);
+    gl.depthMask(true);
 
     // =========================================================================
     // PASS 4: Additive World FX (Volumetric Loot Beams, Tracers, Rings, Particles)
@@ -3272,7 +3319,7 @@ export class FpsWebGLRenderer {
       }
       gl.useProgram(this.particleProg);
       gl.uniformMatrix4fv(this.particleU.uViewProj, false, viewProj);
-      gl.uniform1f(this.particleU.uDpr, Math.min(window.devicePixelRatio || 1, 2));
+      gl.uniform1f(this.particleU.uDpr, this.effectiveDpr);
       gl.bindVertexArray(this.particleVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuf);
       gl.bufferData(gl.ARRAY_BUFFER, MAX_PARTICLES * 8 * 4, gl.STREAM_DRAW);
@@ -3769,7 +3816,7 @@ export class FpsWebGLRenderer {
             ? 0.05
             : 0;
 
-      if (state.phase === 'playing' && (dpDraw > 0 || dpInspect > 0 || dpMelee > 0)) {
+      if (allowKnifeSmear && state.phase === 'playing' && (dpDraw > 0 || dpInspect > 0 || dpMelee > 0)) {
         const refPose = evalKnifePose(
           vm.knifeDrawProgress > 0 ? Math.max(0.001, vm.knifeDrawProgress - dpDraw) : 0,
           vm.inspectProgress > 0 ? Math.max(0.001, vm.inspectProgress - dpInspect) : 0,

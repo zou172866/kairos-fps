@@ -10,7 +10,7 @@ import {
   STYLE_RANK_META,
 } from './lootGenerator';
 import { hasLineOfSight } from './physics3d';
-import type { EnemyKind, RenderFrameState } from './types';
+import type { EnemyKind, GraphicsPresetId, RenderFrameState } from './types';
 
 const FONT_FAMILY = "'Source Han Sans CN', sans-serif";
 
@@ -95,10 +95,18 @@ function wrapAngle(a: number): number {
   return r;
 }
 
+interface LosCacheEntry {
+  visible: boolean;
+  t: number;
+}
+
 interface CachedOverlaySurface {
   ctx: CanvasRenderingContext2D | null;
   cssW: number;
   cssH: number;
+  isClear: boolean;
+  losCache: Map<number, LosCacheEntry>;
+  losArenaId: string;
 }
 
 const overlaySurfaceCache = new WeakMap<HTMLCanvasElement, CachedOverlaySurface>();
@@ -111,6 +119,9 @@ function getCachedOverlaySurface(canvas: HTMLCanvasElement): CachedOverlaySurfac
     ctx: canvas.getContext('2d'),
     cssW: Math.max(1, canvas.clientWidth || window.innerWidth || 1280),
     cssH: Math.max(1, canvas.clientHeight || window.innerHeight || 720),
+    isClear: false,
+    losCache: new Map<number, LosCacheEntry>(),
+    losArenaId: '',
   };
   if (typeof ResizeObserver !== 'undefined') {
     const obs = new ResizeObserver((entries) => {
@@ -135,36 +146,82 @@ function getCachedOverlaySurface(canvas: HTMLCanvasElement): CachedOverlaySurfac
 export function renderOverlay2D(
   canvas: HTMLCanvasElement,
   state: RenderFrameState,
-  viewProj: Mat4
+  viewProj: Mat4,
+  graphicsPreset: GraphicsPresetId = 'balanced'
 ): void {
   const surface = getCachedOverlaySurface(canvas);
   const ctx = surface.ctx;
   if (!ctx) return;
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const maxDpr = graphicsPreset === 'ultra' ? 1.25 : 1.0;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   const cssW = surface.cssW;
   const cssH = surface.cssH;
-  const targetW = Math.round(cssW * dpr);
-  const targetH = Math.round(cssH * dpr);
+  const targetW = Math.max(1, Math.round(cssW * dpr));
+  const targetH = Math.max(1, Math.round(cssH * dpr));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
+    surface.isClear = true;
+  }
+
+  if (state.phase === 'title' || state.phase === 'inventory' || state.phase === 'victory') {
+    if (state.phase === 'title' || state.enemies.length === 0) {
+      surface.losCache.clear();
+    }
+    if (!surface.isClear) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+      surface.isClear = true;
+    }
+    return;
   }
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-
-  if (state.phase === 'title' || state.phase === 'inventory' || state.phase === 'victory') {
-    return;
+  if (!surface.isClear) {
+    ctx.clearRect(0, 0, cssW, cssH);
   }
+  surface.isClear = false;
+
+  if (surface.losArenaId !== state.arenaId || state.enemies.length === 0) {
+    surface.losCache.clear();
+    surface.losArenaId = state.arenaId;
+  }
+
+  const allowAmbientFx = graphicsPreset === 'ultra' || graphicsPreset === 'balanced';
+  let currentFont = '';
+  const setFont = (f: string): void => {
+    if (currentFont !== f) {
+      ctx.font = f;
+      currentFont = f;
+    }
+  };
+  const resetFontCache = (): void => {
+    currentFont = '';
+  };
+
+  const getEnemyLos = (enemyId: number, targetPos: [number, number, number]): boolean => {
+    const cached = surface.losCache.get(enemyId);
+    if (cached && state.elapsed >= cached.t && state.elapsed - cached.t < 0.035) {
+      return cached.visible;
+    }
+    const visible = hasLineOfSight(state.eyePos, targetPos);
+    if (cached) {
+      cached.visible = visible;
+      cached.t = state.elapsed;
+    } else {
+      surface.losCache.set(enemyId, { visible, t: state.elapsed });
+    }
+    return visible;
+  };
 
   const isLight = state.theme === 'light';
   const ink = isLight ? '#12161E' : '#050608';
   const cx = cssW * 0.5;
   const cy = cssH * 0.5;
 
-  // 1. Tactical Slide / Jet Dash Radial Comic Speed Lines (V11.3.1 calm outer-edge flow, zero center strobe)
-  if (state.slideSpeedLines > 0.02) {
+  // 1. Tactical Slide / Jet Dash Radial Comic Speed Lines (V11.3.1 calm outer-edge flow; skipped on esports/potato)
+  if (allowAmbientFx && state.slideSpeedLines > 0.02) {
     const alpha = clamp(state.slideSpeedLines, 0, 1) * 0.2;
     ctx.save();
     ctx.strokeStyle = isLight ? `rgba(18, 22, 30, ${alpha})` : `rgba(0, 210, 255, ${alpha})`;
@@ -182,8 +239,8 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 1b. RIFT Blade Storm High-Speed Magenta-Cyan Radial Rift Lines (V11.3.1 calm outer-perimeter shimmer)
-  if (state.riftStormAlpha > 0.02) {
+  // 1b. RIFT Blade Storm High-Speed Magenta-Cyan Radial Rift Lines (skipped on esports/potato)
+  if (allowAmbientFx && state.riftStormAlpha > 0.02) {
     const rA = clamp(state.riftStormAlpha, 0, 1);
     ctx.save();
     const riftVig = ctx.createRadialGradient(
@@ -230,23 +287,25 @@ export function renderOverlay2D(
     }
   }
 
-  // 1c. VEX Phase Hunt Electric Cyan-Violet Temporal Distortion Vignette
+  // 1c. VEX Phase Hunt Electric Cyan-Violet Temporal Distortion Vignette (border-only on esports/potato)
   if (state.timeWarpAlpha > 0.02) {
     const tw = clamp(state.timeWarpAlpha, 0, 1);
     ctx.save();
-    const twGrad = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.min(cssW, cssH) * 0.30,
-      cx,
-      cy,
-      Math.max(cssW, cssH) * 0.68
-    );
-    twGrad.addColorStop(0, 'rgba(0, 210, 255, 0)');
-    twGrad.addColorStop(0.68, `rgba(0, 210, 255, ${0.14 * tw})`);
-    twGrad.addColorStop(1, `rgba(116, 48, 232, ${0.38 * tw})`);
-    ctx.fillStyle = twGrad;
-    ctx.fillRect(0, 0, cssW, cssH);
+    if (allowAmbientFx) {
+      const twGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.30,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.68
+      );
+      twGrad.addColorStop(0, 'rgba(0, 210, 255, 0)');
+      twGrad.addColorStop(0.68, `rgba(0, 210, 255, ${0.14 * tw})`);
+      twGrad.addColorStop(1, `rgba(116, 48, 232, ${0.38 * tw})`);
+      ctx.fillStyle = twGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
 
     // Subtle pulsing temporal border frame
     ctx.strokeStyle = `rgba(0, 229, 255, ${(0.38 + 0.14 * Math.sin(state.elapsed * 9)) * tw})`;
@@ -255,8 +314,8 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 1d. Orbital Citadel Low-Gravity Pulse Violet-Cyan Edge Shimmer
-  if (state.lowGravPulseAlpha > 0.02) {
+  // 1d. Orbital Citadel Low-Gravity Pulse Violet-Cyan Edge Shimmer (skipped on esports/potato)
+  if (allowAmbientFx && state.lowGravPulseAlpha > 0.02) {
     const lg = clamp(state.lowGravPulseAlpha, 0, 1);
     const pulse = 0.72 + 0.28 * Math.sin(state.elapsed * 7.5);
     ctx.save();
@@ -293,20 +352,29 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 2. Hit Flash / Shield Break / Elemental Reaction Screen Edge Vignettes
+  // 2. Hit Flash / Shield Break / Elemental Reaction Screen Edge Vignettes (crisp edge-only on esports/potato)
   if (state.hitFlash > 0.01) {
-    const grad = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.min(cssW, cssH) * 0.34,
-      cx,
-      cy,
-      Math.max(cssW, cssH) * 0.66
-    );
-    grad.addColorStop(0, 'rgba(255, 77, 77, 0)');
-    grad.addColorStop(1, `rgba(255, 77, 77, ${clamp(state.hitFlash * 1.1, 0, 0.48)})`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, cssW, cssH);
+    const hfA = clamp(state.hitFlash * 1.1, 0, 0.48);
+    if (allowAmbientFx) {
+      const grad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.34,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.66
+      );
+      grad.addColorStop(0, 'rgba(255, 77, 77, 0)');
+      grad.addColorStop(1, `rgba(255, 77, 77, ${hfA})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    } else {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 77, 77, ${clamp(hfA * 1.65, 0, 0.78)})`;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, cssW - 8, cssH - 8);
+      ctx.restore();
+    }
   }
   if (state.shieldBreakFlash > 0.01) {
     ctx.save();
@@ -319,18 +387,20 @@ export function renderOverlay2D(
     const rfAlpha = clamp(state.reactionFlashTimer * 2.2, 0, 0.42);
     const rfHex = state.reactionFlashColor || '#00D2FF';
     ctx.save();
-    const rGrad = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.min(cssW, cssH) * 0.38,
-      cx,
-      cy,
-      Math.max(cssW, cssH) * 0.70
-    );
-    rGrad.addColorStop(0, hexToRgba(rfHex, 0));
-    rGrad.addColorStop(1, hexToRgba(rfHex, rfAlpha));
-    ctx.fillStyle = rGrad;
-    ctx.fillRect(0, 0, cssW, cssH);
+    if (allowAmbientFx) {
+      const rGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.38,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.70
+      );
+      rGrad.addColorStop(0, hexToRgba(rfHex, 0));
+      rGrad.addColorStop(1, hexToRgba(rfHex, rfAlpha));
+      ctx.fillStyle = rGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
     ctx.strokeStyle = hexToRgba(rfHex, clamp(rfAlpha * 1.75, 0, 0.72));
     ctx.lineWidth = 4;
     ctx.strokeRect(3, 3, cssW - 6, cssH - 6);
@@ -340,41 +410,45 @@ export function renderOverlay2D(
   if (state.killFlashTimer > 0.005) {
     const kfT = clamp(state.killFlashTimer / 0.22, 0, 1);
     ctx.save();
-    const kGrad = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.min(cssW, cssH) * 0.45,
-      cx,
-      cy,
-      Math.max(cssW, cssH) * 0.72
-    );
-    kGrad.addColorStop(0, 'rgba(255, 46, 59, 0)');
-    kGrad.addColorStop(0.75, `rgba(255, 185, 0, ${0.09 * kfT})`);
-    kGrad.addColorStop(1, `rgba(255, 46, 59, ${0.3 * kfT})`);
-    ctx.fillStyle = kGrad;
-    ctx.fillRect(0, 0, cssW, cssH);
+    if (allowAmbientFx) {
+      const kGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.45,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.72
+      );
+      kGrad.addColorStop(0, 'rgba(255, 46, 59, 0)');
+      kGrad.addColorStop(0.75, `rgba(255, 185, 0, ${0.09 * kfT})`);
+      kGrad.addColorStop(1, `rgba(255, 46, 59, ${0.3 * kfT})`);
+      ctx.fillStyle = kGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
     ctx.strokeStyle = `rgba(255, 77, 77, ${0.42 * kfT})`;
     ctx.lineWidth = 3;
     ctx.strokeRect(2, 2, cssW - 4, cssH - 4);
     ctx.restore();
   }
-  // V9 Clean Golden Comic Edge Flash on 4th-Slot Knife PARRY!!
+  // V9 Clean Golden Comic Edge Flash on 3rd-Slot Knife PARRY!!
   if (state.parryFlashTimer > 0.005) {
     const pfT = clamp(state.parryFlashTimer / 0.28, 0, 1);
     ctx.save();
-    const pGrad = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.min(cssW, cssH) * 0.4,
-      cx,
-      cy,
-      Math.max(cssW, cssH) * 0.72
-    );
-    pGrad.addColorStop(0, 'rgba(255, 215, 0, 0)');
-    pGrad.addColorStop(0.72, `rgba(255, 200, 32, ${0.14 * pfT})`);
-    pGrad.addColorStop(1, `rgba(255, 240, 148, ${0.42 * pfT})`);
-    ctx.fillStyle = pGrad;
-    ctx.fillRect(0, 0, cssW, cssH);
+    if (allowAmbientFx) {
+      const pGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.4,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.72
+      );
+      pGrad.addColorStop(0, 'rgba(255, 215, 0, 0)');
+      pGrad.addColorStop(0.72, `rgba(255, 200, 32, ${0.14 * pfT})`);
+      pGrad.addColorStop(1, `rgba(255, 240, 148, ${0.42 * pfT})`);
+      ctx.fillStyle = pGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
 
     // Bold golden comic border + razor white inner glint
     ctx.strokeStyle = `rgba(255, 205, 28, ${0.88 * pfT})`;
@@ -390,19 +464,21 @@ export function renderOverlay2D(
     const btA = clamp((0.45 - state.worldTimeScale) / 0.39, 0, 1);
     const shimmer = 0.85 + 0.15 * Math.sin(state.elapsed * 5.2);
     ctx.save();
-    const btGrad = ctx.createRadialGradient(
-      cx,
-      cy,
-      Math.min(cssW, cssH) * 0.42,
-      cx,
-      cy,
-      Math.max(cssW, cssH) * 0.72
-    );
-    btGrad.addColorStop(0, 'rgba(255, 36, 68, 0)');
-    btGrad.addColorStop(0.72, `rgba(0, 218, 255, ${0.1 * btA * shimmer})`);
-    btGrad.addColorStop(1, `rgba(255, 34, 72, ${0.32 * btA * shimmer})`);
-    ctx.fillStyle = btGrad;
-    ctx.fillRect(0, 0, cssW, cssH);
+    if (allowAmbientFx) {
+      const btGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.42,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.72
+      );
+      btGrad.addColorStop(0, 'rgba(255, 36, 68, 0)');
+      btGrad.addColorStop(0.72, `rgba(0, 218, 255, ${0.1 * btA * shimmer})`);
+      btGrad.addColorStop(1, `rgba(255, 34, 72, ${0.32 * btA * shimmer})`);
+      ctx.fillStyle = btGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
 
     // Crisp crystalline crimson + electric cyan outer framing edge & angular corner facets
     const inset = 6;
@@ -432,6 +508,9 @@ export function renderOverlay2D(
 
   // 3. 3D -> 2D Projected Enemy Health Bars + Minimalist Priority Scanner + Capped Off-Screen Arrows (max 2!)
   const liveEnemies = state.enemies.filter((e) => !e.dead);
+  if (surface.losCache.size > liveEnemies.length + 16) {
+    surface.losCache.clear();
+  }
   const lateWaveScan = liveEnemies.length <= 3;
   const isOpenVoidMap = getArenaConfig(state.arenaId).hasGroundPlane === false;
   const offscreenEnemyCands: Array<{
@@ -449,7 +528,7 @@ export function renderOverlay2D(
       inFront && proj.x >= 44 && proj.x <= cssW - 44 && proj.y >= 64 && proj.y <= cssH - 96;
 
     if (onScreen) {
-      const los = hasLineOfSight(state.eyePos, [e.x, e.y + e.headOffsetY, e.z]);
+      const los = getEnemyLos(e.id, [e.x, e.y + e.headOffsetY, e.z]);
       const recentlyDamaged = e.hitFlash > 0.01 || e.shield < e.maxShield || e.armor < e.maxArmor || e.flesh < e.maxFlesh;
       if (los && e.kind !== 'boss' && e.kind !== 'archon' && (dist <= 36 || (dist <= 52 && recentlyDamaged))) {
         const barW = clamp(54 - dist * 0.65, 28, 54);
@@ -475,8 +554,8 @@ export function renderOverlay2D(
         let tagBottomY = proj.y - 3;
         if (e.eliteAffix && dist <= 34) {
           const em = ELITE_AFFIX_META[e.eliteAffix];
+          setFont(`900 9.5px ${FONT_FAMILY}`);
           ctx.save();
-          ctx.font = `900 9.5px ${FONT_FAMILY}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
           ctx.lineWidth = 2.8;
@@ -491,8 +570,8 @@ export function renderOverlay2D(
         if (e.kind === 'goblin') {
           const goblinEngaged = !isOpenVoidMap || dist <= 34 || e.shield < e.maxShield || e.flesh < e.maxFlesh;
           const escSec = e.escapeTimer !== undefined && goblinEngaged ? ` ${Math.ceil(e.escapeTimer)}s` : '';
+          setFont(`900 10.5px ${FONT_FAMILY}`);
           ctx.save();
-          ctx.font = `900 10.5px ${FONT_FAMILY}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'bottom';
           ctx.lineWidth = 2.8;
@@ -599,12 +678,13 @@ export function renderOverlay2D(
       const headPos: [number, number, number] = [e.x, e.y + e.headOffsetY + bob, e.z];
       const proj = projectToScreen(viewProj, headPos, cssW, cssH);
       if (!proj.visible || proj.depth <= 0.35) continue;
-      if (!hasLineOfSight(state.eyePos, headPos)) continue;
+      if (!getEnemyLos(e.id, headPos)) continue;
 
       const sz = clamp(240 / proj.depth, 12, 26);
       const arm = Math.max(5, sz * 0.42);
       const dR = sz * 0.54;
 
+      setFont(`900 10px ${FONT_FAMILY}`);
       ctx.save();
       ctx.globalAlpha = tw * 0.94;
       ctx.translate(proj.x, proj.y);
@@ -653,7 +733,6 @@ export function renderOverlay2D(
       ctx.restore();
 
       // Crisp `◎ LOCK` callout tag directly above head bracket
-      ctx.font = `900 10px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.lineWidth = 2.8;
@@ -764,6 +843,7 @@ export function renderOverlay2D(
         const pct = clamp(py.hp / Math.max(1, py.maxHp), 0, 1);
         const x0 = proj.x - barW * 0.5;
         const y0 = proj.y;
+        setFont(`900 10px ${FONT_FAMILY}`);
         ctx.save();
         ctx.fillStyle = ink;
         ctx.fillRect(x0 - 1.2, y0 - 1.2, barW + 2.4, 6.4);
@@ -771,7 +851,6 @@ export function renderOverlay2D(
         ctx.fillRect(x0, y0, barW, 4);
         ctx.fillStyle = '#B66CFF';
         ctx.fillRect(x0, y0, barW * pct, 4);
-        ctx.font = `900 10px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         ctx.lineWidth = 2.8;
@@ -806,8 +885,8 @@ export function renderOverlay2D(
       inFront && proj.x >= 44 && proj.x <= cssW - 44 && proj.y >= 64 && proj.y <= cssH - 96;
 
     if (onScreen) {
+      setFont(`900 10.5px ${FONT_FAMILY}`);
       ctx.save();
-      ctx.font = `900 10.5px ${FONT_FAMILY}`;
       const tw = ctx.measureText(label).width;
       const pw = Math.max(72, tw + 14);
       const ph = 20;
@@ -849,9 +928,9 @@ export function renderOverlay2D(
       if (dist > maxShowDist) continue;
       const proj = projectToScreen(viewProj, [node.x, node.y + 1.95, node.z], cssW, cssH);
       if (proj.depth <= 0.35 || proj.x < 44 || proj.x > cssW - 44 || proj.y < 64 || proj.y > cssH - 96) continue;
+      setFont(`900 10px ${FONT_FAMILY}`);
       ctx.save();
       ctx.globalAlpha = node.completed ? 0.72 : 0.88;
-      ctx.font = `900 10px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 2.8;
@@ -933,8 +1012,8 @@ export function renderOverlay2D(
         ctx.restore();
       } else {
         const fullTxt = `${badgeLabel} ${Math.round(dist)}m`;
+        setFont(`900 10.5px ${FONT_FAMILY}`);
         ctx.save();
-        ctx.font = `900 10.5px ${FONT_FAMILY}`;
         const tw = ctx.measureText(fullTxt).width;
         const hasHpBar = node.maxHp > 0 && !node.locked && node.kind !== 'extract-pod' && node.kind !== 'finish-gate';
         const pw = Math.max(76, tw + 14);
@@ -1006,6 +1085,7 @@ export function renderOverlay2D(
     const ax = cx + Math.cos(screenAngle) * rx;
     const ay = cy + Math.sin(screenAngle) * ry;
 
+    setFont(`900 10px ${FONT_FAMILY}`);
     ctx.save();
     ctx.globalAlpha = 0.92;
     ctx.translate(ax, ay);
@@ -1025,7 +1105,6 @@ export function renderOverlay2D(
     ctx.rotate(-screenAngle);
     const lx = -Math.cos(screenAngle) * 22;
     const ly = -Math.sin(screenAngle) * 18;
-    ctx.font = `900 10px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 2.6;
@@ -1079,6 +1158,7 @@ export function renderOverlay2D(
     const fontSize = Math.max(11, Math.round(ft.size * 0.84 * popScale));
     const fadeAlpha = lifeRatio < 0.32 ? clamp(lifeRatio / 0.32, 0, 1) : 1;
 
+    setFont(`900 ${fontSize}px ${FONT_FAMILY}`);
     ctx.save();
     ctx.globalAlpha = fadeAlpha * (ft.effTag === 'resist' ? 0.78 : 0.94);
     ctx.translate(drawX, drawY);
@@ -1093,7 +1173,6 @@ export function renderOverlay2D(
       : '';
     const mainLabel = `${badgePrefix}${ft.text}`;
 
-    ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
     ctx.lineJoin = 'round';
     ctx.lineWidth = ft.isHeadshot ? 4.2 : ft.isCrit ? 3.5 : 2.8;
     ctx.strokeStyle = ink;
@@ -1103,6 +1182,7 @@ export function renderOverlay2D(
     ctx.restore();
   }
   ctx.restore();
+  resetFontCache();
 
   // 5. Directional Damage Indicator Arcs around Center Reticle
   for (const ind of state.damageIndicators) {
@@ -1135,8 +1215,8 @@ export function renderOverlay2D(
     const alpha = clamp((ads - 0.25) / 0.75, 0, 1);
 
     ctx.save();
-    // Soft outer scope edge framing ONLY when thermal sniper tube is hidden (center stays 100% bright & open!)
-    if (state.activeWeapon.optic === 'thermal' && ads > 0.65) {
+    // Soft outer scope edge framing ONLY when thermal sniper tube is hidden (skipped on esports/potato!)
+    if (allowAmbientFx && state.activeWeapon.optic === 'thermal' && ads > 0.65) {
       const vig = ctx.createRadialGradient(cx, cy, scopeR * 0.88, cx, cy, Math.max(cssW, cssH) * 0.65);
       vig.addColorStop(0, 'rgba(7, 9, 13, 0)');
       vig.addColorStop(1, `rgba(7, 9, 13, ${0.42 * alpha})`);
@@ -1347,7 +1427,7 @@ export function renderOverlay2D(
 
         // Compact [R] cue below reticle when approaching or inside the sweet spot
         if (showSweet && pct >= 0.12) {
-          ctx.font = `900 10px ${FONT_FAMILY}`;
+          setFont(`900 10px ${FONT_FAMILY}`);
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.lineWidth = 2.8;
@@ -1357,17 +1437,18 @@ export function renderOverlay2D(
           ctx.fillText('[R]', cx, cy + 30);
         }
         ctx.restore();
+        resetFontCache();
       }
 
       // Crisp Perfect Reload / Coin Instant-Reload pop callout
       if (!state.reloading && ar.perfectFlashTimer > 0) {
         const pf = clamp(ar.perfectFlashTimer / 0.9, 0, 1);
         const pop = lerp(1.0, 1.24, clamp(pf * 1.4, 0, 1));
+        setFont(`900 12.5px ${FONT_FAMILY}`);
         ctx.save();
         ctx.globalAlpha = clamp(pf * 1.8, 0, 1);
         ctx.translate(cx, cy + 38);
         ctx.scale(pop, pop);
-        ctx.font = `900 12.5px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 3.2;
@@ -1435,7 +1516,7 @@ export function renderOverlay2D(
       ctx.stroke();
 
       // Crisp `AMP +45%` comic micro-tag above hex ring
-      ctx.font = `900 10.5px ${FONT_FAMILY}`;
+      setFont(`900 10.5px ${FONT_FAMILY}`);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.lineWidth = 3.0;
@@ -1444,6 +1525,7 @@ export function renderOverlay2D(
       ctx.fillStyle = '#FFE066';
       ctx.fillText('AMP +45%', 0, -hexR - 5);
       ctx.restore();
+      resetFontCache();
     }
 
     // 7d. V9.1 ROBOBEAT Optional 120 BPM Symmetric Converging Rhythm Pulse Bars + Flow Lock + ON-BEAT Micro-Flash
@@ -1542,11 +1624,11 @@ export function renderOverlay2D(
               : `🎵 ON-BEAT ×${streakCount}`
             : `⚡ 扫射锁流 ×${streakCount}`;
 
+        setFont(`900 12.5px ${FONT_FAMILY}`);
         ctx.save();
         ctx.globalAlpha = bfT > 0.01 ? clamp(bfT * 1.9, 0, 1) : 0.88;
         ctx.translate(cx, beatY);
         ctx.scale(pop, pop);
-        ctx.font = `900 12.5px ${FONT_FAMILY}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
@@ -1558,6 +1640,7 @@ export function renderOverlay2D(
         ctx.restore();
       }
       ctx.restore();
+      resetFontCache();
     }
 
     // 5-Tier Elastic Comic Hitmarker: Material Normal -> Gold Crit + Dots -> Double Gold-Red Headshot -> Shatter < > -> Bold Crimson Double-Slash Kill!
@@ -1685,7 +1768,8 @@ export function renderOverlay2D(
     }
 
     // 8. V11.1 Compact Mid-Right Style Rank Badge (hidden when idle D/0, zero scrolling feed spam!)
-    renderStyleRankMeter(ctx, state, cssW, cssH, isLight, ink);
+    renderStyleRankMeter(ctx, state, cssW, cssH, isLight, ink, setFont);
+    resetFontCache();
 
     // 8b. Subtle SUPERHOT Slow-Mo Indicator (removed redundant top compass & duplicate speedrun timer box!)
     if (state.bulletTimeMode && state.worldTimeScale < 0.45) {
@@ -1693,9 +1777,9 @@ export function renderOverlay2D(
       const btTxt = `⏱ ${timePct}%`;
       const rhythmFlashBusy = state.rhythmMode && (state.beatHitFlashTimer > 0.005 || state.beatFlowActive);
       const btY = rhythmFlashBusy ? cy + 74 : cy + 56;
+      setFont(`900 10.5px ${FONT_FAMILY}`);
       ctx.save();
       ctx.globalAlpha = 0.85;
-      ctx.font = `900 10.5px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 2.8;
@@ -1719,6 +1803,7 @@ export function renderOverlay2D(
             ? '⚡ 幻影突刺!'
             : '☄ 流星砸地!';
 
+      setFont(`900 18px ${FONT_FAMILY}`);
       ctx.save();
       ctx.globalAlpha = clamp(dfT * 1.9, 0, 1);
       // Matching colored outer kinetic burst ring
@@ -1730,7 +1815,6 @@ export function renderOverlay2D(
       ctx.translate(cx, cy - 68);
       ctx.scale(pop, pop);
       ctx.transform(1, 0, -0.14, 1, 0, 0);
-      ctx.font = `900 18px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
@@ -1744,7 +1828,7 @@ export function renderOverlay2D(
   }
 
   // 9. Compact Rotating ECHO-4 Tactical Minimap Radar (bottom-left corner, clears bottom bar on narrow viewports)
-  renderRadar(ctx, state, cssW, cssH, isLight, ink);
+  renderRadar(ctx, state, cssW, cssH, isLight, ink, setFont);
 }
 
 function renderStyleRankMeter(
@@ -1753,7 +1837,8 @@ function renderStyleRankMeter(
   cssW: number,
   cssH: number,
   isLight: boolean,
-  ink: string
+  ink: string,
+  setFont: (f: string) => void
 ): void {
   const rank = state.styleRank;
   const fillFrac = clamp(state.styleMeterPct, 0, 1);
@@ -1773,11 +1858,11 @@ function renderStyleRankMeter(
   ctx.globalAlpha = 0.92;
 
   const baseFontSize = isNarrow ? (rank.length >= 3 ? 22 : 26) : rank.length >= 3 ? 28 : 34;
+  setFont(`900 ${baseFontSize}px ${FONT_FAMILY}`);
   ctx.save();
   ctx.translate(rightX - 6, topY + 18);
   ctx.scale(popScale, popScale);
   ctx.transform(1, 0, -0.16, 1, 0, 0);
-  ctx.font = `900 ${baseFontSize}px ${FONT_FAMILY}`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -1806,8 +1891,8 @@ function renderStyleRankMeter(
 
   if (state.styleDamageMult > 1) {
     const dmgPct = Math.round((state.styleDamageMult - 1) * 100);
+    setFont(`900 10px ${FONT_FAMILY}`);
     ctx.save();
-    ctx.font = `900 10px ${FONT_FAMILY}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
     ctx.lineWidth = 2.6;
@@ -1828,7 +1913,8 @@ function renderRadar(
   cssW: number,
   cssH: number,
   isLight: boolean,
-  ink: string
+  ink: string,
+  setFont: (f: string) => void
 ): void {
   const isNarrow = cssW <= 900;
   const size = isNarrow ? 84 : 98;
@@ -1874,7 +1960,7 @@ function renderRadar(
     return [rcx + rxLocal * scale, rcy - fwdLocal * scale];
   };
 
-  // Clean rotated arena platform silhouettes
+  // Clean rotated arena platform silhouettes (single batched path + fill call!)
   const arenaBoxes = arenaCfg.boxes;
   ctx.fillStyle =
     state.arenaId === 'citadel'
@@ -1888,20 +1974,20 @@ function renderRadar(
         : isLight
           ? 'rgba(94, 112, 140, 0.28)'
           : 'rgba(59, 76, 105, 0.42)';
+  ctx.beginPath();
   for (const b of arenaBoxes) {
     if (b.kind !== 'platform' && b.kind !== 'dais') continue;
     const c0 = toRadar(b.minX, b.minZ);
     const c1 = toRadar(b.maxX, b.minZ);
     const c2 = toRadar(b.maxX, b.maxZ);
     const c3 = toRadar(b.minX, b.maxZ);
-    ctx.beginPath();
     ctx.moveTo(c0[0], c0[1]);
     ctx.lineTo(c1[0], c1[1]);
     ctx.lineTo(c2[0], c2[1]);
     ctx.lineTo(c3[0], c3[1]);
     ctx.closePath();
-    ctx.fill();
   }
+  ctx.fill();
 
   // Primary Mode Objective Nodes on radar (sky-core / train-engine / extract-pod / finish-gate / checkpoint)
   for (const node of state.objectiveNodes) {
@@ -2022,7 +2108,7 @@ function renderRadar(
 
   ctx.restore();
 
-  ctx.font = `900 9.5px ${FONT_FAMILY}`;
+  setFont(`900 9.5px ${FONT_FAMILY}`);
   ctx.textAlign = 'center';
   ctx.fillStyle = isLight ? '#12161E' : '#00D2FF';
   ctx.fillText('ECHO-4 RADAR', rcx, ry + size + 10);

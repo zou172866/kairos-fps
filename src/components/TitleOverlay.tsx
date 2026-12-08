@@ -15,23 +15,26 @@ import {
   TRAIN_ROUTE_MAP,
   TRAIN_ROUTES,
 } from '../game/lootGenerator';
-import type {
-  ArenaId,
-  ControlPrefs,
-  CrosshairPrefs,
-  GameModeId,
-  GrenadeModId,
-  HunterId,
-  KeyAction,
-  KnifeSkinId,
-  LeaderboardEntry,
-  LineworkMode,
-  MayhemLevel,
-  MetaProgression,
-  SpeedrunBestRecord,
-  SpeedrunCourseId,
-  ThemeMode,
-  TrainRouteId,
+import {
+  GRAPHICS_PRESETS,
+  type ArenaId,
+  type ControlPrefs,
+  type CrosshairPrefs,
+  type FpsLimitOption,
+  type GameModeId,
+  type GraphicsPresetId,
+  type GrenadeModId,
+  type HunterId,
+  type KeyAction,
+  type KnifeSkinId,
+  type LeaderboardEntry,
+  type LineworkMode,
+  type MayhemLevel,
+  type MetaProgression,
+  type SpeedrunBestRecord,
+  type SpeedrunCourseId,
+  type ThemeMode,
+  type TrainRouteId,
 } from '../game/types';
 import { CrosshairPanel } from './CrosshairPanel';
 import { KeybindPanel } from './KeybindPanel';
@@ -62,6 +65,12 @@ interface TitleOverlayProps {
   theme: ThemeMode;
   linework: LineworkMode;
   soundOn: boolean;
+  graphicsPreset: GraphicsPresetId;
+  fpsLimit: FpsLimitOption;
+  showFps: boolean;
+  onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
+  onChangeFpsLimit: (limit: FpsLimitOption) => void;
+  onToggleShowFps: () => void;
   touchActive?: boolean;
   landscapeActive?: boolean;
   onToggleLandscape?: () => void;
@@ -97,6 +106,8 @@ const ARENA_PILLS: readonly { id: ArenaId; label: string }[] = [
   { id: 'plaza', label: '霓虹广场 · W1' },
   { id: 'citadel', label: '高塔堡垒 · W6' },
 ];
+
+const FPS_LIMIT_DISPLAY: readonly FpsLimitOption[] = [0, 240, 180, 144, 120, 60];
 
 const TRAIN_PILL_LABELS: Record<TrainRouteId, string> = {
   'train-heist': '沙漠劫案',
@@ -171,6 +182,12 @@ export function TitleOverlay({
   theme,
   linework,
   soundOn,
+  graphicsPreset,
+  fpsLimit,
+  showFps,
+  onChangeGraphicsPreset,
+  onChangeFpsLimit,
+  onToggleShowFps,
   touchActive = false,
   landscapeActive = false,
   onToggleLandscape,
@@ -218,6 +235,8 @@ export function TitleOverlay({
   const kMove = `${formatKeyCode(kb.moveForward)}${formatKeyCode(kb.moveLeft)}${formatKeyCode(kb.moveBack)}${formatKeyCode(kb.moveRight)}`;
 
   const activeMayhem = MAYHEM_LEVELS[mayhemLevel] ?? MAYHEM_LEVELS[0];
+  const activePresetMeta =
+    GRAPHICS_PRESETS.find((p) => p.id === graphicsPreset) ?? GRAPHICS_PRESETS[1];
   const todaySeed = dailySeed ?? getDailySeedString();
   const isDailyOn = Boolean(dailySeed);
   const speedrunRecords = loadSpeedrunRecords();
@@ -579,6 +598,65 @@ export function TitleOverlay({
                           {Math.round(masterVolume * 100)}%
                         </span>
                       </label>
+                    </div>
+                  </div>
+
+                  {/* V11.6 Graphics Preset, FPS Limit & Live FPS Telemetry */}
+                  <div className="title-adv-section">
+                    <div className="perf-settings-card">
+                      <div className="perf-card-head">
+                        <span className="perf-card-title">⚡ 画质档位与帧率上限</span>
+                        <button
+                          type="button"
+                          className={`bl-btn is-compact ${showFps ? 'is-shield' : ''}`}
+                          aria-pressed={showFps}
+                          onClick={onToggleShowFps}
+                        >
+                          <span>实时帧率：{showFps ? '开' : '关'}</span>
+                        </button>
+                      </div>
+
+                      <div className="perf-row">
+                        <span className="perf-row-label">画质档位</span>
+                        <div className="perf-pill-row" role="group" aria-label="选择画质档位">
+                          {GRAPHICS_PRESETS.map((p) => {
+                            const active = p.id === graphicsPreset;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                className={`perf-pill ${active ? 'is-selected' : ''}`}
+                                aria-pressed={active}
+                                title={p.desc}
+                                onClick={() => onChangeGraphicsPreset(p.id)}
+                              >
+                                {p.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="perf-desc">{activePresetMeta.desc}</div>
+                      </div>
+
+                      <div className="perf-row">
+                        <span className="perf-row-label">帧率上限</span>
+                        <div className="perf-pill-row is-fps bl-tabular" role="group" aria-label="选择帧率上限">
+                          {FPS_LIMIT_DISPLAY.map((opt) => {
+                            const active = opt === fpsLimit;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                className={`perf-pill ${active ? 'is-selected' : ''}`}
+                                aria-pressed={active}
+                                onClick={() => onChangeFpsLimit(opt)}
+                              >
+                                {opt === 0 ? '不限' : String(opt)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
 

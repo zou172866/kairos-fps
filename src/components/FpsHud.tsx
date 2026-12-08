@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { memo, type CSSProperties } from 'react';
 import { KNIFE_SKIN_MAP } from '../engine/knifeGeometry';
 import { formatKeyCode } from '../game/keybinds';
 import {
@@ -32,7 +32,7 @@ interface FpsHudProps {
   onPause: () => void;
 }
 
-export function FpsHud({
+export const FpsHud = memo(function FpsHud({
   hud,
   theme,
   touchActive = false,
@@ -879,4 +879,4 @@ export function FpsHud({
       </div>
     </>
   );
-}
+});

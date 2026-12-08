@@ -12,16 +12,19 @@ import {
   STYLE_RANK_META,
 } from '../game/lootGenerator';
 import { MUSIC_TRACK_LIST, MUSIC_TRACK_MAP } from '../game/musicTracks';
-import type {
-  ArenaId,
-  CrosshairPrefs,
-  GrenadeModId,
-  HudSnapshot,
-  KeyAction,
-  KnifeSkinId,
-  LineworkMode,
-  MusicSelectionId,
-  ThemeMode,
+import {
+  GRAPHICS_PRESETS,
+  type ArenaId,
+  type CrosshairPrefs,
+  type FpsLimitOption,
+  type GraphicsPresetId,
+  type GrenadeModId,
+  type HudSnapshot,
+  type KeyAction,
+  type KnifeSkinId,
+  type LineworkMode,
+  type MusicSelectionId,
+  type ThemeMode,
 } from '../game/types';
 import { CrosshairPanel } from './CrosshairPanel';
 import { KeybindPanel } from './KeybindPanel';
@@ -34,6 +37,12 @@ interface EndPauseModalProps {
   soundOn: boolean;
   touchModePref: 'auto' | 'on' | 'off';
   onCycleTouchMode: () => void;
+  graphicsPreset: GraphicsPresetId;
+  fpsLimit: FpsLimitOption;
+  showFps: boolean;
+  onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
+  onChangeFpsLimit: (limit: FpsLimitOption) => void;
+  onToggleShowFps: () => void;
   landscapeActive?: boolean;
   onToggleLandscape?: () => void;
   onSelectGrenadeMod: (mod: GrenadeModId) => void;
@@ -64,6 +73,8 @@ interface EndPauseModalProps {
   onToggleScan: () => void;
   onToggleSound: () => void;
 }
+
+const FPS_LIMIT_DISPLAY: readonly FpsLimitOption[] = [0, 240, 180, 144, 120, 60];
 
 function formatArenaBadge(id: ArenaId): { label: string; cls: string } {
   switch (id) {
@@ -100,6 +111,12 @@ export function EndPauseModal({
   soundOn,
   touchModePref,
   onCycleTouchMode,
+  graphicsPreset,
+  fpsLimit,
+  showFps,
+  onChangeGraphicsPreset,
+  onChangeFpsLimit,
+  onToggleShowFps,
   landscapeActive = false,
   onToggleLandscape,
   onSelectGrenadeMod,
@@ -136,6 +153,8 @@ export function EndPauseModal({
   const [showCrosshair, setShowCrosshair] = useState(false);
 
   const maxStyleInfo = STYLE_RANK_META[hud.maxStyleRankRun];
+  const activePresetMeta =
+    GRAPHICS_PRESETS.find((p) => p.id === graphicsPreset) ?? GRAPHICS_PRESETS[1];
   const mayhemDef = MAYHEM_LEVELS[hud.mayhemLevel] ?? MAYHEM_LEVELS[0];
   const arenaCfg = ARENA_CONFIGS[hud.arenaId];
   const arenaBadge = formatArenaBadge(hud.arenaId);
@@ -647,6 +666,63 @@ export function EndPauseModal({
                   >
                     <span>▶</span>
                   </button>
+                </div>
+              </div>
+
+              {/* V11.6 Live Graphics Preset, FPS Limit & FPS Probe Controls */}
+              <div className="perf-settings-card">
+                <div className="perf-card-head">
+                  <span className="perf-card-title">⚡ 画质档位与帧率上限</span>
+                  <button
+                    type="button"
+                    className={`bl-btn is-compact ${showFps ? 'is-shield' : ''}`}
+                    aria-pressed={showFps}
+                    onClick={onToggleShowFps}
+                  >
+                    <span>实时帧率：{showFps ? '开' : '关'}</span>
+                  </button>
+                </div>
+
+                <div className="perf-row">
+                  <span className="perf-row-label">画质档位</span>
+                  <div className="perf-pill-row" role="group" aria-label="选择画质档位">
+                    {GRAPHICS_PRESETS.map((p) => {
+                      const active = p.id === graphicsPreset;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`perf-pill ${active ? 'is-selected' : ''}`}
+                          aria-pressed={active}
+                          title={p.desc}
+                          onClick={() => onChangeGraphicsPreset(p.id)}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="perf-desc">{activePresetMeta.desc}</div>
+                </div>
+
+                <div className="perf-row">
+                  <span className="perf-row-label">帧率上限</span>
+                  <div className="perf-pill-row is-fps bl-tabular" role="group" aria-label="选择帧率上限">
+                    {FPS_LIMIT_DISPLAY.map((opt) => {
+                      const active = opt === fpsLimit;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          className={`perf-pill ${active ? 'is-selected' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => onChangeFpsLimit(opt)}
+                        >
+                          {opt === 0 ? '不限' : String(opt)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

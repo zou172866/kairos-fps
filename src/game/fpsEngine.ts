@@ -4007,7 +4007,14 @@ export class FpsGameEngine {
       } else if (matchesAction(code, 'inspect', kb)) {
         this.triggerInspect();
       } else if (matchesAction(code, 'switchElement', kb)) {
-        this.toggleWeaponElement();
+        if (this.hunterId === 'jiahao') {
+          // V12.2.2 Convenience alias (BV1mKbk6gENe 01:05): [C] can also sprint-cancel prone for Z <-> C left/right rhythm!
+          if (this.isProne) {
+            this.triggerJiahaoSprintCancelProne();
+          }
+        } else {
+          this.toggleWeaponElement();
+        }
       } else if (matchesAction(code, 'cycleKnife', kb)) {
         this.cycleKnifeSkin();
       } else if (matchesAction(code, 'slot1', kb)) {
@@ -7243,7 +7250,7 @@ export class FpsGameEngine {
     this.lastDragonCancelTime = this.elapsed;
   }
 
-  /** V12.2.1 Hunter Jiahao: Manual [Z] Prone dive (momentum-preserving low dive + visceral camera slam cancel) */
+  /** V12.2.2 Hunter Jiahao: Manual [Z] Prone push-up dip (BV1mKbk6gENe: steady horizon, smooth glide, open left-hand floor plant) */
   public triggerJiahaoPronePress(): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive) return false;
     this.isProne = true;
@@ -7255,33 +7262,22 @@ export class FpsGameEngine {
     const mv = this.getHeldMoveDirXZ();
     if (mv.len > 0.05) {
       const curSpd = Math.hypot(this.playerVx, this.playerVz);
-      const lungeSpd = Math.min(20.5, Math.max(curSpd + 2.4, 13.8 + this.dragonStepStreak * 0.95));
-      this.playerVx = mv.x * lungeSpd;
-      this.playerVz = mv.z * lungeSpd;
-      this.dragonLungeTimer = 0.28;
+      const glideSpd = Math.min(15.2, Math.max(curSpd, 12.6 + this.dragonStepStreak * 0.45));
+      this.playerVx = mv.x * glideSpd;
+      this.playerVz = mv.z * glideSpd;
+      this.dragonLungeTimer = 0.3;
     }
     const punch = 1 - this.adsAlpha;
-    this.dragonDiveDipTimer = 0.11;
-    this.camPunchPitchVel -= 0.46 * punch;
-    this.camPunchRollVel += this.dragonShoulderSign * 0.78 * punch;
-    this.fovKickVel += (22 + this.dragonStepStreak * 3.5) * punch;
-    this.camPunchPitch = clamp(this.camPunchPitch - 0.018 * punch, -0.06, 0.085);
-    this.camPunchRoll = clamp(this.camPunchRoll + this.dragonShoulderSign * 0.022 * punch, -0.065, 0.065);
-    this.fovKick = clamp(this.fovKick + (1.1 + this.dragonStepStreak * 0.28) * punch, -3.2, 5.2);
-    this.vmRecoilFastVel += 1.65 * punch;
-    this.vmRecoilRoll = clamp(this.vmRecoilRoll - 0.55 * punch, -1.2, 1.2);
-    if (this.dragonStepStreak >= 1) {
-      this.slideSpeedLines = Math.max(
-        this.slideSpeedLines,
-        clamp(0.32 + this.dragonStepStreak * 0.085, 0, 0.74) * punch
-      );
-    }
+    this.dragonDiveDipTimer = 0;
+    // Subtle crisp vertical push-up beat ONLY — zero nauseating lateral roll slam so 180° flick peeks stay razor steady!
+    this.camPunchPitchVel -= 0.09 * punch;
+    this.camPunchPitch = clamp(this.camPunchPitch - 0.004 * punch, -0.04, 0.06);
     this.sound.playProneCancel(true, this.dragonStepStreak);
     this.emitHud();
     return true;
   }
 
-  /** V12.2.1 Hunter Jiahao: Manual [Shift] Sprint cancel out of prone (explosive pop-up + opposite shoulder whip) */
+  /** V12.2.2 Hunter Jiahao: Manual [Shift] (or [C]) Sprint cancel out of prone (BV1mKbk6gENe push-up rhythm) */
   public triggerJiahaoSprintCancelProne(): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive || !this.isProne) {
       return false;
@@ -7293,25 +7289,15 @@ export class FpsGameEngine {
     const mv = this.getHeldMoveDirXZ();
     if (mv.len > 0.05) {
       const curSpd = Math.hypot(this.playerVx, this.playerVz);
-      const lungeSpd = Math.min(21.2, Math.max(curSpd + 2.8, 14.8 + this.dragonStepStreak * 1.1));
-      this.playerVx = mv.x * lungeSpd;
-      this.playerVz = mv.z * lungeSpd;
-      this.dragonLungeTimer = 0.28;
+      const glideSpd = Math.min(15.6, Math.max(curSpd, 13.0 + this.dragonStepStreak * 0.5));
+      this.playerVx = mv.x * glideSpd;
+      this.playerVz = mv.z * glideSpd;
+      this.dragonLungeTimer = 0.3;
     }
     const punch = 1 - this.adsAlpha;
     this.dragonDiveDipTimer = 0;
-    this.camPunchPitchVel += 0.52 * punch;
-    this.camPunchRollVel += this.dragonShoulderSign * 0.86 * punch;
-    this.fovKickVel += (28 + this.dragonStepStreak * 4.2) * punch;
-    this.camPunchPitch = clamp(this.camPunchPitch + 0.02 * punch, -0.06, 0.085);
-    this.camPunchRoll = clamp(this.camPunchRoll + this.dragonShoulderSign * 0.024 * punch, -0.065, 0.065);
-    this.fovKick = clamp(this.fovKick + (1.4 + this.dragonStepStreak * 0.34) * punch, -3.2, 5.2);
-    this.vmRecoilPitch = clamp(this.vmRecoilPitch + 0.26 * punch, 0, 1.3);
-    this.vmRecoilRoll = clamp(this.vmRecoilRoll + 0.62 * punch, -1.2, 1.2);
-    this.slideSpeedLines = Math.max(
-      this.slideSpeedLines,
-      clamp(0.38 + this.dragonStepStreak * 0.09, 0, 0.78) * punch
-    );
+    this.camPunchPitchVel += 0.1 * punch;
+    this.camPunchPitch = clamp(this.camPunchPitch + 0.004 * punch, -0.04, 0.06);
     this.sound.playProneCancel(false, this.dragonStepStreak);
     this.emitHud();
     return true;
@@ -14018,8 +14004,8 @@ export class FpsGameEngine {
       this.isSprinting = !this.isProne && sprintWant && mLen > 0.05 && !this.isCrouching && !this.ffylActive;
 
       const sprintMult = this.isSprinting ? 1.42 : 1.0;
-      const crouchMult = this.isProne ? (this.dragonLungeTimer > 0 ? 1.12 : 0.56) : this.isCrouching ? 0.56 : 1.0;
-      const dragonSpeedMult = this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * 0.075 : 1.0;
+      const crouchMult = this.isProne ? (this.dragonLungeTimer > 0 ? 1.28 : 0.56) : this.isCrouching ? 0.56 : 1.0;
+      const dragonSpeedMult = this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * 0.045 : 1.0;
       const adrenalineSpeedMult = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.18 : 1.0;
       const surgeMult = this.speedrunSurgeTimer > 0 ? 1.45 : 1.0;
       const baseSpd =
@@ -14037,7 +14023,7 @@ export class FpsGameEngine {
             lerp(1.0, 0.76, this.adsAlpha)) * cryoPlayerMult;
       const groundRate =
         this.dragonLungeTimer > 0 && curHorizSpeed > baseSpd + 0.35
-          ? 4.2
+          ? 6.5
           : this.bhopGraceTimer > 0 && curHorizSpeed > baseSpd + 0.5
             ? 5.2
             : mLen > 0.05
@@ -14257,21 +14243,26 @@ export class FpsGameEngine {
     const targetEye = this.ffylActive
       ? PLAYER_EYE_FFYL
       : this.isProne
-        ? this.dragonDiveDipTimer > 0
-          ? PLAYER_EYE_PRONE - 0.09
-          : PLAYER_EYE_PRONE
+        ? PLAYER_EYE_PRONE
         : this.isSliding
           ? PLAYER_EYE_SLIDE
           : this.isCrouching
             ? PLAYER_EYE_CROUCH
             : PLAYER_EYE_STAND;
-    const eyeLerpRate = this.hunterId === 'jiahao' ? 36 : 16;
-    this.eyeHeight = lerp(this.eyeHeight, targetEye, dampAlpha(eyeLerpRate, dt));
-    this.proneAlpha = lerp(this.proneAlpha, this.isProne ? 1 : 0, dampAlpha(32, dt));
+    if (this.hunterId === 'jiahao' && !this.ffylActive) {
+      // V12.2.2 Authentic BV1mKbk6gENe push-up eye-height curve:
+      // Linear 4.8 m/s descent (~0.24s full prone) / 6.4 m/s rise so fast Z <-> Shift (~0.09s)
+      // smoothly dips ~30% ("像做俯卧撑，幅度不大") while holding Z settles smoothly all the way to 0.52m!
+      const maxEyeStep = (targetEye < this.eyeHeight ? 4.8 : 6.4) * dt;
+      this.eyeHeight += clamp(targetEye - this.eyeHeight, -maxEyeStep, maxEyeStep);
+    } else {
+      this.eyeHeight = lerp(this.eyeHeight, targetEye, dampAlpha(16, dt));
+    }
+    this.proneAlpha = lerp(this.proneAlpha, this.isProne ? 1 : 0, dampAlpha(38, dt));
     this.slideTilt = lerp(this.slideTilt, this.isSliding ? 1 : 0, dampAlpha(14, dt));
     this.sprintAlpha = lerp(this.sprintAlpha, this.isSprinting ? 1 : 0, dampAlpha(12, dt));
     this.crouchAlpha = lerp(this.crouchAlpha, this.isCrouching ? 1 : 0, dampAlpha(14, dt));
-    const snapAimStill = this.hunterId === 'jiahao' && (this.adsHeld || mLen < 0.05);
+    const snapAimStill = this.hunterId === 'jiahao' && (this.adsHeld || mLen < 0.05 || this.dragonStepStreak > 0);
     const targetRoll = snapAimStill
       ? 0
       : (this.isSliding ? 0.065 : 0) - strafeSign * (this.isSprinting ? 0.022 : 0.016) * (1 - this.adsAlpha);
@@ -14279,7 +14270,7 @@ export class FpsGameEngine {
     if (snapAimStill) {
       this.vmSwayX = lerp(this.vmSwayX, 0, dampAlpha(55, dt));
       this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(55, dt));
-      if (this.adsHeld) {
+      if (this.adsHeld || this.dragonStepStreak > 0) {
         this.camPunchRoll = lerp(this.camPunchRoll, 0, dampAlpha(48, dt));
         this.camPunchRollVel *= Math.exp(-32 * dt);
       }
@@ -15006,9 +14997,9 @@ export class FpsGameEngine {
       vx = nx;
       vz = nz;
     }
-    // V12.2 Hunter Jiahao Dragon-Step manual Z <-> Shift cancel adds real aim dispersion to incoming enemy shots!
+    // V12.2.2 Hunter Jiahao Dragon-Step (BV1mKbk6gENe 00:46): high real enemy aim scatter since opponents see full prone-stand cycles!
     if (this.hunterId === 'jiahao' && this.dragonStepStreak > 0) {
-      const scatterScale = 0.045 + this.dragonStepStreak * 0.012;
+      const scatterScale = 0.095 + this.dragonStepStreak * 0.024;
       const dYaw = (Math.random() - 0.5) * 2 * scatterScale;
       const dPitch = (Math.random() - 0.5) * 2 * scatterScale;
       const c = Math.cos(dYaw);

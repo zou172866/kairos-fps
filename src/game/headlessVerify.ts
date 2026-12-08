@@ -23,6 +23,7 @@ import {
 } from '../engine/enemyGeometry';
 import {
   buildGunLeftHandMesh,
+  buildGunLeftOpenHandMesh,
   buildGunRightHandMesh,
   buildKnifeRightHandMesh,
 } from '../engine/handGeometry';
@@ -5746,6 +5747,8 @@ export function runHeadlessVerification(): VerificationReport {
     );
 
     // 47g. Manual Z <-> Shift Dragon-Step vs normal WASD walking (tested BEFORE 47f self-kill!)
+    const leftOpenHandVol = computeSignedVolume(buildGunLeftOpenHandMesh());
+    assert(leftOpenHandVol > 0.001, `47g buildGunLeftOpenHandMesh signed volume invalid: ${leftOpenHandVol}`);
     jh.playerX = 0;
     jh.playerY = 0;
     jh.playerZ = 14;
@@ -5763,14 +5766,20 @@ export function runHeadlessVerification(): VerificationReport {
       jh.dragonStepStreak === 0 && !jh.isProne,
       `47g normal WASD walking wrongly triggered dragon-step or prone: streak=${jh.dragonStepStreak}, prone=${jh.isProne}`
     );
-    // Now perform rapid manual Z -> Shift -> Z alternating cancel!
+    // Rapid Z tap dips smoothly (~30% push-up partial drop at 0.08s, zero wild roll), then holding Z settles cleanly to 0.52m!
     assert(jh.triggerJiahaoPronePress() && jh.isProne && jh.getPlayerBodyHeight() === PLAYER_HEIGHT_PRONE, '47g KeyZ prone failed');
-    jh.step(0.05);
-    jh.step(0.05);
+    jh.step(0.04);
+    jh.step(0.04);
+    const partialPushupEye = jh.eyeHeight;
+    assert(
+      partialPushupEye > 1.0 && partialPushupEye < 1.5,
+      `47g rapid 0.08s push-up dip should stay smooth partial height (1.0..1.5m), got eye=${partialPushupEye.toFixed(3)}`
+    );
+    for (let i = 0; i < 4; i++) jh.step(0.05);
     const proneEye = jh.eyeHeight;
     assert(
-      proneEye < 0.72 && Math.abs(proneEye - PLAYER_EYE_PRONE) < 0.2,
-      `47g eyeHeight did not rapidly drop toward ${PLAYER_EYE_PRONE}: eye=${proneEye.toFixed(3)}`
+      proneEye < 0.72 && Math.abs(proneEye - PLAYER_EYE_PRONE) < 0.08,
+      `47g full prone hold did not settle cleanly to ${PLAYER_EYE_PRONE}: eye=${proneEye.toFixed(3)}`
     );
     assert(jh.triggerJiahaoSprintCancelProne() && !jh.isProne && jh.dragonStepStreak === 1, `47g Shift cancel failed: streak=${jh.dragonStepStreak}`);
     jh.step(0.04);

@@ -45,6 +45,7 @@ import {
 } from './enemyGeometry';
 import {
   buildGunLeftHandMesh,
+  buildGunLeftOpenHandMesh,
   buildGunRightHandMesh,
   buildKnifeRightHandMesh,
 } from './handGeometry';
@@ -382,6 +383,7 @@ export class FpsWebGLRenderer {
   private thrownWeaponGpus: Record<ElementId, GpuMesh>;
   private gunRightHandGpu: GpuMesh;
   private gunLeftHandGpu: GpuMesh;
+  private gunLeftOpenHandGpu: GpuMesh;
   private knifeHandClosedGpu: GpuMesh;
   private knifeHandOpenGpu: GpuMesh;
 
@@ -796,9 +798,10 @@ export class FpsWebGLRenderer {
       cryo: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.cryo.rgb)),
     };
 
-    // V12.1 P1-2 First-Person Comic Mechanical Tactical Gloves (4 GPU meshes)
+    // V12.1 P1-2 + V12.2.2 First-Person Comic Mechanical Tactical Gloves (5 GPU meshes)
     this.gunRightHandGpu = this.uploadMesh(buildGunRightHandMesh());
     this.gunLeftHandGpu = this.uploadMesh(buildGunLeftHandMesh());
+    this.gunLeftOpenHandGpu = this.uploadMesh(buildGunLeftOpenHandMesh());
     this.knifeHandClosedGpu = this.uploadMesh(buildKnifeRightHandMesh('closed'));
     this.knifeHandOpenGpu = this.uploadMesh(buildKnifeRightHandMesh('open'));
 
@@ -4102,7 +4105,6 @@ export class FpsWebGLRenderer {
       const vm = state.viewModel;
       const knifeJetCurve = jetBoostAlpha > 0.001 ? Math.sin(jetBoostAlpha * Math.PI * 0.5) : 0;
       const knifeProne = clamp01(vm.proneAlpha ?? 0);
-      const knifeProneWave = knifeProne * (1 - knifeProne) * 4.0;
       const vmFov = ((54 + knifeJetCurve * 5.0) * Math.PI) / 180;
       const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const knifeScale = 0.245;
@@ -4117,14 +4119,7 @@ export class FpsWebGLRenderer {
         const drawActive = drawP > 0;
         const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
 
-        const baseTx =
-          0.245 +
-          breathX +
-          bobX +
-          vm.swayX * 1.15 -
-          vm.sprintAlpha * 0.032 -
-          knifeProne * 0.052 -
-          knifeProneWave * 0.022;
+        const baseTx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.026 - knifeProne * 0.022;
         const baseTy =
           -0.205 +
           breathY -
@@ -4133,26 +4128,14 @@ export class FpsWebGLRenderer {
           effectiveSwapDip * 0.32 -
           vm.slideTilt * 0.05 -
           vm.crouchAlpha * 0.018 -
-          knifeProne * 0.072 -
-          knifeProneWave * 0.034 -
+          knifeProne * 0.048 -
           knifeJetCurve * 0.018;
-        const baseTz =
-          -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.045 + knifeProneWave * 0.02 + knifeJetCurve * 0.048;
+        const baseTz = -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.03 + knifeJetCurve * 0.048;
         const baseRotX =
-          -0.14 -
-          effectiveSwapDip * 0.95 -
-          vm.sprintAlpha * 0.18 -
-          knifeProne * 0.24 -
-          knifeProneWave * 0.16 -
-          knifeJetCurve * 0.1;
-        const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.16 + knifeProne * 0.18;
+          -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16 - knifeProne * 0.15 - knifeJetCurve * 0.1;
+        const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12 + knifeProne * 0.08;
         const baseRotZ =
-          0.14 +
-          vm.slideTilt * 0.26 +
-          vm.sprintAlpha * 0.22 -
-          vm.crouchAlpha * 0.06 -
-          knifeProne * 0.34 -
-          knifeProneWave * 0.18;
+          0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06 - knifeProne * 0.13;
 
         let tx = baseTx;
         let ty = baseTy;
@@ -5261,7 +5244,8 @@ export class FpsWebGLRenderer {
       }
 
       const sprintCant = vm.sprintAlpha * (1 - ads);
-      const proneWave = proneHip * (1 - proneHip) * 4.0;
+      // V12.2.2 Authentic Dragon-Step (BV1mKbk6gENe 00:28-00:36): keep rifle steady & grounded with subtle push-up dip
+      // while the left hand detaches into the iconic open-palm floor-plant!
       const tx =
         lerp(isSidearm ? 0.228 : isAwm ? 0.268 : 0.26, adsTargetX, ads) +
         breathX +
@@ -5270,9 +5254,8 @@ export class FpsWebGLRenderer {
         drawTx * (1 - ads * 0.65) +
         inspTx +
         boltTx -
-        sprintCant * 0.036 -
-        proneHip * 0.068 -
-        proneWave * 0.028;
+        sprintCant * 0.032 -
+        proneHip * 0.012;
       const ty =
         lerp(isSidearm ? -0.178 : isAwm ? -0.205 : -0.2, opticAdsY, ads) +
         breathY -
@@ -5286,10 +5269,9 @@ export class FpsWebGLRenderer {
         inspTy +
         boltTy +
         elemDipY -
-        sprintCant * 0.022 -
+        sprintCant * 0.024 -
         vm.crouchAlpha * 0.014 * (1 - ads) -
-        proneHip * 0.092 -
-        proneWave * 0.042 -
+        proneHip * 0.044 -
         prone * ads * 0.004 -
         jetCurve * lerp(0.018, 0.004, ads);
       const tz = Math.min(
@@ -5299,8 +5281,7 @@ export class FpsWebGLRenderer {
           drawTz +
           inspTz +
           boltTz +
-          proneHip * 0.055 +
-          proneWave * 0.025 +
+          proneHip * 0.024 +
           jetCurve * lerp(0.056, 0.02, ads)
       );
 
@@ -5309,9 +5290,8 @@ export class FpsWebGLRenderer {
         drawYaw * (1 - ads * 0.65) +
         inspYaw +
         boltYaw +
-        sprintCant * 0.22 +
-        proneHip * 0.2 +
-        proneWave * 0.14;
+        sprintCant * 0.16 +
+        proneHip * 0.045;
       const pitchKick =
         vm.recoilPitch * lerp(isSidearm ? 0.22 : 0.18, 0.042, ads) -
         reloadCurve * 0.38 -
@@ -5319,9 +5299,8 @@ export class FpsWebGLRenderer {
         drawPitch * (1 - ads * 0.65) +
         inspPitch +
         boltPitch -
-        sprintCant * 0.08 -
-        proneHip * 0.15 -
-        proneWave * 0.16 -
+        sprintCant * 0.06 -
+        proneHip * 0.058 -
         jetCurve * lerp(0.065, 0.015, ads);
       const rollTilt =
         vm.recoilRoll * 0.1 -
@@ -5331,10 +5310,9 @@ export class FpsWebGLRenderer {
         inspRoll +
         boltRoll +
         elemDipRoll +
-        sprintCant * 0.24 -
+        sprintCant * 0.14 -
         vm.crouchAlpha * 0.05 * (1 - ads) -
-        prone * lerp(0.44, 0.0, ads) -
-        proneWave * 0.22 +
+        prone * lerp(0.1, 0.0, ads) +
         jetCurve * lerp(0.055, 0.0, ads);
 
       // Map weapon +X barrel -> -Z downrange, +Z ejection -> +X right, -Z elemental core -> -X toward player!
@@ -5441,7 +5419,13 @@ export class FpsWebGLRenderer {
         isViewmodel: true,
       });
 
-      // Left hand cradling rifle forend (or compact low support grip under sidearm — zero ADS sight obstruction!)
+      // Left hand cradling rifle forend — OR V12.2.2 iconic open-palm "push-up" plant (BV1mKbk6gENe 00:35 / 00:58)
+      // when Jiahao presses [Z] in hip-fire! Zero ADS sight obstruction.
+      const pushupReach =
+        !isSidearm && reloadCurve < 0.05 && proneHip > 0.04
+          ? Math.sin(clamp01(proneHip * 1.45) * Math.PI * 0.5)
+          : 0;
+      const useOpenPushupHand = pushupReach > 0.18;
       if (isSidearm) {
         mat4SetTRSUniformInto(
           this.mHandLocal,
@@ -5470,18 +5454,18 @@ export class FpsWebGLRenderer {
               : -0.095;
         mat4SetTRSUniformInto(
           this.mHandLocal,
-          forendX - reloadCurve * 0.62,
-          forendY - reloadCurve * 0.34,
-          -0.02 - reloadCurve * 0.06,
-          0,
-          0,
-          reloadCurve * 0.24,
+          lerp(forendX, 1.08, pushupReach) - reloadCurve * 0.62,
+          lerp(forendY, 0.28, pushupReach) - reloadCurve * 0.34,
+          lerp(-0.02, -1.28, pushupReach) - reloadCurve * 0.06,
+          pushupReach * -0.22,
+          pushupReach * 0.14,
+          reloadCurve * 0.24 + pushupReach * 0.26,
           1.0
         );
       }
       mat4MulInto(this.mWork, handBaseModel, this.mHandLocal);
       this.drawCelObject({
-        gpu: this.gunLeftHandGpu,
+        gpu: useOpenPushupHand ? this.gunLeftOpenHandGpu : this.gunLeftHandGpu,
         model: this.mWork,
         viewProj: vmProj,
         cameraPos: ZERO_VEC3,
@@ -5668,6 +5652,7 @@ export class FpsWebGLRenderer {
     Object.values(this.thrownWeaponGpus).forEach((m) => this.disposeMesh(m));
     this.disposeMesh(this.gunRightHandGpu);
     this.disposeMesh(this.gunLeftHandGpu);
+    this.disposeMesh(this.gunLeftOpenHandGpu);
     this.disposeMesh(this.knifeHandClosedGpu);
     this.disposeMesh(this.knifeHandOpenGpu);
 

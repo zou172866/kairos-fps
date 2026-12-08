@@ -3969,7 +3969,7 @@ export class FpsSoundSynth {
     }
   }
 
-  /** V12.2.1: Punchy tactical dive-thud / boot-stomp sprint-cancel rhythm for Z <-> Shift Dragon-Step */
+  /** V12.2.2: Light, snappy push-up cloth/palm tap & crisp boot-step rhythm for rapid Z <-> Shift Dragon-Step (BV1mKbk6gENe) */
   public playProneCancel(toProne: boolean, streak = 0): void {
     const audio = this.ensure();
     if (!audio) return;
@@ -3983,48 +3983,36 @@ export class FpsSoundSynth {
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
       if (toProne) {
-        bp.frequency.setValueAtTime(880 + sBoost * 45, now);
-        bp.frequency.exponentialRampToValueAtTime(260, now + 0.11);
-        bp.Q.setValueAtTime(1.05, now);
+        bp.frequency.setValueAtTime(1150 + sBoost * 40, now);
+        bp.frequency.exponentialRampToValueAtTime(420, now + 0.06);
+        bp.Q.setValueAtTime(1.3, now);
       } else {
-        bp.frequency.setValueAtTime(1350 + sBoost * 65, now);
-        bp.frequency.exponentialRampToValueAtTime(2950 + sBoost * 160, now + 0.075);
-        bp.Q.setValueAtTime(1.5, now);
+        bp.frequency.setValueAtTime(1550 + sBoost * 55, now);
+        bp.frequency.exponentialRampToValueAtTime(2600 + sBoost * 120, now + 0.05);
+        bp.Q.setValueAtTime(1.6, now);
       }
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(toProne ? 0.19 : 0.18, now);
-      ng.gain.exponentialRampToValueAtTime(0.0008, now + (toProne ? 0.12 : 0.09));
+      ng.gain.setValueAtTime(toProne ? 0.125 : 0.115, now);
+      ng.gain.exponentialRampToValueAtTime(0.0008, now + (toProne ? 0.068 : 0.055));
       src.connect(bp).connect(ng).connect(out);
       src.start(now);
-      src.stop(now + 0.13);
+      src.stop(now + 0.075);
     }
 
-    const thud = ctx.createOscillator();
+    const tap = ctx.createOscillator();
     const tg = ctx.createGain();
-    thud.type = 'triangle';
+    tap.type = 'triangle';
     if (toProne) {
-      thud.frequency.setValueAtTime(165 + sBoost * 8, now);
-      thud.frequency.exponentialRampToValueAtTime(46, now + 0.085);
+      tap.frequency.setValueAtTime(195 + sBoost * 10, now);
+      tap.frequency.exponentialRampToValueAtTime(72, now + 0.05);
     } else {
-      thud.frequency.setValueAtTime(185 + sBoost * 14, now);
-      thud.frequency.exponentialRampToValueAtTime(410 + sBoost * 35, now + 0.07);
+      tap.frequency.setValueAtTime(220 + sBoost * 14, now);
+      tap.frequency.exponentialRampToValueAtTime(390 + sBoost * 28, now + 0.045);
     }
-    tg.gain.setValueAtTime(toProne ? 0.22 : 0.18, now);
-    tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
-    thud.connect(tg).connect(out);
-    thud.start(now);
-    thud.stop(now + 0.1);
-
-    // Subtle tactical buckle/gear snap rising gently with Dragon-Step streak
-    const clack = ctx.createOscillator();
-    const cg = ctx.createGain();
-    clack.type = 'sine';
-    clack.frequency.setValueAtTime((toProne ? 1450 : 1950) + sBoost * 100, now);
-    clack.frequency.exponentialRampToValueAtTime(toProne ? 620 : 1120, now + 0.026);
-    cg.gain.setValueAtTime(toProne ? 0.065 : 0.06, now);
-    cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.03);
-    clack.connect(cg).connect(out);
-    clack.start(now);
-    clack.stop(now + 0.032);
+    tg.gain.setValueAtTime(toProne ? 0.13 : 0.11, now);
+    tg.gain.exponentialRampToValueAtTime(0.0008, now + 0.058);
+    tap.connect(tg).connect(out);
+    tap.start(now);
+    tap.stop(now + 0.062);
   }
 }

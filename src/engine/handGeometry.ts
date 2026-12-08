@@ -148,6 +148,74 @@ export function buildGunLeftHandMesh(): BuiltMesh {
 }
 
 /**
+ * V12.2.2 Left-hand open-palm "push-up" tactical glove for Jiahao's Dragon-Step (BV1mKbk6gENe 00:35 / 00:58):
+ * Detaches from the rifle forend on [Z] prone press and thrusts forward-left with spread fingers
+ * as if planting the palm toward the floor, then snaps right back onto the forend on [Shift] cancel.
+ * Weapon-local axes: +X forward downrange, +Y up, -Z left flank, +Z right flank.
+ */
+export function buildGunLeftOpenHandMesh(): BuiltMesh {
+  const mb = new MeshBuilder();
+
+  // 1. Continuous, solidly overlapping left forearm sleeve -> wrist cuff -> palm (zero floating gaps!)
+  mb.addBox(1.12, 0.21, 0.22, DARK_CUFF, {
+    pos: [-0.64, -0.13, -0.11],
+    rot: [0.08, 0.18, 0.14],
+  });
+  mb.addBox(0.28, 0.225, 0.245, KNUCKLE_GUNMETAL, {
+    pos: [-0.13, -0.032, -0.015],
+    rot: [0.12, 0.12, -0.08],
+  });
+
+  // 2. Open palm & dorsal tactical armor plate welded cleanly onto the wrist cuff (tilted forward-down)
+  mb.addBox(0.32, 0.082, 0.265, CHARCOAL_STEEL, {
+    pos: [0.06, -0.018, 0.01],
+    rot: [0.14, 0.08, -0.22],
+  });
+  mb.addBox(0.3, 0.068, 0.245, DARK_CUFF, {
+    pos: [0.05, -0.062, 0.012],
+    rot: [0.14, 0.08, -0.22],
+  });
+
+  // 3. Mechanical knuckle armor bridge + crisp cyan knuckle LED bar across the back of the hand
+  mb.addBox(0.11, 0.082, 0.258, KNUCKLE_GUNMETAL, {
+    pos: [0.18, -0.042, 0.01],
+    rot: [0.14, 0.08, -0.22],
+  });
+  mb.addBox(0.032, 0.026, 0.175, KNUCKLE_LED, {
+    pos: [0.188, 0.006, 0.01],
+    rot: [0.14, 0.08, -0.22],
+    emissive: 0.95,
+  });
+
+  // 4. Four clearly splayed armored fingers welded straight out of the knuckle bridge
+  for (let i = 0; i < 4; i++) {
+    const zSpread = (i - 1.5) * 0.076;
+    const len1 = i === 1 || i === 2 ? 0.18 : 0.155;
+    const len2 = i === 1 || i === 2 ? 0.12 : 0.1;
+    mb.addBox(len1, 0.056, 0.056, CHARCOAL_STEEL, {
+      pos: [0.275, -0.068 + Math.abs(zSpread) * 0.06, 0.01 + zSpread * 1.02],
+      rot: [0.12, -zSpread * 0.82, -0.18],
+    });
+    mb.addBox(len2, 0.05, 0.05, KNUCKLE_GUNMETAL, {
+      pos: [0.275 + len1 * 0.68, -0.088 + Math.abs(zSpread) * 0.06, 0.01 + zSpread * 1.24],
+      rot: [0.12, -zSpread * 0.92, -0.06],
+    });
+  }
+
+  // 5. Splayed left thumb welded cleanly to the right (+Z) palm flank toward the rifle
+  mb.addBox(0.175, 0.062, 0.068, CHARCOAL_STEEL, {
+    pos: [0.105, -0.048, 0.165],
+    rot: [0.06, -0.52, -0.16],
+  });
+  mb.addBox(0.115, 0.054, 0.058, KNUCKLE_GUNMETAL, {
+    pos: [0.195, -0.068, 0.242],
+    rot: [0.06, -0.68, -0.08],
+  });
+
+  return mb.build();
+}
+
+/**
  * Right-hand comic mechanical tactical glove for all 6 melee knife skins in knife-local space
  * (grip pivot centered near [0, 0, 0], handle along -Y, blade along +Y/-Z).
  * - 'closed': fingers tightly wrapped around the knife handle for idle, draw, swing, and catch lock.

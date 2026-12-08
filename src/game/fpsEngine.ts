@@ -4324,7 +4324,7 @@ export class FpsGameEngine {
         // Hyper CS/Valorant 3-1 "鬼畜抖枪": explosive 78ms gun whip-back & bolt-slam (sidearm 64ms), zero sluggishness!
         this.quickSwitchStreak = Math.min(12, this.quickSwitchStreak + 1);
         this.quickSwitchStreakTimer = 0.65;
-        this.weaponTwitchDuration = isSidearm ? 0.064 : 0.078;
+        this.weaponTwitchDuration = isSidearm ? 0.072 : 0.088;
         this.weaponTwitchTimer = this.weaponTwitchDuration;
         this.weaponDrawTimer = 0;
         this.swapDuration = isSidearm ? 0.045 : 0.052;
@@ -14062,9 +14062,9 @@ export class FpsGameEngine {
       this.reloading && this.reloadDuration > 0
         ? clamp(1 - this.reloadTimer / this.reloadDuration, 0, 1)
         : 0;
-    // Snap tuck visually to 100% within 26ms (hyper-snappy 3-1 whip!) even while streak grace stays 150ms
+    // Smooth 0->1 tuck progress over 32ms (C1 spring in renderer drives silky zero-teleport motion!)
     const quickSwitchTuck = inHolsterGrace
-      ? clamp((this.knifeHolsterGraceDuration - this.knifeHolsterGraceTimer) / 0.026, 0.35, 1)
+      ? clamp((this.knifeHolsterGraceDuration - this.knifeHolsterGraceTimer) / 0.032, 0.001, 1)
       : 0;
     const weaponTwitchProgress =
       !this.isKnifeActive() && this.weaponTwitchTimer > 0 && this.weaponTwitchDuration > 0

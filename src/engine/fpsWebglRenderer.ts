@@ -198,11 +198,6 @@ function smoothstep(lo: number, hi: number, x: number): number {
   return u * u * u * (u * (u * 6 - 15) + 10);
 }
 
-function easeOutCubic(t: number): number {
-  const inv = 1 - clamp01(t);
-  return 1 - inv * inv * inv;
-}
-
 function easeOutQuart(t: number): number {
   const inv = 1 - clamp01(t);
   const inv2 = inv * inv;
@@ -307,6 +302,17 @@ export class FpsWebGLRenderer {
   private weaponGpu: GpuMesh | null = null;
   private weaponCacheId = '';
   private muzzleLocalPos: Vec3 = [2.1, 0.1, 0];
+
+  // V11.5.3 C1-Continuous 6-DOF ViewModel Spring-Damper (liquid-silky hyper 3-1 gun-twitch & smooth draw!)
+  private gunPoseCur = [0, 0, 0, 0, 0, 0]; // [tx, ty, tz, yaw, pitch, roll]
+  private gunPoseVel = [0, 0, 0, 0, 0, 0];
+  private lastGunPoseElapsed = -1;
+  private lastGunPoseMode: 'knife' | 'idle' | 'tuck' | 'twitch' | 'draw' = 'idle';
+  private lastGunPoseWeaponId = '';
+  private lastGunTuckProgress = 0;
+  private lastGunTwitchProgress = 0;
+  private lastGunDrawProgress = 0;
+  private gunSpringStyle: 'twitch' | 'draw' = 'draw';
 
   // Dynamic FX buffers
   private beamVao: WebGLVertexArrayObject;
@@ -3276,7 +3282,18 @@ export class FpsWebGLRenderer {
       state.activeWeapon?.optic === 'thermal' &&
       state.viewModel.adsAlpha > 0.52;
 
+    if (state.phase === 'title') {
+      this.gunPoseCur.fill(0);
+      this.gunPoseVel.fill(0);
+      this.lastGunPoseMode = 'idle';
+      this.lastGunPoseElapsed = state.elapsed;
+    }
+
     if (state.phase !== 'title' && state.isKnifeActive) {
+      this.gunPoseCur.fill(0);
+      this.gunPoseVel.fill(0);
+      this.lastGunPoseMode = 'knife';
+      this.lastGunPoseElapsed = state.elapsed;
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const vm = state.viewModel;
       const vmFov = (54 * Math.PI) / 180;
@@ -3759,7 +3776,8 @@ export class FpsWebGLRenderer {
       const scopeDrop =
         activeGun.optic === 'thermal' && ads > 0.28 ? ((ads - 0.28) / 0.24) * -0.11 : 0;
 
-      // V11.5.1 CS/Valorant Rapid 3-1 Quick-Switch Gun-Twitch & Smooth 1-Way Gun Pullout
+      // V11.5.3 True C1-Continuous 6-DOF Spring-Damper for Liquid-Silky Hyper 3-1 Gun-Twitch & 1-Way Gun Pullout
+      // Never teleports pose on rapid keypresses — continuous position & velocity at 60/120/144/240 Hz!
       let drawTx = 0;
       let drawTy = 0;
       let drawTz = 0;
@@ -3768,39 +3786,135 @@ export class FpsWebGLRenderer {
       let drawRoll = 0;
       let drawFlash = 0;
 
-      if (vm.quickSwitchTuck > 0) {
-        // Hyper CS/Valorant [3] snap-tuck (hits 100% in 26ms — explosive downward-inward whip!)
-        const k = easeOutCubic(vm.quickSwitchTuck);
-        drawTx = -0.052 * k;
-        drawTy = -(isSidearm ? 0.115 : 0.145) * k;
-        drawTz = 0.042 * k;
-        drawYaw = 0.28 * k;
-        drawPitch = -(isSidearm ? 0.42 : 0.48) * k;
-        drawRoll = (isSidearm ? 0.56 : 0.52) * k;
-      } else if (vm.weaponTwitchProgress > 0) {
-        // Hyper CS/Valorant [3 -> 1/2/4] 78ms "鬼畜抖枪": explosive whip-up & aggressive bolt-slam counter-cant!
-        const p = clamp01(vm.weaponTwitchProgress);
-        const inv = 1 - easeOutQuart(p);
-        const slam = Math.sin(smoothstep(0.05, 0.78, p) * Math.PI);
-        drawTx = -0.052 * inv + 0.028 * slam;
-        drawTy = -(isSidearm ? 0.115 : 0.145) * inv + (isSidearm ? 0.036 : 0.032) * slam;
-        drawTz = 0.042 * inv - 0.038 * slam;
-        drawYaw = 0.28 * inv - 0.15 * slam;
-        drawPitch = -(isSidearm ? 0.42 : 0.48) * inv + 0.24 * slam;
-        drawRoll = (isSidearm ? 0.56 : 0.52) * inv - (isSidearm ? 0.42 : 0.36) * slam;
-        drawFlash = 0.16 * slam;
-      } else if (vm.weaponDrawProgress > 0) {
-        // Normal weapon switch (1<->2, 1<->4, knife->gun): smooth 1-way curved sweep from lower-right holster
-        const p = clamp01(vm.weaponDrawProgress);
-        const inv = 1 - easeOutQuart(p);
-        const settle = dampedCatch(p, 0.56);
-        drawTx = (isSidearm ? 0.048 : 0.065) * inv;
-        drawTy = -(isSidearm ? 0.175 : 0.215) * inv - 0.012 * settle;
-        drawTz = 0.03 * inv - 0.014 * settle;
-        drawYaw = -(isSidearm ? 0.16 : 0.2) * inv;
-        drawPitch = -(isSidearm ? 0.36 : 0.32) * inv + 0.065 * settle;
-        drawRoll = (isSidearm ? 0.34 : 0.26) * inv - 0.09 * settle;
-        drawFlash = 0.08 * settle;
+      if (state.phase !== 'playing') {
+        this.gunPoseCur.fill(0);
+        this.gunPoseVel.fill(0);
+        this.lastGunPoseMode = 'idle';
+        this.lastGunPoseElapsed = state.elapsed;
+      } else {
+        const rawDt = this.lastGunPoseElapsed >= 0 ? state.elapsed - this.lastGunPoseElapsed : 0.016;
+        this.lastGunPoseElapsed = state.elapsed;
+        const simDt = rawDt > 0 ? Math.min(0.05, rawDt) : 0;
+
+        const poseMode: 'idle' | 'tuck' | 'twitch' | 'draw' =
+          vm.quickSwitchTuck > 0
+            ? 'tuck'
+            : vm.weaponTwitchProgress > 0
+              ? 'twitch'
+              : vm.weaponDrawProgress > 0
+                ? 'draw'
+                : 'idle';
+
+        const freshTuck =
+          poseMode === 'tuck' &&
+          (this.lastGunPoseMode !== 'tuck' || vm.quickSwitchTuck < this.lastGunTuckProgress - 0.05);
+        const freshTwitch =
+          poseMode === 'twitch' &&
+          (this.lastGunPoseMode !== 'twitch' || vm.weaponTwitchProgress < this.lastGunTwitchProgress - 0.05);
+        const freshDraw =
+          poseMode === 'draw' &&
+          (this.lastGunPoseMode !== 'draw' ||
+            this.lastGunPoseWeaponId !== activeGun.id ||
+            vm.weaponDrawProgress < this.lastGunDrawProgress - 0.05);
+
+        if (freshTuck) {
+          this.gunSpringStyle = 'twitch';
+          // Inject liquid downward-inward tuck whip velocity WITHOUT teleporting current pose!
+          this.gunPoseVel[0] -= 1.1;
+          this.gunPoseVel[1] -= isSidearm ? 2.6 : 3.1;
+          this.gunPoseVel[2] += 1.0;
+          this.gunPoseVel[3] += 6.2;
+          this.gunPoseVel[4] -= isSidearm ? 10.5 : 12.0;
+          this.gunPoseVel[5] += isSidearm ? 15.5 : 14.5;
+        } else if (freshTwitch) {
+          this.gunSpringStyle = 'twitch';
+          // Inject explosive CS/Valorant upward bolt-slam whip velocity WITHOUT teleporting pose!
+          this.gunPoseVel[0] += 1.4;
+          this.gunPoseVel[1] += isSidearm ? 3.6 : 4.0;
+          this.gunPoseVel[2] -= 1.5;
+          this.gunPoseVel[3] -= 7.0;
+          this.gunPoseVel[4] += isSidearm ? 14.0 : 15.5;
+          this.gunPoseVel[5] -= isSidearm ? 21.0 : 19.5;
+        } else if (freshDraw) {
+          this.gunSpringStyle = 'draw';
+          // Seed smooth lower-right holster pose for normal 1-way gun pullout (1<->2, 1<->4, knife->gun)
+          this.gunPoseCur[0] = isSidearm ? 0.048 : 0.064;
+          this.gunPoseCur[1] = isSidearm ? -0.17 : -0.21;
+          this.gunPoseCur[2] = 0.028;
+          this.gunPoseCur[3] = isSidearm ? -0.16 : -0.2;
+          this.gunPoseCur[4] = isSidearm ? -0.34 : -0.3;
+          this.gunPoseCur[5] = isSidearm ? 0.34 : 0.26;
+          this.gunPoseVel[0] = -0.18;
+          this.gunPoseVel[1] = 0.95;
+          this.gunPoseVel[2] = -0.18;
+          this.gunPoseVel[3] = 0.55;
+          this.gunPoseVel[4] = 1.45;
+          this.gunPoseVel[5] = -1.65;
+        }
+
+        const targetTx = poseMode === 'tuck' ? -0.048 : 0;
+        const targetTy = poseMode === 'tuck' ? (isSidearm ? -0.105 : -0.13) : 0;
+        const targetTz = poseMode === 'tuck' ? 0.036 : 0;
+        const targetYaw = poseMode === 'tuck' ? 0.25 : 0;
+        const targetPitch = poseMode === 'tuck' ? (isSidearm ? -0.38 : -0.44) : 0;
+        const targetRoll = poseMode === 'tuck' ? (isSidearm ? 0.52 : 0.48) : 0;
+        const targets = [targetTx, targetTy, targetTz, targetYaw, targetPitch, targetRoll];
+        const limits = [0.14, 0.26, 0.08, 0.85, 0.88, 0.95];
+
+        const stiffness = poseMode === 'tuck' ? 2400 : this.gunSpringStyle === 'twitch' ? 2600 : 820;
+        const damping = poseMode === 'tuck' ? 68 : this.gunSpringStyle === 'twitch' ? 50 : 45;
+
+        if (simDt > 0) {
+          const steps = Math.max(1, Math.ceil(simDt / 0.004));
+          const h = simDt / steps;
+          for (let s = 0; s < steps; s++) {
+            for (let i = 0; i < 6; i++) {
+              const acc = -stiffness * (this.gunPoseCur[i] - targets[i]) - damping * this.gunPoseVel[i];
+              this.gunPoseVel[i] += acc * h;
+              this.gunPoseCur[i] += this.gunPoseVel[i] * h;
+              if (this.gunPoseCur[i] > limits[i]) {
+                this.gunPoseCur[i] = limits[i];
+                if (this.gunPoseVel[i] > 0) this.gunPoseVel[i] = 0;
+              } else if (this.gunPoseCur[i] < -limits[i]) {
+                this.gunPoseCur[i] = -limits[i];
+                if (this.gunPoseVel[i] < 0) this.gunPoseVel[i] = 0;
+              }
+            }
+          }
+        }
+
+        if (poseMode === 'idle') {
+          let settled = true;
+          for (let i = 0; i < 6; i++) {
+            if (Math.abs(this.gunPoseCur[i]) > 1e-4 || Math.abs(this.gunPoseVel[i]) > 1e-3) {
+              settled = false;
+              break;
+            }
+          }
+          if (settled) {
+            this.gunPoseCur.fill(0);
+            this.gunPoseVel.fill(0);
+          }
+        }
+
+        const poseWeight =
+          (1 - ads * 0.85) * (vm.reloadProgress > 0 ? 0.22 : 1) * (vm.inspectProgress > 0 ? 0.18 : 1);
+        drawTx = this.gunPoseCur[0] * poseWeight;
+        drawTy = this.gunPoseCur[1] * poseWeight;
+        drawTz = this.gunPoseCur[2] * poseWeight;
+        drawYaw = this.gunPoseCur[3] * poseWeight;
+        drawPitch = this.gunPoseCur[4] * poseWeight;
+        drawRoll = this.gunPoseCur[5] * poseWeight;
+        drawFlash =
+          this.gunSpringStyle === 'twitch' && poseWeight > 0.4
+            ? Math.min(0.16, Math.abs(this.gunPoseVel[5]) * 0.008)
+            : 0;
+
+        this.lastGunPoseMode = poseMode;
+        this.lastGunPoseWeaponId = activeGun.id;
+        this.lastGunTuckProgress = vm.quickSwitchTuck;
+        this.lastGunTwitchProgress = vm.weaponTwitchProgress;
+        this.lastGunDrawProgress = vm.weaponDrawProgress;
       }
 
       // V11.5 Upgraded Weapon Inspect: Western Revolver Spin for Sidearms + Graceful Dual-Side Rifle Showcase

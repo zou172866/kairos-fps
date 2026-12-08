@@ -4102,6 +4102,7 @@ export class FpsWebGLRenderer {
       const vm = state.viewModel;
       const knifeJetCurve = jetBoostAlpha > 0.001 ? Math.sin(jetBoostAlpha * Math.PI * 0.5) : 0;
       const knifeProne = clamp01(vm.proneAlpha ?? 0);
+      const knifeProneWave = knifeProne * (1 - knifeProne) * 4.0;
       const vmFov = ((54 + knifeJetCurve * 5.0) * Math.PI) / 180;
       const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const knifeScale = 0.245;
@@ -4116,7 +4117,14 @@ export class FpsWebGLRenderer {
         const drawActive = drawP > 0;
         const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
 
-        const baseTx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025 - knifeProne * 0.016;
+        const baseTx =
+          0.245 +
+          breathX +
+          bobX +
+          vm.swayX * 1.15 -
+          vm.sprintAlpha * 0.032 -
+          knifeProne * 0.052 -
+          knifeProneWave * 0.022;
         const baseTy =
           -0.205 +
           breathY -
@@ -4125,13 +4133,26 @@ export class FpsWebGLRenderer {
           effectiveSwapDip * 0.32 -
           vm.slideTilt * 0.05 -
           vm.crouchAlpha * 0.018 -
-          knifeProne * 0.024 -
+          knifeProne * 0.072 -
+          knifeProneWave * 0.034 -
           knifeJetCurve * 0.018;
-        const baseTz = -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.026 + knifeJetCurve * 0.048;
-        const baseRotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16 - knifeJetCurve * 0.1;
-        const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12;
+        const baseTz =
+          -0.455 + vm.sprintAlpha * 0.02 + knifeProne * 0.045 + knifeProneWave * 0.02 + knifeJetCurve * 0.048;
+        const baseRotX =
+          -0.14 -
+          effectiveSwapDip * 0.95 -
+          vm.sprintAlpha * 0.18 -
+          knifeProne * 0.24 -
+          knifeProneWave * 0.16 -
+          knifeJetCurve * 0.1;
+        const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.16 + knifeProne * 0.18;
         const baseRotZ =
-          0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06 - knifeProne * 0.08;
+          0.14 +
+          vm.slideTilt * 0.26 +
+          vm.sprintAlpha * 0.22 -
+          vm.crouchAlpha * 0.06 -
+          knifeProne * 0.34 -
+          knifeProneWave * 0.18;
 
         let tx = baseTx;
         let ty = baseTy;
@@ -5240,6 +5261,7 @@ export class FpsWebGLRenderer {
       }
 
       const sprintCant = vm.sprintAlpha * (1 - ads);
+      const proneWave = proneHip * (1 - proneHip) * 4.0;
       const tx =
         lerp(isSidearm ? 0.228 : isAwm ? 0.268 : 0.26, adsTargetX, ads) +
         breathX +
@@ -5248,8 +5270,9 @@ export class FpsWebGLRenderer {
         drawTx * (1 - ads * 0.65) +
         inspTx +
         boltTx -
-        sprintCant * 0.032 -
-        proneHip * 0.022;
+        sprintCant * 0.036 -
+        proneHip * 0.068 -
+        proneWave * 0.028;
       const ty =
         lerp(isSidearm ? -0.178 : isAwm ? -0.205 : -0.2, opticAdsY, ads) +
         breathY -
@@ -5263,9 +5286,10 @@ export class FpsWebGLRenderer {
         inspTy +
         boltTy +
         elemDipY -
-        sprintCant * 0.024 -
+        sprintCant * 0.022 -
         vm.crouchAlpha * 0.014 * (1 - ads) -
-        proneHip * 0.028 -
+        proneHip * 0.092 -
+        proneWave * 0.042 -
         prone * ads * 0.004 -
         jetCurve * lerp(0.018, 0.004, ads);
       const tz = Math.min(
@@ -5275,12 +5299,19 @@ export class FpsWebGLRenderer {
           drawTz +
           inspTz +
           boltTz +
-          proneHip * 0.032 +
+          proneHip * 0.055 +
+          proneWave * 0.025 +
           jetCurve * lerp(0.056, 0.02, ads)
       );
 
       const hipYawCant =
-        lerp(-0.045, 0.0, ads) + drawYaw * (1 - ads * 0.65) + inspYaw + boltYaw + sprintCant * 0.16;
+        lerp(-0.045, 0.0, ads) +
+        drawYaw * (1 - ads * 0.65) +
+        inspYaw +
+        boltYaw +
+        sprintCant * 0.22 +
+        proneHip * 0.2 +
+        proneWave * 0.14;
       const pitchKick =
         vm.recoilPitch * lerp(isSidearm ? 0.22 : 0.18, 0.042, ads) -
         reloadCurve * 0.38 -
@@ -5288,8 +5319,9 @@ export class FpsWebGLRenderer {
         drawPitch * (1 - ads * 0.65) +
         inspPitch +
         boltPitch -
-        sprintCant * 0.06 +
-        proneHip * 0.032 -
+        sprintCant * 0.08 -
+        proneHip * 0.15 -
+        proneWave * 0.16 -
         jetCurve * lerp(0.065, 0.015, ads);
       const rollTilt =
         vm.recoilRoll * 0.1 -
@@ -5299,9 +5331,10 @@ export class FpsWebGLRenderer {
         inspRoll +
         boltRoll +
         elemDipRoll +
-        sprintCant * 0.14 -
+        sprintCant * 0.24 -
         vm.crouchAlpha * 0.05 * (1 - ads) -
-        prone * lerp(0.085, 0.0, ads) +
+        prone * lerp(0.44, 0.0, ads) -
+        proneWave * 0.22 +
         jetCurve * lerp(0.055, 0.0, ads);
 
       // Map weapon +X barrel -> -Z downrange, +Z ejection -> +X right, -Z elemental core -> -X toward player!

@@ -394,6 +394,9 @@ export class FpsGameEngine {
   private proneAlpha = 0;
   public dragonStepStreak = 0;
   private dragonStepDecayTimer = 0;
+  private dragonLungeTimer = 0;
+  private dragonDiveDipTimer = 0;
+  private dragonShoulderSign = 1;
   private lastDragonCancelKind: 'prone' | 'sprint' | null = null;
   private lastDragonCancelTime = -10;
   private prevKeyZHeld = false;
@@ -911,6 +914,9 @@ export class FpsGameEngine {
     this.isProne = false;
     this.dragonStepStreak = 0;
     this.dragonStepDecayTimer = 0;
+    this.dragonLungeTimer = 0;
+    this.dragonDiveDipTimer = 0;
+    this.dragonShoulderSign = 1;
     this.lastDragonCancelKind = null;
     this.lastDragonCancelTime = -10;
     this.prevKeyZHeld = false;
@@ -7226,15 +7232,18 @@ export class FpsGameEngine {
 
   private recordDragonStepCancel(kind: 'prone' | 'sprint'): void {
     const gap = this.elapsed - this.lastDragonCancelTime;
-    if (this.lastDragonCancelKind !== null && kind !== this.lastDragonCancelKind && gap <= 0.48) {
+    if (this.lastDragonCancelKind !== null && kind !== this.lastDragonCancelKind && gap <= 0.58) {
       this.dragonStepStreak = Math.min(5, this.dragonStepStreak + 1);
-      this.dragonStepDecayTimer = 0.65;
+      this.dragonStepDecayTimer = 0.85;
+    } else if (this.dragonStepStreak > 0 && gap <= 0.58) {
+      this.dragonStepDecayTimer = Math.max(this.dragonStepDecayTimer, 0.65);
     }
+    this.dragonShoulderSign = -this.dragonShoulderSign;
     this.lastDragonCancelKind = kind;
     this.lastDragonCancelTime = this.elapsed;
   }
 
-  /** V12.2 Hunter Jiahao: Manual [Z] Prone dive (cancels sprint with 0 recovery lock for Dragon-Step) */
+  /** V12.2.1 Hunter Jiahao: Manual [Z] Prone dive (momentum-preserving low dive + visceral camera slam cancel) */
   public triggerJiahaoPronePress(): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive) return false;
     this.isProne = true;
@@ -7242,18 +7251,37 @@ export class FpsGameEngine {
     this.isCrouching = false;
     this.isSliding = false;
     this.crouchToggleActive = false;
+    this.recordDragonStepCancel('prone');
     const mv = this.getHeldMoveDirXZ();
     if (mv.len > 0.05) {
-      this.playerVx += mv.x * 3.2;
-      this.playerVz += mv.z * 3.2;
+      const curSpd = Math.hypot(this.playerVx, this.playerVz);
+      const lungeSpd = Math.min(20.5, Math.max(curSpd + 2.4, 13.8 + this.dragonStepStreak * 0.95));
+      this.playerVx = mv.x * lungeSpd;
+      this.playerVz = mv.z * lungeSpd;
+      this.dragonLungeTimer = 0.28;
     }
-    this.recordDragonStepCancel('prone');
-    this.sound.playProneCancel(true);
+    const punch = 1 - this.adsAlpha;
+    this.dragonDiveDipTimer = 0.11;
+    this.camPunchPitchVel -= 0.46 * punch;
+    this.camPunchRollVel += this.dragonShoulderSign * 0.78 * punch;
+    this.fovKickVel += (22 + this.dragonStepStreak * 3.5) * punch;
+    this.camPunchPitch = clamp(this.camPunchPitch - 0.018 * punch, -0.06, 0.085);
+    this.camPunchRoll = clamp(this.camPunchRoll + this.dragonShoulderSign * 0.022 * punch, -0.065, 0.065);
+    this.fovKick = clamp(this.fovKick + (1.1 + this.dragonStepStreak * 0.28) * punch, -3.2, 5.2);
+    this.vmRecoilFastVel += 1.65 * punch;
+    this.vmRecoilRoll = clamp(this.vmRecoilRoll - 0.55 * punch, -1.2, 1.2);
+    if (this.dragonStepStreak >= 1) {
+      this.slideSpeedLines = Math.max(
+        this.slideSpeedLines,
+        clamp(0.32 + this.dragonStepStreak * 0.085, 0, 0.74) * punch
+      );
+    }
+    this.sound.playProneCancel(true, this.dragonStepStreak);
     this.emitHud();
     return true;
   }
 
-  /** V12.2 Hunter Jiahao: Manual [Shift] Sprint cancel out of prone (0 recovery lock for Dragon-Step) */
+  /** V12.2.1 Hunter Jiahao: Manual [Shift] Sprint cancel out of prone (explosive pop-up + opposite shoulder whip) */
   public triggerJiahaoSprintCancelProne(): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive || !this.isProne) {
       return false;
@@ -7261,11 +7289,30 @@ export class FpsGameEngine {
     this.isProne = false;
     this.isSprinting = true;
     this.isCrouching = false;
-    const mv = this.getHeldMoveDirXZ();
-    this.playerVx += mv.x * 2.8;
-    this.playerVz += mv.z * 2.8;
     this.recordDragonStepCancel('sprint');
-    this.sound.playProneCancel(false);
+    const mv = this.getHeldMoveDirXZ();
+    if (mv.len > 0.05) {
+      const curSpd = Math.hypot(this.playerVx, this.playerVz);
+      const lungeSpd = Math.min(21.2, Math.max(curSpd + 2.8, 14.8 + this.dragonStepStreak * 1.1));
+      this.playerVx = mv.x * lungeSpd;
+      this.playerVz = mv.z * lungeSpd;
+      this.dragonLungeTimer = 0.28;
+    }
+    const punch = 1 - this.adsAlpha;
+    this.dragonDiveDipTimer = 0;
+    this.camPunchPitchVel += 0.52 * punch;
+    this.camPunchRollVel += this.dragonShoulderSign * 0.86 * punch;
+    this.fovKickVel += (28 + this.dragonStepStreak * 4.2) * punch;
+    this.camPunchPitch = clamp(this.camPunchPitch + 0.02 * punch, -0.06, 0.085);
+    this.camPunchRoll = clamp(this.camPunchRoll + this.dragonShoulderSign * 0.024 * punch, -0.065, 0.065);
+    this.fovKick = clamp(this.fovKick + (1.4 + this.dragonStepStreak * 0.34) * punch, -3.2, 5.2);
+    this.vmRecoilPitch = clamp(this.vmRecoilPitch + 0.26 * punch, 0, 1.3);
+    this.vmRecoilRoll = clamp(this.vmRecoilRoll + 0.62 * punch, -1.2, 1.2);
+    this.slideSpeedLines = Math.max(
+      this.slideSpeedLines,
+      clamp(0.38 + this.dragonStepStreak * 0.09, 0, 0.78) * punch
+    );
+    this.sound.playProneCancel(false, this.dragonStepStreak);
     this.emitHud();
     return true;
   }
@@ -11934,6 +11981,8 @@ export class FpsGameEngine {
       this.stepQuickSwitchAndDrawTimers(dt);
       this.stepAwmBolt(dt);
       this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+      this.dragonLungeTimer = Math.max(0, this.dragonLungeTimer - dt);
+      this.dragonDiveDipTimer = Math.max(0, this.dragonDiveDipTimer - dt);
       if (this.dragonStepDecayTimer > 0) {
         this.dragonStepDecayTimer = Math.max(0, this.dragonStepDecayTimer - dt);
         if (this.dragonStepDecayTimer === 0) this.dragonStepStreak = 0;
@@ -11986,6 +12035,8 @@ export class FpsGameEngine {
       this.novaCooldown = Math.max(0, this.novaCooldown - dt * novaRate);
     }
     this.jiahaoJetBoostTimer = Math.max(0, this.jiahaoJetBoostTimer - dt);
+    this.dragonLungeTimer = Math.max(0, this.dragonLungeTimer - dt);
+    this.dragonDiveDipTimer = Math.max(0, this.dragonDiveDipTimer - dt);
     if (this.dragonStepDecayTimer > 0) {
       this.dragonStepDecayTimer = Math.max(0, this.dragonStepDecayTimer - dt);
       if (this.dragonStepDecayTimer === 0) {
@@ -13908,7 +13959,9 @@ export class FpsGameEngine {
     } else if (!this.grounded) {
       // Full-arc momentum-preserving airborne control (zero mid-air air-brake wall on low-G Sky Islands or Speedrun!)
       this.isSliding = false;
-      this.isProne = false;
+      if (this.coyoteTimer <= 0) {
+        this.isProne = false;
+      }
       this.isCrouching = false;
       this.isSprinting = sprintWant && mLen > 0.05 && !this.ffylActive;
 
@@ -13965,8 +14018,8 @@ export class FpsGameEngine {
       this.isSprinting = !this.isProne && sprintWant && mLen > 0.05 && !this.isCrouching && !this.ffylActive;
 
       const sprintMult = this.isSprinting ? 1.42 : 1.0;
-      const crouchMult = this.isProne ? 0.56 : this.isCrouching ? 0.56 : 1.0;
-      const dragonSpeedMult = this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * 0.055 : 1.0;
+      const crouchMult = this.isProne ? (this.dragonLungeTimer > 0 ? 1.12 : 0.56) : this.isCrouching ? 0.56 : 1.0;
+      const dragonSpeedMult = this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * 0.075 : 1.0;
       const adrenalineSpeedMult = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.18 : 1.0;
       const surgeMult = this.speedrunSurgeTimer > 0 ? 1.45 : 1.0;
       const baseSpd =
@@ -13983,11 +14036,13 @@ export class FpsGameEngine {
             surgeMult *
             lerp(1.0, 0.76, this.adsAlpha)) * cryoPlayerMult;
       const groundRate =
-        this.bhopGraceTimer > 0 && curHorizSpeed > baseSpd + 0.5
-          ? 5.2
-          : mLen > 0.05
-            ? 17.5
-            : 15.0;
+        this.dragonLungeTimer > 0 && curHorizSpeed > baseSpd + 0.35
+          ? 4.2
+          : this.bhopGraceTimer > 0 && curHorizSpeed > baseSpd + 0.5
+            ? 5.2
+            : mLen > 0.05
+              ? 17.5
+              : 15.0;
       const gAlpha = dampAlpha(groundRate, dt);
       this.playerVx = lerp(this.playerVx, moveX * baseSpd, gAlpha);
       this.playerVz = lerp(this.playerVz, moveZ * baseSpd, gAlpha);
@@ -14202,15 +14257,17 @@ export class FpsGameEngine {
     const targetEye = this.ffylActive
       ? PLAYER_EYE_FFYL
       : this.isProne
-        ? PLAYER_EYE_PRONE
+        ? this.dragonDiveDipTimer > 0
+          ? PLAYER_EYE_PRONE - 0.09
+          : PLAYER_EYE_PRONE
         : this.isSliding
           ? PLAYER_EYE_SLIDE
           : this.isCrouching
             ? PLAYER_EYE_CROUCH
             : PLAYER_EYE_STAND;
-    const eyeLerpRate = this.hunterId === 'jiahao' ? 28 : 16;
+    const eyeLerpRate = this.hunterId === 'jiahao' ? 36 : 16;
     this.eyeHeight = lerp(this.eyeHeight, targetEye, dampAlpha(eyeLerpRate, dt));
-    this.proneAlpha = lerp(this.proneAlpha, this.isProne ? 1 : 0, dampAlpha(22, dt));
+    this.proneAlpha = lerp(this.proneAlpha, this.isProne ? 1 : 0, dampAlpha(32, dt));
     this.slideTilt = lerp(this.slideTilt, this.isSliding ? 1 : 0, dampAlpha(14, dt));
     this.sprintAlpha = lerp(this.sprintAlpha, this.isSprinting ? 1 : 0, dampAlpha(12, dt));
     this.crouchAlpha = lerp(this.crouchAlpha, this.isCrouching ? 1 : 0, dampAlpha(14, dt));
@@ -14222,6 +14279,10 @@ export class FpsGameEngine {
     if (snapAimStill) {
       this.vmSwayX = lerp(this.vmSwayX, 0, dampAlpha(55, dt));
       this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(55, dt));
+      if (this.adsHeld) {
+        this.camPunchRoll = lerp(this.camPunchRoll, 0, dampAlpha(48, dt));
+        this.camPunchRollVel *= Math.exp(-32 * dt);
+      }
     }
 
     const horizSpeed = Math.hypot(this.playerVx, this.playerVz);

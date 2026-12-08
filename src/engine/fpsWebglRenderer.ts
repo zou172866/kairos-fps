@@ -224,6 +224,22 @@ function dampedCatch(p: number, start: number): number {
   return Math.sin(u * Math.PI) * (1 - u * 0.45);
 }
 
+/** Ballistic airborne toss arc over [launch, land]: 0 at launch/land, buoyant hang-time apex 1.0 at mid-flight */
+function tossParabola(p: number, launch: number, land: number): number {
+  if (p <= launch || p >= land) return 0;
+  const u = clamp01((p - launch) / Math.max(1e-5, land - launch));
+  const s = Math.sin(u * Math.PI);
+  return s * (0.72 + 0.28 * s);
+}
+
+/** Weighted palm-catch impact recoil over [land, 1]: sharp catch dip right after land, cushioned settle to exact 0 at p=1 */
+function catchImpact(p: number, land: number): number {
+  if (p <= land || p >= 1.0) return 0;
+  const u = clamp01((p - land) / Math.max(1e-5, 1.0 - land));
+  const inv = 1 - u;
+  return Math.sin(u * Math.PI) * inv * inv * 2.6;
+}
+
 function inspectEnvelope(p: number, fadeIn: number, fadeOutStart: number): number {
   return smoothstep(0.0, fadeIn, p) * (1.0 - smoothstep(fadeOutStart, 1.0, p));
 }
@@ -3292,94 +3308,94 @@ export class FpsWebGLRenderer {
       let flashAmt = effectiveSwapDip * 0.22;
       let sheenRimBoost = 0;
 
-      // V11.5.1 Buttery 3-Beat S-Curve Knife Draw Choreography (All 6 Skins — zero reverse-spin rewind, exact landing at p = 1!)
+      // V11.5.2 Airborne Toss-and-Catch Knife Draw Choreography (All 6 Skins — ballistic hang-time + palm catch, exact 0 at p = 1!)
       if (drawActive && vm.meleeSwingProgress <= 0) {
         const p = clamp01(vm.knifeDrawProgress);
-        // Fast organic entry into screen sweet spot + silky long quartic settle
-        const entryInv = 1 - easeOutQuart(clamp01(p / 0.58));
+        const entryInv = 1 - easeOutQuart(clamp01(p / 0.34));
         const softInv = 1 - easeOutQuart(p);
-        const arcBell = Math.sin(smoothstep(0.0, 0.92, p) * Math.PI);
-        const catchPulse = dampedCatch(p, 0.68);
 
         if (state.knifeSkin === 'butterfly') {
-          // Beat 1 (0..0.52): Flowing outward wrist rollover -> Beat 2 (0.48..0.84): crisp latch snap -> Beat 3: palm settle
-          const rollT = smoothstep(0.0, 0.54, p);
-          const latchBell = Math.sin(smoothstep(0.46, 0.88, p) * Math.PI);
-          tx += 0.065 * entryInv - 0.052 * arcBell + 0.014 * latchBell;
-          ty += -0.14 * entryInv + 0.056 * arcBell - 0.015 * catchPulse;
-          tz += 0.026 * arcBell;
-          rotZ -= (1 - rollT) * Math.PI * 2 - 0.24 * latchBell;
-          rotX += Math.sin(rollT * Math.PI * 2) * 0.54 * (1 - p * 0.5) - 0.12 * catchPulse;
-          rotY += -0.58 * softInv + 0.34 * latchBell;
-          flashAmt = Math.max(flashAmt, (0.14 * arcBell + 0.16 * latchBell) * (1 - p * 0.2));
-          sheenRimBoost = Math.max(sheenRimBoost, 0.24 * arcBell + 0.26 * latchBell);
+          // Aerial Balisong Flip-Toss & Mid-Air Catch-Lock: flick launch -> 720deg parabolic flip -> palm catch clack!
+          const tossArc = tossParabola(p, 0.08, 0.72);
+          const airSpin = smoothstep(0.06, 0.74, p);
+          const palmCatch = catchImpact(p, 0.72);
+          const latchSnap = dampedCatch(p, 0.74);
+          tx += 0.055 * entryInv - 0.075 * tossArc + 0.016 * latchSnap;
+          ty += -0.14 * entryInv + 0.16 * tossArc - 0.042 * palmCatch;
+          tz += -0.042 * tossArc + 0.012 * palmCatch;
+          rotZ -= (1 - airSpin) * Math.PI * 4 - 0.22 * latchSnap;
+          rotX += Math.sin(airSpin * Math.PI * 3) * 0.58 * tossArc - 0.2 * palmCatch;
+          rotY += -0.46 * softInv + 0.42 * tossArc + 0.24 * latchSnap;
+          flashAmt = Math.max(flashAmt, 0.2 * tossArc + 0.28 * palmCatch);
+          sheenRimBoost = Math.max(sheenRimBoost, 0.32 * tossArc + 0.42 * palmCatch);
         } else if (state.knifeSkin === 'karambit') {
-          // Beat 1: Quick glide into view -> Beat 2 (0.06..0.78): silky 360deg finger-ring spin -> Beat 3: reverse-grip lock
-          const spinT = smoothstep(0.06, 0.78, p);
-          const spinBell = Math.sin(spinT * Math.PI);
-          const lockFlick = dampedCatch(p, 0.66);
-          tx += -0.095 * entryInv - 0.032 * spinBell;
-          ty += -0.135 * entryInv + 0.044 * spinBell - 0.013 * lockFlick;
-          tz += -0.018 * spinBell;
-          rotX += (1 - spinT) * Math.PI * 2;
-          rotY += -0.34 * softInv - 0.26 * spinBell + 0.14 * lockFlick;
-          rotZ += 0.42 * softInv - 0.16 * spinBell - 0.08 * lockFlick;
-          flashAmt = Math.max(flashAmt, 0.24 * spinBell + 0.12 * lockFlick);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.34 * spinBell + 0.2 * lockFlick);
+          // Ring-Flick Mini-Toss -> Mid-Air Ring Catch -> Silky 360deg Finger-Ring Whip into Reverse Grip!
+          const tossArc = tossParabola(p, 0.04, 0.46);
+          const airFlip = smoothstep(0.04, 0.48, p);
+          const ringWhip = smoothstep(0.42, 0.82, p);
+          const whipBell = Math.sin(ringWhip * Math.PI);
+          const palmCatch = catchImpact(p, 0.76);
+          tx += -0.095 * entryInv - 0.052 * tossArc - 0.025 * whipBell;
+          ty += -0.13 * entryInv + 0.14 * tossArc + 0.028 * whipBell - 0.036 * palmCatch;
+          tz += -0.032 * tossArc - 0.014 * whipBell;
+          rotX += (1 - airFlip) * Math.PI * 2 + (1 - ringWhip) * Math.PI * 2 - 0.16 * palmCatch;
+          rotY += -0.32 * softInv + 0.28 * tossArc - 0.24 * whipBell;
+          rotZ += 0.36 * softInv + 0.26 * tossArc - 0.16 * whipBell;
+          flashAmt = Math.max(flashAmt, 0.22 * tossArc + 0.2 * whipBell + 0.24 * palmCatch);
+          sheenRimBoost = Math.max(sheenRimBoost, 0.34 * tossArc + 0.3 * whipBell + 0.34 * palmCatch);
         } else if (state.knifeSkin === 'katana') {
-          // Beat 1 (0..0.34): Horizontal Iaido scabbard slide -> Beat 2 (0.24..0.78): curved wrist flourish -> Beat 3: steel settle
-          const unsheathe = smoothstep(0.0, 0.42, p);
-          const whipArc = smoothstep(0.22, 0.84, p);
-          const whipBell = Math.sin(whipArc * Math.PI);
-          const bladeSettle = dampedCatch(p, 0.7);
-          tx += -0.22 * (1 - unsheathe) - 0.045 * whipBell;
-          ty += -0.115 * (1 - unsheathe) + 0.062 * whipBell - 0.016 * bladeSettle;
-          tz += 0.022 * (1 - unsheathe) - 0.024 * whipBell;
-          // Rolls gracefully from horizontal scabbard angle through subtle wrist-flick arc into poised vertical guard
-          rotZ += 1.42 * (1 - whipArc) - 0.22 * whipBell + 0.08 * bladeSettle;
-          rotY += -0.92 * (1 - whipArc) + 0.32 * whipBell;
-          rotX += 0.28 * (1 - unsheathe) + 0.36 * whipBell - 0.1 * bladeSettle;
-          flashAmt = Math.max(flashAmt, 0.32 * whipBell);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.44 * whipBell);
+          // Iaido Scabbard Unsheathe -> Agile Upward Blade Flip-Toss -> Ceremonial Weighted Hilt Catch!
+          const unsheathe = smoothstep(0.0, 0.32, p);
+          const tossArc = tossParabola(p, 0.2, 0.72);
+          const bladeFlip = smoothstep(0.2, 0.74, p);
+          const hiltCatch = catchImpact(p, 0.72);
+          tx += -0.2 * (1 - unsheathe) - 0.068 * tossArc;
+          ty += -0.11 * (1 - unsheathe) + 0.135 * tossArc - 0.042 * hiltCatch;
+          tz += 0.02 * (1 - unsheathe) - 0.044 * tossArc;
+          rotZ += 1.38 * (1 - unsheathe) - (1 - bladeFlip) * Math.PI * 2;
+          rotY += -0.85 * (1 - unsheathe) + 0.38 * tossArc;
+          rotX += 0.24 * (1 - unsheathe) + 0.34 * tossArc - 0.22 * hiltCatch;
+          flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.28 * hiltCatch);
+          sheenRimBoost = Math.max(sheenRimBoost, 0.38 * tossArc + 0.42 * hiltCatch);
         } else if (state.knifeSkin === 'phase') {
-          // Beat 1: Weightless telekinetic rise -> Beat 2 (0.05..0.78): full 360deg zero-G axial spin -> Beat 3: magnetic hover catch
-          const spinT = smoothstep(0.05, 0.78, p);
-          const spinBell = Math.sin(spinT * Math.PI);
-          const magCatch = dampedCatch(p, 0.7);
-          tx += -0.048 * entryInv + Math.sin(spinT * Math.PI * 2) * 0.018 * spinBell;
-          ty += -0.15 * entryInv + 0.072 * spinBell - 0.014 * magCatch;
-          tz += 0.028 * spinBell;
-          rotY -= (1 - spinT) * Math.PI * 2;
-          rotX += 0.28 * spinBell - 0.08 * magCatch;
-          rotZ += -0.32 * spinBell + 0.14 * Math.sin(spinT * Math.PI * 2) * spinBell;
-          flashAmt = Math.max(flashAmt, 0.34 * spinBell);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.5 * spinBell + 0.18 * magCatch);
+          // Zero-G Telekinetic High Toss -> Weightless 720deg Hover-Spin -> Magnetic Snap-Drop Catch!
+          const tossArc = tossParabola(p, 0.06, 0.74);
+          const hoverSpin = smoothstep(0.06, 0.76, p);
+          const magCatch = catchImpact(p, 0.74);
+          tx += -0.045 * entryInv - 0.04 * tossArc + Math.sin(hoverSpin * Math.PI * 2) * 0.02 * tossArc;
+          ty += -0.13 * entryInv + 0.165 * tossArc - 0.04 * magCatch;
+          tz += -0.036 * tossArc;
+          rotY -= (1 - hoverSpin) * Math.PI * 4;
+          rotX += 0.28 * tossArc - 0.18 * magCatch;
+          rotZ += Math.sin(hoverSpin * Math.PI * 2) * 0.36 * tossArc;
+          flashAmt = Math.max(flashAmt, 0.28 * tossArc + 0.34 * magCatch);
+          sheenRimBoost = Math.max(sheenRimBoost, 0.46 * tossArc + 0.52 * magCatch);
         } else if (state.knifeSkin === 'kunai') {
-          // Beat 1: Snappy lift into view -> Beat 2 (0.05..0.76): crisp readable 360deg ring-whip + mini hop -> Beat 3: palm catch
-          const spinT = smoothstep(0.05, 0.76, p);
-          const spinBell = Math.sin(spinT * Math.PI);
-          const hopCatch = dampedCatch(p, 0.72);
-          tx += -0.06 * entryInv - 0.042 * spinBell;
-          ty += -0.135 * entryInv + 0.068 * spinBell - 0.018 * hopCatch;
-          tz += 0.026 * spinBell;
-          rotX -= (1 - spinT) * Math.PI * 2 + 0.11 * hopCatch;
-          rotY += 0.36 * spinBell - 0.16 * softInv;
-          rotZ += Math.sin(spinT * Math.PI * 2) * 0.34 * spinBell;
-          flashAmt = Math.max(flashAmt, 0.28 * spinBell + 0.14 * hopCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.38 * spinBell + 0.24 * hopCatch);
+          // High Shinobi Airborne Toss-Spin & Palm Catch: underhand launch -> 720deg end-over-end apex hang -> sharp catch!
+          const tossArc = tossParabola(p, 0.08, 0.74);
+          const airFlip = smoothstep(0.08, 0.75, p);
+          const palmCatch = catchImpact(p, 0.74);
+          tx += -0.075 * entryInv - 0.068 * tossArc;
+          ty += -0.145 * entryInv + 0.17 * tossArc - 0.046 * palmCatch;
+          tz += -0.046 * tossArc + 0.014 * palmCatch;
+          rotX -= (1 - airFlip) * Math.PI * 4 + 0.24 * palmCatch;
+          rotY += (1 - airFlip) * Math.PI * 2;
+          rotZ += Math.sin(airFlip * Math.PI * 2) * 0.38 * tossArc;
+          flashAmt = Math.max(flashAmt, 0.24 * tossArc + 0.34 * palmCatch);
+          sheenRimBoost = Math.max(sheenRimBoost, 0.38 * tossArc + 0.5 * palmCatch);
         } else {
-          // Scythe: sweeping 360deg pole-twirl + glowing crescent carve-arc into weighted ready guard (zero stiffness!)
-          const twirlT = smoothstep(0.06, 0.78, p);
-          const twirlBell = Math.sin(twirlT * Math.PI);
-          const haftCatch = dampedCatch(p, 0.72);
-          tx += 0.135 * entryInv - 0.068 * twirlBell;
-          ty += -0.15 * entryInv + 0.058 * twirlBell - 0.018 * haftCatch;
-          tz += -0.032 * twirlBell;
-          rotX -= (1 - twirlT) * Math.PI * 2;
-          rotZ += -0.82 * (1 - twirlT) + 0.26 * twirlBell - 0.09 * haftCatch;
-          rotY += 0.54 * softInv - 0.22 * twirlBell;
-          flashAmt = Math.max(flashAmt, 0.3 * twirlBell + 0.14 * haftCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.44 * twirlBell + 0.2 * haftCatch);
+          // Scythe: Sweeping Crescent Wheel Toss & Heavy Spiked-Haft Catch!
+          const tossArc = tossParabola(p, 0.08, 0.74);
+          const wheelSpin = smoothstep(0.06, 0.76, p);
+          const haftCatch = catchImpact(p, 0.74);
+          tx += 0.12 * entryInv - 0.082 * tossArc;
+          ty += -0.145 * entryInv + 0.155 * tossArc - 0.046 * haftCatch;
+          tz += -0.048 * tossArc;
+          rotX -= (1 - wheelSpin) * Math.PI * 2 + 0.22 * haftCatch;
+          rotZ += -0.78 * (1 - wheelSpin) + 0.34 * tossArc - 0.18 * haftCatch;
+          rotY += 0.46 * softInv - 0.28 * tossArc;
+          flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.32 * haftCatch);
+          sheenRimBoost = Math.max(sheenRimBoost, 0.42 * tossArc + 0.48 * haftCatch);
         }
       }
 
@@ -3753,26 +3769,26 @@ export class FpsWebGLRenderer {
       let drawFlash = 0;
 
       if (vm.quickSwitchTuck > 0) {
-        // Pressing [3] from gun: crisp downward-inward tactical holster tuck (seamless entry into 3-1 twitch!)
+        // Hyper CS/Valorant [3] snap-tuck (hits 100% in 26ms — explosive downward-inward whip!)
         const k = easeOutCubic(vm.quickSwitchTuck);
-        drawTx = -0.026 * k;
-        drawTy = -(isSidearm ? 0.068 : 0.088) * k;
-        drawTz = 0.022 * k;
-        drawYaw = 0.14 * k;
-        drawPitch = -(isSidearm ? 0.22 : 0.26) * k;
-        drawRoll = (isSidearm ? 0.3 : 0.28) * k;
+        drawTx = -0.052 * k;
+        drawTy = -(isSidearm ? 0.115 : 0.145) * k;
+        drawTz = 0.042 * k;
+        drawYaw = 0.28 * k;
+        drawPitch = -(isSidearm ? 0.42 : 0.48) * k;
+        drawRoll = (isSidearm ? 0.56 : 0.52) * k;
       } else if (vm.weaponTwitchProgress > 0) {
-        // Rapid [3 -> 1/2/4]: snaps directly back up from the tucked pose with a crisp bolt/rack counter-cant!
+        // Hyper CS/Valorant [3 -> 1/2/4] 78ms "鬼畜抖枪": explosive whip-up & aggressive bolt-slam counter-cant!
         const p = clamp01(vm.weaponTwitchProgress);
         const inv = 1 - easeOutQuart(p);
-        const rackPulse = Math.sin(smoothstep(0.14, 0.76, p) * Math.PI);
-        drawTx = -0.026 * inv + 0.013 * rackPulse;
-        drawTy = -(isSidearm ? 0.068 : 0.088) * inv + (isSidearm ? 0.018 : 0.015) * rackPulse;
-        drawTz = 0.022 * inv - 0.018 * rackPulse;
-        drawYaw = 0.14 * inv - 0.065 * rackPulse;
-        drawPitch = -(isSidearm ? 0.22 : 0.26) * inv + 0.1 * rackPulse;
-        drawRoll = (isSidearm ? 0.3 : 0.28) * inv - (isSidearm ? 0.21 : 0.17) * rackPulse;
-        drawFlash = 0.12 * rackPulse;
+        const slam = Math.sin(smoothstep(0.05, 0.78, p) * Math.PI);
+        drawTx = -0.052 * inv + 0.028 * slam;
+        drawTy = -(isSidearm ? 0.115 : 0.145) * inv + (isSidearm ? 0.036 : 0.032) * slam;
+        drawTz = 0.042 * inv - 0.038 * slam;
+        drawYaw = 0.28 * inv - 0.15 * slam;
+        drawPitch = -(isSidearm ? 0.42 : 0.48) * inv + 0.24 * slam;
+        drawRoll = (isSidearm ? 0.56 : 0.52) * inv - (isSidearm ? 0.42 : 0.36) * slam;
+        drawFlash = 0.16 * slam;
       } else if (vm.weaponDrawProgress > 0) {
         // Normal weapon switch (1<->2, 1<->4, knife->gun): smooth 1-way curved sweep from lower-right holster
         const p = clamp01(vm.weaponDrawProgress);

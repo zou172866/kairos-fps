@@ -3151,17 +3151,17 @@ export class FpsGameEngine {
   private getKnifeDrawDuration(skin: KnifeSkinId): number {
     switch (skin) {
       case 'butterfly':
-        return 0.58;
+        return 0.66;
       case 'karambit':
-        return 0.56;
+        return 0.64;
       case 'katana':
-        return 0.58;
+        return 0.64;
       case 'phase':
-        return 0.56;
+        return 0.66;
       case 'kunai':
-        return 0.58;
+        return 0.68;
       case 'scythe':
-        return 0.6;
+        return 0.68;
     }
   }
 
@@ -4291,9 +4291,9 @@ export class FpsGameEngine {
         this.knifeDrawTimer = 0;
         this.sound.playKnifeDraw(this.knifeSkin);
       } else if (prevWasGun) {
-        // CS/Valorant rapid 3-1 holster grace: gun cleanly tucks down-inward for 65ms (135ms during 3-1 twitch streak).
-        // Pressing LMB/RMB melee STILL cuts in at 0ms; holding past grace flows seamlessly into full knife flourish!
-        const graceDur = this.quickSwitchStreak >= 1 ? 0.135 : 0.065;
+        // CS/Valorant hyper 3-1 holster grace: gun snaps to full tuck in ~26ms while holding 68ms (150ms during streak)
+        // so ultra-fast 3-1-3-1 spam never strobes the knife; LMB/RMB melee still cuts in at 0ms!
+        const graceDur = this.quickSwitchStreak >= 1 ? 0.15 : 0.068;
         this.knifeHolsterGraceDuration = graceDur;
         this.knifeHolsterGraceTimer = graceDur;
         this.knifeHolsterFromGunSlot = prevSlot;
@@ -4321,13 +4321,13 @@ export class FpsGameEngine {
     } else {
       const isSidearm = this.weapons[idx]?.archetype === 'sidearm';
       if (wasHolsterGrace || wasEarlyKnifeDraw) {
-        // CS/Valorant rapid 3-1 gun-twitch & crisp bolt-rack snap (zero knife strobe, zero sluggish midpoint delay!)
+        // Hyper CS/Valorant 3-1 "鬼畜抖枪": explosive 78ms gun whip-back & bolt-slam (sidearm 64ms), zero sluggishness!
         this.quickSwitchStreak = Math.min(12, this.quickSwitchStreak + 1);
-        this.quickSwitchStreakTimer = 0.62;
-        this.weaponTwitchDuration = isSidearm ? 0.13 : 0.16;
+        this.quickSwitchStreakTimer = 0.65;
+        this.weaponTwitchDuration = isSidearm ? 0.064 : 0.078;
         this.weaponTwitchTimer = this.weaponTwitchDuration;
         this.weaponDrawTimer = 0;
-        this.swapDuration = isSidearm ? 0.065 : 0.085;
+        this.swapDuration = isSidearm ? 0.045 : 0.052;
         this.swapTimer = this.swapDuration;
         this.sound.playQuickSwitchTick(isSidearm, 'snap', this.quickSwitchStreak);
       } else {
@@ -14062,8 +14062,9 @@ export class FpsGameEngine {
       this.reloading && this.reloadDuration > 0
         ? clamp(1 - this.reloadTimer / this.reloadDuration, 0, 1)
         : 0;
+    // Snap tuck visually to 100% within 26ms (hyper-snappy 3-1 whip!) even while streak grace stays 150ms
     const quickSwitchTuck = inHolsterGrace
-      ? clamp(1 - this.knifeHolsterGraceTimer / this.knifeHolsterGraceDuration, 0.01, 1)
+      ? clamp((this.knifeHolsterGraceDuration - this.knifeHolsterGraceTimer) / 0.026, 0.35, 1)
       : 0;
     const weaponTwitchProgress =
       !this.isKnifeActive() && this.weaponTwitchTimer > 0 && this.weaponTwitchDuration > 0

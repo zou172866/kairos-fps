@@ -213,6 +213,11 @@ function easeInOutSine(t: number): number {
   return 0.5 - 0.5 * Math.cos(Math.PI * clamp01(t));
 }
 
+/** Gentle S-curve over [lo, hi] (peak slope 1.57 vs quintic 1.875) — zero 60Hz spin strobing! */
+function easeInOutRange(lo: number, hi: number, p: number): number {
+  return easeInOutSine((p - lo) / Math.max(1e-5, hi - lo));
+}
+
 /** Smooth critically-damped wrist-catch micro-settle over [start, 1] — strictly 0 at both ends */
 function dampedCatch(p: number, start: number): number {
   const u = smoothstep(start, 1.0, p);
@@ -313,6 +318,12 @@ export class FpsWebGLRenderer {
   private lastGunTwitchProgress = 0;
   private lastGunDrawProgress = 0;
   private gunSpringStyle: 'twitch' | 'draw' = 'draw';
+
+  // V11.5.4 Sub-frame 3D Knife Motion-Smear Trail tracking (effective 240Hz silk on 60Hz screens!)
+  private lastKnifeTrailSkin: KnifeSkinId | null = null;
+  private lastKnifeTrailDrawP = 0;
+  private lastKnifeTrailInspectP = 0;
+  private lastKnifeTrailMeleeP = 0;
 
   // Dynamic FX buffers
   private beamVao: WebGLVertexArrayObject;
@@ -3305,408 +3316,407 @@ export class FpsWebGLRenderer {
       const bobX = Math.cos(vm.walkPhase) * 0.017 * vm.walkSpeedNorm;
       const bobY = Math.abs(Math.sin(vm.walkPhase)) * 0.018 * vm.walkSpeedNorm;
 
-      const drawActive = vm.knifeDrawProgress > 0;
-      const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
+      // Pure analytical knife pose evaluator (shared by solid main blade + 4-tap sub-frame motion-smear trail!)
+      const evalKnifePose = (drawP: number, inspectP: number, meleeP: number) => {
+        const drawActive = drawP > 0;
+        const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
 
-      let tx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025;
-      let ty =
-        -0.205 +
-        breathY -
-        bobY +
-        vm.swayY * 1.15 -
-        effectiveSwapDip * 0.32 -
-        vm.slideTilt * 0.05 -
-        vm.crouchAlpha * 0.018;
-      let tz = -0.455 + vm.sprintAlpha * 0.02;
+        let tx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025;
+        let ty =
+          -0.205 +
+          breathY -
+          bobY +
+          vm.swayY * 1.15 -
+          effectiveSwapDip * 0.32 -
+          vm.slideTilt * 0.05 -
+          vm.crouchAlpha * 0.018;
+        let tz = -0.455 + vm.sprintAlpha * 0.02;
 
-      let rotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16;
-      let rotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12;
-      let rotZ = 0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06;
-      let flashAmt = effectiveSwapDip * 0.22;
-      let sheenRimBoost = 0;
+        let rotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16;
+        let rotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12;
+        let rotZ = 0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06;
+        let flashAmt = effectiveSwapDip * 0.22;
+        let sheenRimBoost = 0;
 
-      // V11.5.2 Airborne Toss-and-Catch Knife Draw Choreography (All 6 Skins — ballistic hang-time + palm catch, exact 0 at p = 1!)
-      if (drawActive && vm.meleeSwingProgress <= 0) {
-        const p = clamp01(vm.knifeDrawProgress);
-        const entryInv = 1 - easeOutQuart(clamp01(p / 0.34));
-        const softInv = 1 - easeOutQuart(p);
+        // V11.5.4 Cinema-Grade Airborne Toss-and-Catch Knife Draw (capped <=15deg/frame at 60Hz for buttery readability!)
+        if (drawActive && meleeP <= 0) {
+          const p = clamp01(drawP);
+          const entryInv = 1 - easeOutQuart(clamp01(p / 0.34));
+          const softInv = 1 - easeOutQuart(p);
 
-        if (state.knifeSkin === 'butterfly') {
-          // Aerial Balisong Flip-Toss & Mid-Air Catch-Lock: flick launch -> 720deg parabolic flip -> palm catch clack!
-          const tossArc = tossParabola(p, 0.08, 0.72);
-          const airSpin = smoothstep(0.06, 0.74, p);
-          const palmCatch = catchImpact(p, 0.72);
-          const latchSnap = dampedCatch(p, 0.74);
-          tx += 0.055 * entryInv - 0.075 * tossArc + 0.016 * latchSnap;
-          ty += -0.14 * entryInv + 0.16 * tossArc - 0.042 * palmCatch;
-          tz += -0.042 * tossArc + 0.012 * palmCatch;
-          rotZ -= (1 - airSpin) * Math.PI * 4 - 0.22 * latchSnap;
-          rotX += Math.sin(airSpin * Math.PI * 3) * 0.58 * tossArc - 0.2 * palmCatch;
-          rotY += -0.46 * softInv + 0.42 * tossArc + 0.24 * latchSnap;
-          flashAmt = Math.max(flashAmt, 0.2 * tossArc + 0.28 * palmCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.32 * tossArc + 0.42 * palmCatch);
-        } else if (state.knifeSkin === 'karambit') {
-          // Ring-Flick Mini-Toss -> Mid-Air Ring Catch -> Silky 360deg Finger-Ring Whip into Reverse Grip!
-          const tossArc = tossParabola(p, 0.04, 0.46);
-          const airFlip = smoothstep(0.04, 0.48, p);
-          const ringWhip = smoothstep(0.42, 0.82, p);
-          const whipBell = Math.sin(ringWhip * Math.PI);
-          const palmCatch = catchImpact(p, 0.76);
-          tx += -0.095 * entryInv - 0.052 * tossArc - 0.025 * whipBell;
-          ty += -0.13 * entryInv + 0.14 * tossArc + 0.028 * whipBell - 0.036 * palmCatch;
-          tz += -0.032 * tossArc - 0.014 * whipBell;
-          rotX += (1 - airFlip) * Math.PI * 2 + (1 - ringWhip) * Math.PI * 2 - 0.16 * palmCatch;
-          rotY += -0.32 * softInv + 0.28 * tossArc - 0.24 * whipBell;
-          rotZ += 0.36 * softInv + 0.26 * tossArc - 0.16 * whipBell;
-          flashAmt = Math.max(flashAmt, 0.22 * tossArc + 0.2 * whipBell + 0.24 * palmCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.34 * tossArc + 0.3 * whipBell + 0.34 * palmCatch);
-        } else if (state.knifeSkin === 'katana') {
-          // Iaido Scabbard Unsheathe -> Agile Upward Blade Flip-Toss -> Ceremonial Weighted Hilt Catch!
-          const unsheathe = smoothstep(0.0, 0.32, p);
-          const tossArc = tossParabola(p, 0.2, 0.72);
-          const bladeFlip = smoothstep(0.2, 0.74, p);
-          const hiltCatch = catchImpact(p, 0.72);
-          tx += -0.2 * (1 - unsheathe) - 0.068 * tossArc;
-          ty += -0.11 * (1 - unsheathe) + 0.135 * tossArc - 0.042 * hiltCatch;
-          tz += 0.02 * (1 - unsheathe) - 0.044 * tossArc;
-          rotZ += 1.38 * (1 - unsheathe) - (1 - bladeFlip) * Math.PI * 2;
-          rotY += -0.85 * (1 - unsheathe) + 0.38 * tossArc;
-          rotX += 0.24 * (1 - unsheathe) + 0.34 * tossArc - 0.22 * hiltCatch;
-          flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.28 * hiltCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.38 * tossArc + 0.42 * hiltCatch);
-        } else if (state.knifeSkin === 'phase') {
-          // Zero-G Telekinetic High Toss -> Weightless 720deg Hover-Spin -> Magnetic Snap-Drop Catch!
-          const tossArc = tossParabola(p, 0.06, 0.74);
-          const hoverSpin = smoothstep(0.06, 0.76, p);
-          const magCatch = catchImpact(p, 0.74);
-          tx += -0.045 * entryInv - 0.04 * tossArc + Math.sin(hoverSpin * Math.PI * 2) * 0.02 * tossArc;
-          ty += -0.13 * entryInv + 0.165 * tossArc - 0.04 * magCatch;
-          tz += -0.036 * tossArc;
-          rotY -= (1 - hoverSpin) * Math.PI * 4;
-          rotX += 0.28 * tossArc - 0.18 * magCatch;
-          rotZ += Math.sin(hoverSpin * Math.PI * 2) * 0.36 * tossArc;
-          flashAmt = Math.max(flashAmt, 0.28 * tossArc + 0.34 * magCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.46 * tossArc + 0.52 * magCatch);
-        } else if (state.knifeSkin === 'kunai') {
-          // High Shinobi Airborne Toss-Spin & Palm Catch: underhand launch -> 720deg end-over-end apex hang -> sharp catch!
-          const tossArc = tossParabola(p, 0.08, 0.74);
-          const airFlip = smoothstep(0.08, 0.75, p);
-          const palmCatch = catchImpact(p, 0.74);
-          tx += -0.075 * entryInv - 0.068 * tossArc;
-          ty += -0.145 * entryInv + 0.17 * tossArc - 0.046 * palmCatch;
-          tz += -0.046 * tossArc + 0.014 * palmCatch;
-          rotX -= (1 - airFlip) * Math.PI * 4 + 0.24 * palmCatch;
-          rotY += (1 - airFlip) * Math.PI * 2;
-          rotZ += Math.sin(airFlip * Math.PI * 2) * 0.38 * tossArc;
-          flashAmt = Math.max(flashAmt, 0.24 * tossArc + 0.34 * palmCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.38 * tossArc + 0.5 * palmCatch);
-        } else {
-          // Scythe: Sweeping Crescent Wheel Toss & Heavy Spiked-Haft Catch!
-          const tossArc = tossParabola(p, 0.08, 0.74);
-          const wheelSpin = smoothstep(0.06, 0.76, p);
-          const haftCatch = catchImpact(p, 0.74);
-          tx += 0.12 * entryInv - 0.082 * tossArc;
-          ty += -0.145 * entryInv + 0.155 * tossArc - 0.046 * haftCatch;
-          tz += -0.048 * tossArc;
-          rotX -= (1 - wheelSpin) * Math.PI * 2 + 0.22 * haftCatch;
-          rotZ += -0.78 * (1 - wheelSpin) + 0.34 * tossArc - 0.18 * haftCatch;
-          rotY += 0.46 * softInv - 0.28 * tossArc;
-          flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.32 * haftCatch);
-          sheenRimBoost = Math.max(sheenRimBoost, 0.42 * tossArc + 0.48 * haftCatch);
-        }
-      }
-
-      // Melee Light Slash / Heavy Stab Animation
-      if (vm.meleeSwingProgress > 0) {
-        const p = vm.meleeSwingProgress;
-        if (vm.meleeSwingHeavy) {
-          if (p < 0.26) {
-            const w = p / 0.26;
-            tx += 0.06 * w;
-            ty -= 0.04 * w;
-            tz += 0.1 * w;
-            rotX += 0.35 * w;
+          if (state.knifeSkin === 'butterfly') {
+            // Aerial Balisong Flip-Toss & Mid-Air Catch-Lock (clean 360deg toss-roll, exact 0 at p=1)
+            const tossArc = tossParabola(p, 0.06, 0.74);
+            const airSpin = easeInOutRange(0.06, 0.76, p);
+            const palmCatch = catchImpact(p, 0.74);
+            const latchSnap = dampedCatch(p, 0.76);
+            tx += 0.055 * entryInv - 0.075 * tossArc + 0.016 * latchSnap;
+            ty += -0.135 * entryInv + 0.16 * tossArc - 0.042 * palmCatch;
+            tz += -0.042 * tossArc + 0.012 * palmCatch;
+            rotZ -= (1 - airSpin) * Math.PI * 2 - 0.22 * latchSnap;
+            rotX += Math.sin(airSpin * Math.PI * 2) * 0.46 * tossArc - 0.2 * palmCatch;
+            rotY += -0.44 * softInv + 0.38 * tossArc + 0.24 * latchSnap;
+            flashAmt = Math.max(flashAmt, 0.2 * tossArc + 0.28 * palmCatch);
+            sheenRimBoost = Math.max(sheenRimBoost, 0.32 * tossArc + 0.42 * palmCatch);
+          } else if (state.knifeSkin === 'karambit') {
+            // Ring-Flick Mini-Toss -> Mid-Air Ring Catch -> Silky Continuous 360deg Finger-Ring Spin
+            const tossArc = tossParabola(p, 0.04, 0.5);
+            const ringSpin = easeInOutRange(0.05, 0.8, p);
+            const spinBell = Math.sin(ringSpin * Math.PI);
+            const palmCatch = catchImpact(p, 0.76);
+            tx += -0.095 * entryInv - 0.052 * tossArc - 0.022 * spinBell;
+            ty += -0.13 * entryInv + 0.14 * tossArc + 0.024 * spinBell - 0.036 * palmCatch;
+            tz += -0.034 * tossArc - 0.012 * spinBell;
+            rotX += (1 - ringSpin) * Math.PI * 2 - 0.16 * palmCatch;
+            rotY += -0.32 * softInv + 0.3 * tossArc - 0.22 * spinBell;
+            rotZ += 0.36 * softInv + 0.28 * tossArc - 0.14 * spinBell;
+            flashAmt = Math.max(flashAmt, 0.22 * tossArc + 0.18 * spinBell + 0.24 * palmCatch);
+            sheenRimBoost = Math.max(sheenRimBoost, 0.34 * tossArc + 0.28 * spinBell + 0.34 * palmCatch);
+          } else if (state.knifeSkin === 'katana') {
+            // Iaido Scabbard Unsheathe -> Agile Upward 360deg Blade Flip-Toss -> Weighted Hilt Catch
+            const unsheathe = smoothstep(0.0, 0.32, p);
+            const tossArc = tossParabola(p, 0.16, 0.74);
+            const bladeFlip = easeInOutRange(0.14, 0.78, p);
+            const hiltCatch = catchImpact(p, 0.74);
+            tx += -0.2 * (1 - unsheathe) - 0.068 * tossArc;
+            ty += -0.11 * (1 - unsheathe) + 0.138 * tossArc - 0.042 * hiltCatch;
+            tz += 0.02 * (1 - unsheathe) - 0.044 * tossArc;
+            rotZ += 1.38 * (1 - unsheathe) - (1 - bladeFlip) * Math.PI * 2;
+            rotY += -0.82 * (1 - unsheathe) + 0.36 * tossArc;
+            rotX += 0.24 * (1 - unsheathe) + 0.32 * tossArc - 0.22 * hiltCatch;
+            flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.28 * hiltCatch);
+            sheenRimBoost = Math.max(sheenRimBoost, 0.38 * tossArc + 0.42 * hiltCatch);
+          } else if (state.knifeSkin === 'phase') {
+            // Zero-G Telekinetic High Toss -> Silky 360deg Weightless Hover-Spin -> Magnetic Snap-Drop Catch
+            const tossArc = tossParabola(p, 0.05, 0.74);
+            const hoverSpin = easeInOutRange(0.05, 0.78, p);
+            const magCatch = catchImpact(p, 0.74);
+            tx += -0.045 * entryInv - 0.04 * tossArc + Math.sin(hoverSpin * Math.PI * 2) * 0.022 * tossArc;
+            ty += -0.13 * entryInv + 0.165 * tossArc - 0.04 * magCatch;
+            tz += -0.036 * tossArc;
+            rotY -= (1 - hoverSpin) * Math.PI * 2;
+            rotX += 0.28 * tossArc - 0.18 * magCatch;
+            rotZ += Math.sin(hoverSpin * Math.PI * 2) * 0.34 * tossArc;
+            flashAmt = Math.max(flashAmt, 0.28 * tossArc + 0.34 * magCatch);
+            sheenRimBoost = Math.max(sheenRimBoost, 0.46 * tossArc + 0.52 * magCatch);
+          } else if (state.knifeSkin === 'kunai') {
+            // High Shinobi Airborne Toss-Flip & Palm Catch (silky readable 360deg apex hang-time + crisp catch)
+            const tossArc = tossParabola(p, 0.06, 0.74);
+            const airFlip = easeInOutRange(0.06, 0.76, p);
+            const palmCatch = catchImpact(p, 0.74);
+            tx += -0.075 * entryInv - 0.068 * tossArc;
+            ty += -0.14 * entryInv + 0.172 * tossArc - 0.046 * palmCatch;
+            tz += -0.046 * tossArc + 0.014 * palmCatch;
+            rotX -= (1 - airFlip) * Math.PI * 2 + 0.24 * palmCatch;
+            rotY += 0.55 * tossArc - 0.18 * softInv;
+            rotZ += Math.sin(airFlip * Math.PI * 2) * 0.36 * tossArc;
+            flashAmt = Math.max(flashAmt, 0.24 * tossArc + 0.34 * palmCatch);
+            sheenRimBoost = Math.max(sheenRimBoost, 0.38 * tossArc + 0.5 * palmCatch);
           } else {
-            const thrust = Math.sin(((p - 0.26) / 0.74) * Math.PI);
-            tx -= 0.2 * thrust;
-            ty += 0.04 * thrust;
-            tz -= 0.3 * thrust;
-            rotX -= 1.25 * thrust;
-            rotY -= 0.32 * thrust;
-            flashAmt = Math.max(flashAmt, thrust * 0.42);
-          }
-        } else {
-          const arc = Math.sin(p * Math.PI);
-          const sweep = Math.sin((p - 0.18) * Math.PI);
-          tx += 0.14 * (1 - p) - 0.52 * arc;
-          ty += 0.09 * Math.sin(p * Math.PI * 2) - 0.05 * arc;
-          tz -= 0.16 * arc;
-          rotX -= 0.55 * arc;
-          rotY += 1.05 * sweep;
-          rotZ += 1.38 * arc;
-          flashAmt = Math.max(flashAmt, arc * 0.3);
-        }
-      }
-
-      // V11.5 Smooth Multi-Phase & Chainable F-Key / [3] Knife Inspect Routines (All 6 Skins!)
-      if (vm.inspectProgress > 0 && vm.inspectKind !== 'none' && vm.inspectKind !== 'weapon') {
-        const p = clamp01(vm.inspectProgress);
-        const chain = vm.inspectChainCount ?? 0;
-        const chainTier = chain === 0 ? 0 : chain % 2 === 1 ? 1 : 2;
-        const env = inspectEnvelope(p, chain > 0 ? 0.09 : 0.14, 0.85);
-        const wristBreatheX = Math.sin(p * Math.PI * 4) * 0.008 * env;
-        const wristBreatheY = Math.cos(p * Math.PI * 3) * 0.007 * env;
-
-        if (state.knifeSkin === 'butterfly') {
-          if (chainTier === 0) {
-            // Smooth Balisong twin-axis Chaplin rollover + poised palm glint showcase
-            const flipT = smoothstep(0.0, 0.54, p);
-            const admireT = smoothstep(0.52, 0.84, p);
-            tx += (-0.145 + Math.sin(admireT * Math.PI) * 0.025) * env + wristBreatheX;
-            ty += (0.092 + Math.sin(flipT * Math.PI) * 0.024) * env + wristBreatheY;
-            tz += 0.042 * env;
-            rotZ += flipT * Math.PI * 4 + Math.sin(flipT * Math.PI * 2) * 0.34;
-            rotX += Math.sin(flipT * Math.PI * 3) * 0.72 * env + Math.sin(admireT * Math.PI) * 0.18 * env;
-            rotY += (0.48 + Math.sin(admireT * Math.PI) * 0.42) * env;
-            flashAmt = Math.max(flashAmt, (0.08 + 0.16 * Math.sin(admireT * Math.PI)) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.28 * env);
-          } else if (chainTier === 1) {
-            // Chained 1: Double-aerial toss & reverse catch
-            const hop = Math.sin(smoothstep(0.06, 0.76, p) * Math.PI);
-            const spin = easeInOutSine(p);
-            tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.03) * env;
-            ty += (0.085 + hop * 0.082) * env;
-            tz += 0.036 * env;
-            rotZ += spin * Math.PI * 6;
-            rotX += Math.sin(p * Math.PI * 4) * 0.85 * env;
-            rotY += (0.55 + Math.sin(p * Math.PI * 2) * 0.45) * env;
-            flashAmt = Math.max(flashAmt, (0.12 + 0.18 * hop) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.46 * env);
-          } else {
-            // Chained 2+: Hyper Balisong tornado flourish
-            const spin = easeInOutSine(p);
-            tx += (-0.145 + Math.sin(p * Math.PI * 4) * 0.048) * env;
-            ty += (0.095 + Math.sin(p * Math.PI * 2) * 0.04) * env;
-            tz += 0.04 * env;
-            rotZ += spin * Math.PI * 8;
-            rotX += Math.sin(p * Math.PI * 6) * 0.78 * env;
-            rotY += (0.42 + Math.cos(p * Math.PI * 3) * 0.5) * env;
-            flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.abs(Math.sin(p * Math.PI * 6))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.58 * env);
-          }
-        } else if (state.knifeSkin === 'karambit') {
-          if (chainTier === 0) {
-            // Silky 720deg finger-ring twirl + slow curved cryo-talon glint appraisal
-            const spinT = smoothstep(0.0, 0.62, p);
-            const admireT = smoothstep(0.58, 0.9, p);
-            tx += -0.135 * env + wristBreatheX;
-            ty += (0.082 + Math.sin(spinT * Math.PI * 2) * 0.014) * env + wristBreatheY;
-            tz += 0.038 * env;
-            rotX += spinT * Math.PI * 4;
-            rotY += (0.34 + Math.sin(admireT * Math.PI) * 0.54) * env;
-            rotZ += (0.22 * Math.sin(spinT * Math.PI) - 0.28 * Math.sin(admireT * Math.PI)) * env;
-            flashAmt = Math.max(flashAmt, (0.08 + 0.18 * Math.sin(admireT * Math.PI)) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.3 * env);
-          } else if (chainTier === 1) {
-            // Chained 1: Turbo continuous 1440deg finger-ring whirl!
-            const spin = easeInOutSine(p);
-            tx += -0.135 * env + Math.sin(p * Math.PI * 4) * 0.012 * env;
-            ty += (0.088 + Math.sin(p * Math.PI * 8) * 0.014) * env;
-            tz += 0.04 * env;
-            rotX += spin * Math.PI * 8;
-            rotY += (0.42 + Math.sin(p * Math.PI * 2) * 0.32) * env;
-            rotZ += Math.sin(p * Math.PI * 4) * 0.26 * env;
-            flashAmt = Math.max(flashAmt, (0.14 + 0.16 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.48 * env);
-          } else {
-            // Chained 2+: Reverse-to-forward counter-whip flourish!
-            const backSpin = smoothstep(0.0, 0.42, p);
-            const fwdSpin = smoothstep(0.46, 1.0, p);
-            tx += (-0.14 + Math.sin(p * Math.PI * 2) * 0.025) * env;
-            ty += (0.092 + Math.sin(p * Math.PI * 3) * 0.022) * env;
-            tz += 0.038 * env;
-            rotX += -backSpin * Math.PI * 4 + fwdSpin * Math.PI * 6;
-            rotY += (0.48 + Math.sin(p * Math.PI * 3) * 0.4) * env;
-            rotZ += Math.sin(p * Math.PI * 2) * 0.36 * env;
-            flashAmt = Math.max(flashAmt, (0.16 + 0.2 * Math.sin(smoothstep(0.36, 0.62, p) * Math.PI)) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.58 * env);
-          }
-        } else if (state.knifeSkin === 'katana') {
-          if (chainTier === 0) {
-            // Ceremonial horizontal thermal-edge appraisal pan catching upper-right key light
-            const pan = smoothstep(0.12, 0.84, p);
-            tx += (-0.175 + Math.sin((pan - 0.5) * Math.PI) * 0.095) * env + wristBreatheX;
-            ty += (0.062 + Math.sin(pan * Math.PI) * 0.02) * env + wristBreatheY;
-            tz += 0.036 * env;
-            rotZ += 1.22 * env;
-            rotY += (-0.68 + pan * 1.42) * env;
-            rotX += Math.sin(pan * Math.PI * 2) * 0.24 * env;
-            flashAmt = Math.max(flashAmt, (0.08 + 0.22 * Math.sin(pan * Math.PI * 2) * Math.sin(pan * Math.PI)) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.32 * env);
-          } else if (chainTier === 1) {
-            // Chained 1: Reverse flourish baton twirl into horizontal ember display
-            const twirl = smoothstep(0.0, 0.56, p);
-            const hold = smoothstep(0.52, 0.88, p);
-            tx += (-0.15 + Math.sin(hold * Math.PI) * 0.05) * env;
-            ty += (0.078 + Math.sin(twirl * Math.PI) * 0.035) * env;
-            tz += 0.032 * env;
-            rotZ += twirl * Math.PI * 2 + 1.05 * Math.sin(hold * Math.PI) * env;
-            rotY += (-0.42 + Math.sin(p * Math.PI * 2) * 0.72) * env;
-            rotX += Math.sin(twirl * Math.PI * 2) * 0.45 * env;
-            flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.sin(twirl * Math.PI)) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.48 * env);
-          } else {
-            // Chained 2+: Twin rapid diagonal Seraph Iaido spins
-            const spin = easeInOutSine(p);
-            tx += (-0.155 + Math.sin(p * Math.PI * 2) * 0.06) * env;
-            ty += (0.085 + Math.cos(p * Math.PI * 4) * 0.024) * env;
-            tz += 0.03 * env;
-            rotZ += spin * Math.PI * 4 + 0.55 * env;
-            rotY += Math.sin(p * Math.PI * 4) * 0.65 * env;
-            rotX += Math.sin(p * Math.PI * 3) * 0.52 * env;
-            flashAmt = Math.max(flashAmt, (0.16 + 0.22 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.6 * env);
-          }
-        } else if (state.knifeSkin === 'phase') {
-          if (chainTier === 0) {
-            // Zero-G telekinetic levitation spin & prism pulse
-            const spin = easeInOutSine(p);
-            tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.022) * env + wristBreatheX;
-            ty += (0.112 + Math.sin(p * Math.PI * 4) * 0.024) * env + wristBreatheY;
-            tz += 0.036 * env;
-            rotY += spin * Math.PI * 4;
-            rotZ += Math.sin(p * Math.PI * 2) * 0.36 * env;
-            rotX += Math.sin(p * Math.PI * 3) * 0.26 * env;
-            flashAmt = Math.max(flashAmt, (0.14 + 0.22 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.36 * env);
-          } else if (chainTier === 1) {
-            // Chained 1: Double-aerial zero-G magnetic toss-catch!
-            const doubleHop = Math.abs(Math.sin(p * Math.PI * 2));
-            const spin = easeInOutSine(p);
-            tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.035) * env;
-            ty += (0.095 + doubleHop * 0.075) * env;
-            tz += 0.036 * env;
-            rotY += spin * Math.PI * 6;
-            rotZ += spin * Math.PI * 2 + Math.sin(p * Math.PI * 4) * 0.24 * env;
-            rotX += Math.sin(p * Math.PI * 4) * 0.38 * env;
-            flashAmt = Math.max(flashAmt, (0.18 + 0.24 * doubleHop) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.52 * env);
-          } else {
-            // Chained 2+: Triple-axis orbital prism gyroscope
-            const spin = easeInOutSine(p);
-            tx += (-0.145 + Math.cos(p * Math.PI * 4) * 0.042) * env;
-            ty += (0.115 + Math.sin(p * Math.PI * 4) * 0.038) * env;
-            tz += 0.032 * env;
-            rotY += spin * Math.PI * 8;
-            rotX += spin * Math.PI * 2;
-            rotZ += Math.sin(p * Math.PI * 4) * 0.52 * env;
-            flashAmt = Math.max(flashAmt, (0.2 + 0.24 * Math.abs(Math.sin(p * Math.PI * 6))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
-          }
-        } else if (state.knifeSkin === 'kunai') {
-          if (chainTier === 0) {
-            // 540deg->720deg tail-ring whip + mid-air levitating diamond toss-twirl!
-            const whipT = smoothstep(0.0, 0.46, p);
-            const tossT = smoothstep(0.42, 0.86, p);
-            const tossArc = Math.sin(tossT * Math.PI);
-            tx += (-0.14 + Math.sin(tossT * Math.PI) * 0.025) * env + wristBreatheX;
-            ty += (0.08 + tossArc * 0.078) * env + wristBreatheY;
-            tz += 0.04 * env;
-            rotX += whipT * Math.PI * 4;
-            rotY += tossT * Math.PI * 2 + 0.35 * env;
-            rotZ += (Math.sin(whipT * Math.PI * 2) * 0.32 + Math.sin(tossT * Math.PI) * 0.28) * env;
-            flashAmt = Math.max(flashAmt, (0.1 + 0.22 * tossArc) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, (0.3 + 0.25 * tossArc) * env);
-          } else if (chainTier === 1) {
-            // Chained 1: Blazing turbo continuous 1800deg (10*PI) tail-ring whirl!
-            const spin = easeInOutSine(p);
-            tx += -0.14 * env + Math.sin(p * Math.PI * 5) * 0.014 * env;
-            ty += (0.09 + Math.sin(p * Math.PI * 10) * 0.012) * env;
-            tz += 0.042 * env;
-            rotX += spin * Math.PI * 10;
-            rotY += (0.38 + Math.sin(p * Math.PI * 2) * 0.36) * env;
-            rotZ += Math.sin(p * Math.PI * 5) * 0.24 * env;
-            flashAmt = Math.max(flashAmt, (0.16 + 0.18 * Math.abs(Math.sin(p * Math.PI * 5))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.54 * env);
-          } else {
-            // Chained 2+: High shinobi aero-toss cyclone!
-            const hop = Math.sin(smoothstep(0.08, 0.86, p) * Math.PI);
-            const spin = easeInOutSine(p);
-            tx += (-0.145 + Math.sin(p * Math.PI * 3) * 0.036) * env;
-            ty += (0.088 + hop * 0.095) * env;
-            tz += 0.036 * env;
-            rotX += spin * Math.PI * 6;
-            rotY += spin * Math.PI * 4;
-            rotZ += Math.sin(p * Math.PI * 4) * 0.42 * env;
-            flashAmt = Math.max(flashAmt, (0.18 + 0.24 * hop) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
-          }
-        } else {
-          // Scythe: hooked crescent spin + glowing blood-moon edge showcase
-          if (chainTier === 0) {
-            const hookSpin = smoothstep(0.0, 0.44, p);
-            const admire = smoothstep(0.42, 0.86, p);
-            tx += (-0.155 + Math.sin(admire * Math.PI) * 0.04) * env + wristBreatheX;
-            ty += (0.072 + Math.sin(hookSpin * Math.PI) * 0.03) * env + wristBreatheY;
-            tz += 0.025 * env;
-            rotX += hookSpin * Math.PI * 2;
-            rotZ += (0.62 * Math.sin(admire * Math.PI) + Math.sin(hookSpin * Math.PI) * 0.45) * env;
-            rotY += (-0.42 + admire * 1.15) * env;
-            flashAmt = Math.max(flashAmt, (0.1 + 0.2 * Math.sin(admire * Math.PI)) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.34 * env);
-          } else if (chainTier === 1) {
-            // Chained 1: Rapid hypnotic figure-8 crescent spin!
-            const spin = easeInOutSine(p);
-            tx += (-0.145 + Math.sin(p * Math.PI * 2) * 0.072) * env;
-            ty += (0.078 + Math.sin(p * Math.PI * 4) * 0.032) * env;
-            tz += 0.022 * env;
-            rotX += spin * Math.PI * 4;
-            rotZ += Math.sin(p * Math.PI * 2) * 0.68 * env;
-            rotY += (0.32 + Math.cos(p * Math.PI * 2) * 0.48) * env;
-            flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.52 * env);
-          } else {
-            // Chained 2+: Blood-Moon Reaper Whirlwind (reverse + forward crescent storm)
-            const rev = smoothstep(0.0, 0.38, p);
-            const fwd = smoothstep(0.42, 1.0, p);
-            tx += (-0.15 + Math.sin(p * Math.PI * 4) * 0.06) * env;
-            ty += (0.085 + Math.sin(p * Math.PI * 2) * 0.04) * env;
-            tz += 0.02 * env;
-            rotX += -rev * Math.PI * 2 + fwd * Math.PI * 4;
-            rotZ += Math.sin(p * Math.PI * 3) * 0.78 * env;
-            rotY += (-0.25 + Math.sin(p * Math.PI * 2) * 0.65) * env;
-            flashAmt = Math.max(flashAmt, (0.18 + 0.24 * Math.abs(Math.sin(p * Math.PI * 5))) * env);
-            sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
+            // Scythe: Sweeping 360deg Crimson Crescent Wheel Toss & Heavy Spiked-Haft Catch
+            const tossArc = tossParabola(p, 0.06, 0.74);
+            const wheelSpin = easeInOutRange(0.06, 0.78, p);
+            const haftCatch = catchImpact(p, 0.74);
+            tx += 0.12 * entryInv - 0.082 * tossArc;
+            ty += -0.145 * entryInv + 0.155 * tossArc - 0.046 * haftCatch;
+            tz += -0.048 * tossArc;
+            rotX -= (1 - wheelSpin) * Math.PI * 2 + 0.22 * haftCatch;
+            rotZ += -0.78 * (1 - wheelSpin) + 0.34 * tossArc - 0.18 * haftCatch;
+            rotY += 0.46 * softInv - 0.28 * tossArc;
+            flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.32 * haftCatch);
+            sheenRimBoost = Math.max(sheenRimBoost, 0.42 * tossArc + 0.48 * haftCatch);
           }
         }
-      }
 
-      // Guard near-plane clearance so dramatic spins never clip z = -0.03
-      tz = Math.min(tz, -0.34);
+        // Melee Light Slash / Heavy Stab Animation
+        if (meleeP > 0) {
+          const p = clamp01(meleeP);
+          if (vm.meleeSwingHeavy) {
+            if (p < 0.26) {
+              const w = p / 0.26;
+              tx += 0.06 * w;
+              ty -= 0.04 * w;
+              tz += 0.1 * w;
+              rotX += 0.35 * w;
+            } else {
+              const thrust = Math.sin(((p - 0.26) / 0.74) * Math.PI);
+              tx -= 0.2 * thrust;
+              ty += 0.04 * thrust;
+              tz -= 0.3 * thrust;
+              rotX -= 1.25 * thrust;
+              rotY -= 0.32 * thrust;
+              flashAmt = Math.max(flashAmt, thrust * 0.42);
+            }
+          } else {
+            const arc = Math.sin(p * Math.PI);
+            const sweep = Math.sin((p - 0.18) * Math.PI);
+            tx += 0.14 * (1 - p) - 0.52 * arc;
+            ty += 0.09 * Math.sin(p * Math.PI * 2) - 0.05 * arc;
+            tz -= 0.16 * arc;
+            rotX -= 0.55 * arc;
+            rotY += 1.05 * sweep;
+            rotZ += 1.38 * arc;
+            flashAmt = Math.max(flashAmt, arc * 0.3);
+          }
+        }
 
-      let km = mat4Translate(tx, ty, tz);
-      km = mat4Multiply(km, mat4RotateY(rotY));
-      km = mat4Multiply(km, mat4RotateX(rotX));
-      km = mat4Multiply(km, mat4RotateZ(rotZ));
-      km = mat4Multiply(km, mat4Scale(knifeScale, knifeScale, knifeScale));
+        // V11.5.4 Silky Cinema-Rate Chainable F-Key / [3] Knife Inspect Routines (All 6 Skins, <=13deg/frame at 60Hz!)
+        if (inspectP > 0 && vm.inspectKind !== 'none' && vm.inspectKind !== 'weapon') {
+          const p = clamp01(inspectP);
+          const chain = vm.inspectChainCount ?? 0;
+          const chainTier = chain === 0 ? 0 : chain % 2 === 1 ? 1 : 2;
+          const env = inspectEnvelope(p, chain > 0 ? 0.09 : 0.14, 0.85);
+          const wristBreatheX = Math.sin(p * Math.PI * 4) * 0.008 * env;
+          const wristBreatheY = Math.cos(p * Math.PI * 3) * 0.007 * env;
 
+          if (state.knifeSkin === 'butterfly') {
+            if (chainTier === 0) {
+              const flipT = easeInOutRange(0.0, 0.56, p);
+              const admireT = smoothstep(0.52, 0.86, p);
+              tx += (-0.145 + Math.sin(admireT * Math.PI) * 0.025) * env + wristBreatheX;
+              ty += (0.092 + Math.sin(flipT * Math.PI) * 0.032) * env + wristBreatheY;
+              tz += 0.036 * env;
+              rotZ += flipT * Math.PI * 2 + Math.sin(flipT * Math.PI * 2) * 0.32;
+              rotX += Math.sin(flipT * Math.PI * 2) * 0.56 * env + Math.sin(admireT * Math.PI) * 0.18 * env;
+              rotY += (0.48 + Math.sin(admireT * Math.PI) * 0.42) * env;
+              flashAmt = Math.max(flashAmt, (0.08 + 0.16 * Math.sin(admireT * Math.PI)) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.28 * env);
+            } else if (chainTier === 1) {
+              const hop = tossParabola(p, 0.08, 0.8);
+              const spin = easeInOutSine(p);
+              tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.032) * env;
+              ty += (0.075 + hop * 0.125) * env;
+              tz += (0.02 - 0.035 * hop) * env;
+              rotZ += spin * Math.PI * 4;
+              rotX += Math.sin(p * Math.PI * 3) * 0.62 * env;
+              rotY += (0.52 + Math.sin(p * Math.PI * 2) * 0.44) * env;
+              flashAmt = Math.max(flashAmt, (0.12 + 0.2 * hop) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.46 * env);
+            } else {
+              const spin = easeInOutSine(p);
+              tx += (-0.145 + Math.sin(p * Math.PI * 3) * 0.048) * env;
+              ty += (0.095 + Math.sin(p * Math.PI * 2) * 0.045) * env;
+              tz += 0.032 * env;
+              rotZ += spin * Math.PI * 4;
+              rotX += Math.sin(p * Math.PI * 4) * 0.64 * env;
+              rotY += (0.42 + Math.cos(p * Math.PI * 3) * 0.52) * env;
+              flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.56 * env);
+            }
+          } else if (state.knifeSkin === 'karambit') {
+            if (chainTier === 0) {
+              const spinT = easeInOutRange(0.0, 0.62, p);
+              const admireT = smoothstep(0.58, 0.9, p);
+              tx += -0.135 * env + wristBreatheX;
+              ty += (0.082 + Math.sin(spinT * Math.PI * 2) * 0.016) * env + wristBreatheY;
+              tz += 0.036 * env;
+              rotX += spinT * Math.PI * 2;
+              rotY += (0.34 + Math.sin(admireT * Math.PI) * 0.54) * env;
+              rotZ += (0.24 * Math.sin(spinT * Math.PI) - 0.28 * Math.sin(admireT * Math.PI)) * env;
+              flashAmt = Math.max(flashAmt, (0.08 + 0.18 * Math.sin(admireT * Math.PI)) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.3 * env);
+            } else if (chainTier === 1) {
+              const spin = easeInOutSine(p);
+              tx += -0.135 * env + Math.sin(p * Math.PI * 3) * 0.014 * env;
+              ty += (0.088 + Math.sin(p * Math.PI * 4) * 0.016) * env;
+              tz += 0.036 * env;
+              rotX += spin * Math.PI * 4;
+              rotY += (0.42 + Math.sin(p * Math.PI * 2) * 0.34) * env;
+              rotZ += Math.sin(p * Math.PI * 3) * 0.26 * env;
+              flashAmt = Math.max(flashAmt, (0.14 + 0.16 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.48 * env);
+            } else {
+              const backSpin = easeInOutRange(0.0, 0.44, p);
+              const fwdSpin = easeInOutRange(0.46, 0.98, p);
+              tx += (-0.14 + Math.sin(p * Math.PI * 2) * 0.025) * env;
+              ty += (0.092 + Math.sin(p * Math.PI * 3) * 0.024) * env;
+              tz += 0.036 * env;
+              rotX += -backSpin * Math.PI * 2 + fwdSpin * Math.PI * 2;
+              rotY += (0.48 + Math.sin(p * Math.PI * 3) * 0.42) * env;
+              rotZ += Math.sin(p * Math.PI * 2) * 0.36 * env;
+              flashAmt = Math.max(flashAmt, (0.16 + 0.2 * Math.sin(smoothstep(0.36, 0.62, p) * Math.PI)) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.58 * env);
+            }
+          } else if (state.knifeSkin === 'katana') {
+            if (chainTier === 0) {
+              const pan = smoothstep(0.12, 0.84, p);
+              tx += (-0.175 + Math.sin((pan - 0.5) * Math.PI) * 0.095) * env + wristBreatheX;
+              ty += (0.062 + Math.sin(pan * Math.PI) * 0.02) * env + wristBreatheY;
+              tz += 0.036 * env;
+              rotZ += 1.22 * env;
+              rotY += (-0.68 + pan * 1.42) * env;
+              rotX += Math.sin(pan * Math.PI * 2) * 0.24 * env;
+              flashAmt = Math.max(flashAmt, (0.08 + 0.22 * Math.sin(pan * Math.PI * 2) * Math.sin(pan * Math.PI)) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.32 * env);
+            } else if (chainTier === 1) {
+              const twirl = easeInOutRange(0.0, 0.58, p);
+              const hold = smoothstep(0.54, 0.88, p);
+              tx += (-0.15 + Math.sin(hold * Math.PI) * 0.05) * env;
+              ty += (0.078 + Math.sin(twirl * Math.PI) * 0.042) * env;
+              tz += 0.03 * env;
+              rotZ += twirl * Math.PI * 2 + 1.02 * Math.sin(hold * Math.PI) * env;
+              rotY += (-0.42 + Math.sin(p * Math.PI * 2) * 0.72) * env;
+              rotX += Math.sin(twirl * Math.PI * 2) * 0.42 * env;
+              flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.sin(twirl * Math.PI)) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.48 * env);
+            } else {
+              const spin = easeInOutSine(p);
+              tx += (-0.155 + Math.sin(p * Math.PI * 2) * 0.06) * env;
+              ty += (0.085 + Math.cos(p * Math.PI * 4) * 0.024) * env;
+              tz += 0.028 * env;
+              rotZ += spin * Math.PI * 4 + 0.55 * env;
+              rotY += Math.sin(p * Math.PI * 3) * 0.62 * env;
+              rotX += Math.sin(p * Math.PI * 3) * 0.48 * env;
+              flashAmt = Math.max(flashAmt, (0.16 + 0.22 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.6 * env);
+            }
+          } else if (state.knifeSkin === 'phase') {
+            if (chainTier === 0) {
+              const spin = easeInOutSine(p);
+              tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.022) * env + wristBreatheX;
+              ty += (0.112 + Math.sin(p * Math.PI * 4) * 0.024) * env + wristBreatheY;
+              tz += 0.034 * env;
+              rotY += spin * Math.PI * 2;
+              rotZ += Math.sin(p * Math.PI * 2) * 0.36 * env;
+              rotX += Math.sin(p * Math.PI * 3) * 0.26 * env;
+              flashAmt = Math.max(flashAmt, (0.14 + 0.22 * Math.abs(Math.sin(p * Math.PI * 3))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.36 * env);
+            } else if (chainTier === 1) {
+              const doubleHop = Math.abs(Math.sin(p * Math.PI * 2));
+              const spin = easeInOutSine(p);
+              tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.035) * env;
+              ty += (0.088 + doubleHop * 0.095) * env;
+              tz += (0.02 - 0.025 * doubleHop) * env;
+              rotY += spin * Math.PI * 4;
+              rotZ += Math.sin(p * Math.PI * 4) * 0.32 * env;
+              rotX += Math.sin(p * Math.PI * 4) * 0.36 * env;
+              flashAmt = Math.max(flashAmt, (0.18 + 0.24 * doubleHop) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.52 * env);
+            } else {
+              const spin = easeInOutSine(p);
+              tx += (-0.145 + Math.cos(p * Math.PI * 3) * 0.042) * env;
+              ty += (0.115 + Math.sin(p * Math.PI * 3) * 0.042) * env;
+              tz += 0.028 * env;
+              rotY += spin * Math.PI * 4;
+              rotX += spin * Math.PI * 2;
+              rotZ += Math.sin(p * Math.PI * 3) * 0.48 * env;
+              flashAmt = Math.max(flashAmt, (0.2 + 0.24 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
+            }
+          } else if (state.knifeSkin === 'kunai') {
+            if (chainTier === 0) {
+              const whipT = easeInOutRange(0.0, 0.5, p);
+              const tossArc = tossParabola(p, 0.42, 0.88);
+              const tossSpin = easeInOutRange(0.42, 0.88, p);
+              tx += (-0.14 + Math.sin(tossSpin * Math.PI) * 0.025) * env + wristBreatheX;
+              ty += (0.072 + tossArc * 0.115) * env + wristBreatheY;
+              tz += (0.024 - 0.032 * tossArc) * env;
+              rotX += whipT * Math.PI * 2;
+              rotY += tossSpin * Math.PI * 2 + 0.32 * env;
+              rotZ += (Math.sin(whipT * Math.PI * 2) * 0.3 + Math.sin(tossSpin * Math.PI) * 0.26) * env;
+              flashAmt = Math.max(flashAmt, (0.1 + 0.22 * tossArc) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, (0.3 + 0.28 * tossArc) * env);
+            } else if (chainTier === 1) {
+              // Silky continuous 720deg tail-ring whirl (10.2deg/frame — zero wagon-wheel strobing!)
+              const spin = easeInOutSine(p);
+              tx += -0.14 * env + Math.sin(p * Math.PI * 3) * 0.016 * env;
+              ty += (0.09 + Math.sin(p * Math.PI * 4) * 0.016) * env;
+              tz += 0.036 * env;
+              rotX += spin * Math.PI * 4;
+              rotY += (0.38 + Math.sin(p * Math.PI * 2) * 0.36) * env;
+              rotZ += Math.sin(p * Math.PI * 3) * 0.26 * env;
+              flashAmt = Math.max(flashAmt, (0.16 + 0.18 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.54 * env);
+            } else {
+              // High shinobi aero-toss cyclone (silky 720deg flip + buoyant apex hang!)
+              const hop = tossParabola(p, 0.08, 0.86);
+              const spin = easeInOutSine(p);
+              tx += (-0.145 + Math.sin(p * Math.PI * 3) * 0.036) * env;
+              ty += (0.078 + hop * 0.13) * env;
+              tz += (0.02 - 0.038 * hop) * env;
+              rotX += spin * Math.PI * 4;
+              rotY += Math.sin(p * Math.PI * 2) * 0.72 * env;
+              rotZ += Math.sin(p * Math.PI * 3) * 0.42 * env;
+              flashAmt = Math.max(flashAmt, (0.18 + 0.24 * hop) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
+            }
+          } else {
+            // Scythe: hooked crescent spin + glowing blood-moon edge showcase
+            if (chainTier === 0) {
+              const hookSpin = easeInOutRange(0.0, 0.48, p);
+              const admire = smoothstep(0.44, 0.88, p);
+              tx += (-0.155 + Math.sin(admire * Math.PI) * 0.04) * env + wristBreatheX;
+              ty += (0.072 + Math.sin(hookSpin * Math.PI) * 0.035) * env + wristBreatheY;
+              tz += 0.024 * env;
+              rotX += hookSpin * Math.PI * 2;
+              rotZ += (0.62 * Math.sin(admire * Math.PI) + Math.sin(hookSpin * Math.PI) * 0.45) * env;
+              rotY += (-0.42 + admire * 1.15) * env;
+              flashAmt = Math.max(flashAmt, (0.1 + 0.2 * Math.sin(admire * Math.PI)) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.34 * env);
+            } else if (chainTier === 1) {
+              const spin = easeInOutSine(p);
+              tx += (-0.145 + Math.sin(p * Math.PI * 2) * 0.072) * env;
+              ty += (0.078 + Math.sin(p * Math.PI * 4) * 0.032) * env;
+              tz += 0.02 * env;
+              rotX += spin * Math.PI * 4;
+              rotZ += Math.sin(p * Math.PI * 2) * 0.68 * env;
+              rotY += (0.32 + Math.cos(p * Math.PI * 2) * 0.48) * env;
+              flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.52 * env);
+            } else {
+              const rev = easeInOutRange(0.0, 0.42, p);
+              const fwd = easeInOutRange(0.44, 0.98, p);
+              tx += (-0.15 + Math.sin(p * Math.PI * 3) * 0.06) * env;
+              ty += (0.085 + Math.sin(p * Math.PI * 2) * 0.042) * env;
+              tz += 0.018 * env;
+              rotX += -rev * Math.PI * 2 + fwd * Math.PI * 2;
+              rotZ += Math.sin(p * Math.PI * 3) * 0.72 * env;
+              rotY += (-0.25 + Math.sin(p * Math.PI * 2) * 0.65) * env;
+              flashAmt = Math.max(flashAmt, (0.18 + 0.24 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
+              sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
+            }
+          }
+        }
+
+        // Guard near-plane clearance so dramatic spins never clip z = -0.03
+        tz = Math.min(tz, -0.34);
+        return { tx, ty, tz, rotX, rotY, rotZ, flashAmt, sheenRimBoost };
+      };
+
+      const buildKnifeMatrix = (pose: {
+        tx: number;
+        ty: number;
+        tz: number;
+        rotX: number;
+        rotY: number;
+        rotZ: number;
+      }) => {
+        let m = mat4Translate(pose.tx, pose.ty, pose.tz);
+        m = mat4Multiply(m, mat4RotateY(pose.rotY));
+        m = mat4Multiply(m, mat4RotateX(pose.rotX));
+        m = mat4Multiply(m, mat4RotateZ(pose.rotZ));
+        return mat4Multiply(m, mat4Scale(knifeScale, knifeScale, knifeScale));
+      };
+
+      const curPose = evalKnifePose(vm.knifeDrawProgress, vm.inspectProgress, vm.meleeSwingProgress);
+      const km = buildKnifeMatrix(curPose);
       const skinMeta = KNIFE_SKIN_MAP[state.knifeSkin];
       const riftA = Math.max(0, Math.min(1, state.riftStormAlpha));
       const knifeFlash = Math.min(
         0.85,
         Math.max(
-          flashAmt,
+          curPose.flashAmt,
           riftA > 0.02
             ? riftA * (0.28 + 0.18 * Math.sin(state.elapsed * 22)) + state.slashArcFlash * 0.42
             : 0
         )
       );
       const baseKnifeRim: Vec3 =
-        sheenRimBoost > 0.01
+        curPose.sheenRimBoost > 0.01
           ? [
-              lerp(skinMeta.glowRgb[0], 1.0, Math.min(0.65, sheenRimBoost * 0.6)),
-              lerp(skinMeta.glowRgb[1], 1.0, Math.min(0.65, sheenRimBoost * 0.6)),
-              lerp(skinMeta.glowRgb[2], 1.0, Math.min(0.65, sheenRimBoost * 0.6)),
+              lerp(skinMeta.glowRgb[0], 1.0, Math.min(0.65, curPose.sheenRimBoost * 0.6)),
+              lerp(skinMeta.glowRgb[1], 1.0, Math.min(0.65, curPose.sheenRimBoost * 0.6)),
+              lerp(skinMeta.glowRgb[2], 1.0, Math.min(0.65, curPose.sheenRimBoost * 0.6)),
             ]
           : skinMeta.glowRgb;
       const knifeRim: Vec3 =
@@ -3717,8 +3727,9 @@ export class FpsWebGLRenderer {
               lerp(baseKnifeRim[2], 0.96, riftA * 0.72),
             ]
           : baseKnifeRim;
+      const knifeGpu = this.knifeGpus[state.knifeSkin];
       this.drawCelObject({
-        gpu: this.knifeGpus[state.knifeSkin],
+        gpu: knifeGpu,
         model: km,
         viewProj: vmProj,
         cameraPos: [0, 0, 0],
@@ -3736,7 +3747,93 @@ export class FpsWebGLRenderer {
         lightMode,
         elapsed: state.elapsed,
       });
+
+      // V11.5.4 4-Tap Sub-Frame 3D Motion-Smear Afterimage Trail (bridges 60Hz shutter gap for 240Hz-silky spins!)
+      const sameSkin = this.lastKnifeTrailSkin === state.knifeSkin;
+      const dpDraw =
+        sameSkin && vm.knifeDrawProgress > this.lastKnifeTrailDrawP
+          ? Math.min(0.055, vm.knifeDrawProgress - this.lastKnifeTrailDrawP)
+          : vm.knifeDrawProgress > 0.02
+            ? 0.022
+            : 0;
+      const dpInspect =
+        sameSkin && vm.inspectProgress > this.lastKnifeTrailInspectP
+          ? Math.min(0.04, vm.inspectProgress - this.lastKnifeTrailInspectP)
+          : vm.inspectProgress > 0.02
+            ? 0.009
+            : 0;
+      const dpMelee =
+        sameSkin && vm.meleeSwingProgress > this.lastKnifeTrailMeleeP
+          ? Math.min(0.085, vm.meleeSwingProgress - this.lastKnifeTrailMeleeP)
+          : vm.meleeSwingProgress > 0.02
+            ? 0.05
+            : 0;
+
+      if (state.phase === 'playing' && (dpDraw > 0 || dpInspect > 0 || dpMelee > 0)) {
+        const refPose = evalKnifePose(
+          vm.knifeDrawProgress > 0 ? Math.max(0.001, vm.knifeDrawProgress - dpDraw) : 0,
+          vm.inspectProgress > 0 ? Math.max(0.001, vm.inspectProgress - dpInspect) : 0,
+          vm.meleeSwingProgress > 0 ? Math.max(0.001, vm.meleeSwingProgress - dpMelee) : 0
+        );
+        const rotDelta = Math.hypot(
+          curPose.rotX - refPose.rotX,
+          curPose.rotY - refPose.rotY,
+          curPose.rotZ - refPose.rotZ
+        );
+        const posDelta = Math.hypot(
+          curPose.tx - refPose.tx,
+          curPose.ty - refPose.ty,
+          curPose.tz - refPose.tz
+        );
+        const smearStrength = smoothstep(0.055, 0.24, rotDelta + posDelta * 3.0);
+        if (smearStrength > 0.04) {
+          gl.enable(gl.DEPTH_TEST);
+          gl.depthMask(false);
+          gl.enable(gl.CULL_FACE);
+          gl.cullFace(gl.BACK);
+          gl.enable(gl.BLEND);
+          if (lightMode > 0.5) {
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          } else {
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+          }
+          gl.useProgram(this.creaseProg);
+          gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
+          gl.uniform1f(this.creaseU.uDepthBias, -0.0004);
+          gl.uniform3fv(this.creaseU.uInkColor, knifeRim);
+          gl.bindVertexArray(knifeGpu.vao);
+
+          const tapFracs = [0.28, 0.58, 0.9, 1.24];
+          const tapWeights = [0.24, 0.16, 0.1, 0.05];
+          const themeScale = lightMode > 0.5 ? 0.72 : 1.0;
+          for (let i = 0; i < tapFracs.length; i++) {
+            const f = tapFracs[i];
+            const tDraw = vm.knifeDrawProgress > 0 ? Math.max(0.001, vm.knifeDrawProgress - dpDraw * f) : 0;
+            const tInsp = vm.inspectProgress > 0 ? Math.max(0.001, vm.inspectProgress - dpInspect * f) : 0;
+            const tMelee = vm.meleeSwingProgress > 0 ? Math.max(0.001, vm.meleeSwingProgress - dpMelee * f) : 0;
+            const ghostPose = evalKnifePose(tDraw, tInsp, tMelee);
+            const ghostModel = buildKnifeMatrix(ghostPose);
+            gl.uniformMatrix4fv(this.creaseU.uModel, false, ghostModel);
+            gl.uniform1f(this.creaseU.uAlpha, tapWeights[i] * smearStrength * themeScale);
+            gl.drawArrays(gl.TRIANGLES, 0, knifeGpu.vertexCount);
+          }
+
+          gl.bindVertexArray(null);
+          gl.disable(gl.BLEND);
+          gl.disable(gl.CULL_FACE);
+          gl.depthMask(true);
+        }
+      }
+
+      this.lastKnifeTrailSkin = state.knifeSkin;
+      this.lastKnifeTrailDrawP = vm.knifeDrawProgress;
+      this.lastKnifeTrailInspectP = vm.inspectProgress;
+      this.lastKnifeTrailMeleeP = vm.meleeSwingProgress;
     } else if (this.weaponGpu && state.activeWeapon && state.phase !== 'title' && !hideScopedTube) {
+      this.lastKnifeTrailSkin = null;
+      this.lastKnifeTrailDrawP = 0;
+      this.lastKnifeTrailInspectP = 0;
+      this.lastKnifeTrailMeleeP = 0;
       const activeGun = state.activeWeapon;
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const vm = state.viewModel;

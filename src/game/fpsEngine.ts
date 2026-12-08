@@ -3151,17 +3151,17 @@ export class FpsGameEngine {
   private getKnifeDrawDuration(skin: KnifeSkinId): number {
     switch (skin) {
       case 'butterfly':
-        return 0.66;
+        return 0.72;
       case 'karambit':
-        return 0.64;
+        return 0.72;
       case 'katana':
-        return 0.64;
+        return 0.72;
       case 'phase':
-        return 0.66;
+        return 0.72;
       case 'kunai':
-        return 0.68;
+        return 0.74;
       case 'scythe':
-        return 0.68;
+        return 0.74;
     }
   }
 
@@ -3237,7 +3237,7 @@ export class FpsGameEngine {
       const isChained = this.inspectTimer > 0 && this.inspectKind === this.knifeSkin;
       this.inspectChainCount = isChained ? Math.min(9, this.inspectChainCount + 1) : 0;
       this.inspectKind = this.knifeSkin;
-      this.inspectDuration = isChained ? 1.65 : 1.95;
+      this.inspectDuration = isChained ? 1.85 : 2.05;
       this.inspectTimer = this.inspectDuration;
       this.inspectBanner = {
         title: meta.name,

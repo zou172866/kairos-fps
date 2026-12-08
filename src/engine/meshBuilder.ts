@@ -95,9 +95,45 @@ export class MeshBuilder {
     this.triMeta.push({ a, b, c, n, emissive });
   }
 
+  addTriangleVertexColors(
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    ca: Vec3,
+    cb: Vec3,
+    cc: Vec3,
+    emissive = 0
+  ): void {
+    const n = faceNormal(a, b, c);
+    this.posArr.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    this.normArr.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+    this.colArr.push(
+      ca[0], ca[1], ca[2],
+      cb[0], cb[1], cb[2],
+      cc[0], cc[1], cc[2]
+    );
+    this.emArr.push(emissive, emissive, emissive);
+    this.triMeta.push({ a, b, c, n, emissive });
+  }
+
   addQuad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: Vec3, emissive = 0): void {
     this.addTriangle(a, b, c, color, emissive);
     this.addTriangle(a, c, d, color, emissive);
+  }
+
+  addQuadVertexColors(
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    d: Vec3,
+    ca: Vec3,
+    cb: Vec3,
+    cc: Vec3,
+    cd: Vec3,
+    emissive = 0
+  ): void {
+    this.addTriangleVertexColors(a, b, c, ca, cb, cc, emissive);
+    this.addTriangleVertexColors(a, c, d, ca, cc, cd, emissive);
   }
 
   addBox(sx: number, sy: number, sz: number, color: Vec3, opts?: TransformOpts): void {
@@ -135,6 +171,122 @@ export class MeshBuilder {
       pos: [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5],
       emissive,
     });
+  }
+
+  /**
+   * Axis-aligned watertight box with baked ground-contact wall-foot AO gradient along its 4 vertical faces.
+   * Splits vertical walls coplanarly at ySplit (dot = 1.0 -> zero extra interior crease lines, strictly positive volume).
+   */
+  addBoxBoundsWithFootAo(
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    minZ: number,
+    maxZ: number,
+    color: Vec3,
+    aoHeight = 0.65,
+    aoScale = 0.70
+  ): void {
+    const h = maxY - minY;
+    if (h <= 0.35) {
+      this.addBoxBounds(minX, maxX, minY, maxY, minZ, maxZ, color, 0);
+      return;
+    }
+    const ySplit = minY + Math.min(aoHeight, h * 0.55);
+    const dark: Vec3 = [color[0] * aoScale, color[1] * aoScale, color[2] * aoScale];
+
+    // +X right (lower AO band + upper full-color band)
+    this.addQuadVertexColors(
+      [maxX, minY, maxZ],
+      [maxX, minY, minZ],
+      [maxX, ySplit, minZ],
+      [maxX, ySplit, maxZ],
+      dark,
+      dark,
+      color,
+      color
+    );
+    this.addQuad(
+      [maxX, ySplit, maxZ],
+      [maxX, ySplit, minZ],
+      [maxX, maxY, minZ],
+      [maxX, maxY, maxZ],
+      color
+    );
+
+    // -X left
+    this.addQuadVertexColors(
+      [minX, minY, minZ],
+      [minX, minY, maxZ],
+      [minX, ySplit, maxZ],
+      [minX, ySplit, minZ],
+      dark,
+      dark,
+      color,
+      color
+    );
+    this.addQuad(
+      [minX, ySplit, minZ],
+      [minX, ySplit, maxZ],
+      [minX, maxY, maxZ],
+      [minX, maxY, minZ],
+      color
+    );
+
+    // +Z front
+    this.addQuadVertexColors(
+      [minX, minY, maxZ],
+      [maxX, minY, maxZ],
+      [maxX, ySplit, maxZ],
+      [minX, ySplit, maxZ],
+      dark,
+      dark,
+      color,
+      color
+    );
+    this.addQuad(
+      [minX, ySplit, maxZ],
+      [maxX, ySplit, maxZ],
+      [maxX, maxY, maxZ],
+      [minX, maxY, maxZ],
+      color
+    );
+
+    // -Z back
+    this.addQuadVertexColors(
+      [maxX, minY, minZ],
+      [minX, minY, minZ],
+      [minX, ySplit, minZ],
+      [maxX, ySplit, minZ],
+      dark,
+      dark,
+      color,
+      color
+    );
+    this.addQuad(
+      [maxX, ySplit, minZ],
+      [minX, ySplit, minZ],
+      [minX, maxY, minZ],
+      [maxX, maxY, minZ],
+      color
+    );
+
+    // +Y top & -Y bottom caps (unchanged outward winding)
+    this.addQuad(
+      [minX, maxY, maxZ],
+      [maxX, maxY, maxZ],
+      [maxX, maxY, minZ],
+      [minX, maxY, minZ],
+      color
+    );
+    this.addQuad(
+      [minX, minY, minZ],
+      [maxX, minY, minZ],
+      [maxX, minY, maxZ],
+      [minX, minY, maxZ],
+      color
+    );
   }
 
   /**
@@ -355,7 +507,8 @@ export class MeshBuilder {
     }
   }
 
-  build(): BuiltMesh {
+  build(opts?: { creaseMinDot?: number }): BuiltMesh {
+    const creaseMinDot = opts?.creaseMinDot ?? 0.82;
     const vertexCount = this.posArr.length / 3;
     const positions = new Float32Array(this.posArr);
     const normals = new Float32Array(this.normArr);
@@ -427,7 +580,7 @@ export class MeshBuilder {
         const n0 = edge.normals[0];
         const n1 = edge.normals[1];
         const dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
-        if (dot < 0.82) {
+        if (dot < creaseMinDot) {
           lineCoords.push(
             edge.p0[0], edge.p0[1], edge.p0[2],
             edge.p1[0], edge.p1[1], edge.p1[2]

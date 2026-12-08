@@ -11,21 +11,19 @@ export interface ArenaMeshPair {
   propsMesh: BuiltMesh;
 }
 
-const HAZARD_YELLOW: Vec3 = [1.0, 0.725, 0.0];
+const ENV_BRASS: Vec3 = [0.61, 0.48, 0.24];
+const ENV_BRASS_LIGHT: Vec3 = [0.66, 0.52, 0.28];
 const HAZARD_DARK: Vec3 = [0.09, 0.11, 0.15];
-const CYAN_GLOW: Vec3 = [0.0, 0.82, 1.0];
-const CYAN_LIGHT_MODE: Vec3 = [0.0, 0.49, 0.66];
-const CRIMSON_GLOW: Vec3 = [1.0, 0.22, 0.26];
-const CRIMSON_LIGHT_MODE: Vec3 = [0.84, 0.14, 0.22];
-const MOLTEN_GOLD: Vec3 = [1.0, 0.68, 0.08];
-const MOLTEN_GOLD_LIGHT: Vec3 = [0.92, 0.54, 0.04];
-const SKY_CYAN_GLOW: Vec3 = [0.0, 0.9, 1.0];
-const TRAIN_FURNACE: Vec3 = [1.0, 0.44, 0.12];
-const TRAIN_HEADLIGHT: Vec3 = [1.0, 0.95, 0.72];
+const ENV_MISTY_CYAN: Vec3 = [0.18, 0.50, 0.57];
+const ENV_MISTY_CYAN_LIGHT: Vec3 = [0.16, 0.44, 0.54];
+const ENV_CRIMSON: Vec3 = [0.74, 0.20, 0.25];
+const ENV_CRIMSON_LIGHT: Vec3 = [0.68, 0.16, 0.22];
+const TRAIN_FURNACE: Vec3 = [0.78, 0.40, 0.18];
+const TRAIN_HEADLIGHT: Vec3 = [0.96, 0.91, 0.74];
 const TRAIN_IRON: Vec3 = [0.16, 0.15, 0.17];
-const NEON_MAGENTA: Vec3 = [1.0, 0.22, 0.62];
-const NEON_VIOLET: Vec3 = [0.76, 0.38, 1.0];
-const NEON_ORANGE: Vec3 = [1.0, 0.44, 0.14];
+const NEON_MAGENTA: Vec3 = [0.76, 0.26, 0.50];
+const NEON_VIOLET: Vec3 = [0.58, 0.34, 0.78];
+const NEON_ORANGE: Vec3 = [0.80, 0.42, 0.20];
 
 export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): ArenaMeshPair {
   const light = theme === 'light';
@@ -195,18 +193,17 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
       : light
         ? [0.78, 0.82, 0.88]
         : [0.25, 0.31, 0.41];
+  const envBrass: Vec3 = light ? ENV_BRASS_LIGHT : ENV_BRASS;
+  const envMistyCyan: Vec3 = light ? ENV_MISTY_CYAN_LIGHT : ENV_MISTY_CYAN;
+  const envCrimson: Vec3 = light ? ENV_CRIMSON_LIGHT : ENV_CRIMSON;
   const echoGlow: Vec3 = isCitadel
-    ? light
-      ? CRIMSON_LIGHT_MODE
-      : CRIMSON_GLOW
+    ? envCrimson
     : isSky
-      ? light
-        ? CYAN_LIGHT_MODE
-        : SKY_CYAN_GLOW
+      ? envMistyCyan
       : isOrbitalTrain
-        ? SKY_CYAN_GLOW
+        ? envMistyCyan
         : isFoundryTrain
-          ? CRIMSON_GLOW
+          ? envCrimson
           : isTrain
             ? TRAIN_FURNACE
             : arenaId === 'speedrun-2'
@@ -214,31 +211,23 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
               : arenaId === 'speedrun-3'
                 ? NEON_ORANGE
                 : arenaId === 'speedrun-4'
-                  ? SKY_CYAN_GLOW
+                  ? envMistyCyan
                   : arenaId === 'speedrun-5'
-                    ? CRIMSON_GLOW
-                    : light
-                      ? CYAN_LIGHT_MODE
-                      : CYAN_GLOW;
+                    ? envCrimson
+                    : envMistyCyan;
   const trimGold: Vec3 = isCitadel
-    ? light
-      ? MOLTEN_GOLD_LIGHT
-      : MOLTEN_GOLD
+    ? envBrass
     : isOrbitalTrain
       ? NEON_MAGENTA
       : isFoundryTrain
         ? TRAIN_FURNACE
         : isTrain
-          ? MOLTEN_GOLD
+          ? envBrass
           : arenaId === 'speedrun-1'
             ? NEON_MAGENTA
             : arenaId === 'speedrun-2'
-              ? SKY_CYAN_GLOW
-              : arenaId === 'speedrun-4'
-                ? HAZARD_YELLOW
-                : arenaId === 'speedrun-5'
-                  ? MOLTEN_GOLD
-                  : HAZARD_YELLOW;
+              ? envMistyCyan
+              : envBrass;
 
   // 1. CLEAN UNIFIED KAIROS ARENA FLOOR (ONLY when cfg.hasGroundPlane !== false; Plaza & Citadel unchanged!)
   if (cfg.hasGroundPlane !== false) {
@@ -299,21 +288,21 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
     const carNo = carMatch ? Number(carMatch[1]) : 0;
     const carAccent: Vec3 =
       carNo === 1
-        ? HAZARD_YELLOW
+        ? envBrass
         : carNo === 2
-          ? SKY_CYAN_GLOW
+          ? envMistyCyan
           : carNo === 3
             ? isFoundryTrain
               ? NEON_ORANGE
-              : CYAN_GLOW
+              : envMistyCyan
             : carNo === 4
               ? isOrbitalTrain
                 ? NEON_VIOLET
-                : CRIMSON_GLOW
+                : envCrimson
               : carNo === 5
                 ? isOrbitalTrain
                   ? NEON_MAGENTA
-                  : MOLTEN_GOLD
+                  : envBrass
                 : echoGlow;
     const boxWallCol: Vec3 =
       isTrain && carNo === 3
@@ -351,7 +340,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
           : platTop;
 
     if (b.kind === 'wall') {
-      arch.addBoxBounds(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, boxWallCol);
+      arch.addBoxBoundsWithFootAo(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, boxWallCol, 0.65, 0.70);
       // Top steel coping rail
       arch.addBox(sx + 0.1, 0.3, sz + 0.1, wallCap, { pos: [cx, b.maxY + 0.15, cz] });
 
@@ -389,7 +378,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
           props.addCylinder(0.52, 0.56, 0.42, 10, 'z', TRAIN_IRON, {
             pos: [side * 2.8, b.minY + 2.15, b.minZ - 0.18],
           });
-          props.addCylinder(0.38, 0.38, 0.14, 10, 'z', isOrbitalTrain ? SKY_CYAN_GLOW : TRAIN_HEADLIGHT, {
+          props.addCylinder(0.38, 0.38, 0.14, 10, 'z', isOrbitalTrain ? envMistyCyan : TRAIN_HEADLIGHT, {
             pos: [side * 2.8, b.minY + 2.15, b.minZ - 0.38],
             emissive: 1.0,
           });
@@ -454,7 +443,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
         }
       }
     } else if (b.kind === 'platform' || b.kind === 'dais') {
-      arch.addBoxBounds(b.minX, b.maxX, b.minY, b.maxY - 0.16, b.minZ, b.maxZ, boxPlatSide);
+      arch.addBoxBoundsWithFootAo(b.minX, b.maxX, b.minY, b.maxY - 0.16, b.minZ, b.maxZ, boxPlatSide, 0.65, 0.70);
       arch.addBoxBounds(b.minX, b.maxX, b.maxY - 0.16, b.maxY, b.minZ, b.maxZ, boxPlatTop);
       // Glowing edge trim
       const edgeY = b.maxY - 0.08;
@@ -519,7 +508,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
             const podZList = sz > 24 ? [b.minZ + 5.5, cz, b.maxZ - 5.5] : [b.minZ + 5.0, b.maxZ - 5.0];
             for (const pz of podZList) {
               arch.addBox(sx - 1.8, 0.56, 3.8, TRAIN_IRON, { pos: [cx, b.minY - 0.3, pz] });
-              arch.addHoop(2.1, 0.11, 14, 'xz', SKY_CYAN_GLOW, { pos: [cx, b.minY - 0.72, pz], emissive: 1.0 });
+              arch.addHoop(2.1, 0.11, 14, 'xz', envMistyCyan, { pos: [cx, b.minY - 0.72, pz], emissive: 1.0 });
               arch.addHoop(1.2, 0.08, 12, 'xz', NEON_MAGENTA, { pos: [cx, b.minY - 1.05, pz], emissive: 1.0 });
             }
           } else {
@@ -552,7 +541,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
             arch.addCylinder(0.32, 0.32, sz + 0.6, 8, 'z', TRAIN_IRON, {
               pos: [side * 2.1, b.minY + 0.35, cz],
             });
-            arch.addCylinder(0.42, 0.42, 0.22, 8, 'z', isOrbitalTrain ? SKY_CYAN_GLOW : trimGold, {
+            arch.addCylinder(0.42, 0.42, 0.22, 8, 'z', isOrbitalTrain ? envMistyCyan : trimGold, {
               pos: [side * 2.1, b.minY + 0.35, cz],
               emissive: 0.75,
             });
@@ -606,7 +595,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
         }
       }
     } else if (b.kind === 'pillar') {
-      props.addBoxBounds(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, pillarCol);
+      props.addBoxBoundsWithFootAo(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, pillarCol, 0.65, 0.70);
       // Hazard / gilded base collar & chamfer top cap (anchored cleanly to b.minY!)
       props.addBox(sx + 0.24, 0.48, sz + 0.24, trimGold, { pos: [cx, b.minY + 0.24, cz] });
       props.addBox(sx + 0.26, 0.22, sz + 0.26, HAZARD_DARK, { pos: [cx, b.minY + 0.56, cz] });
@@ -616,7 +605,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
       props.addBox(0.28, stripH, sz + 0.08, echoGlow, { pos: [cx, cy + 0.25, cz], emissive: 0.95 });
       props.addBox(sx + 0.08, stripH, 0.28, echoGlow, { pos: [cx, cy + 0.25, cz], emissive: 0.95 });
     } else if (b.kind === 'bunker') {
-      props.addBoxBounds(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, bunkerCol);
+      props.addBoxBoundsWithFootAo(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, bunkerCol, 0.65, 0.70);
       props.addBox(sx + 0.12, 0.22, sz + 0.12, trimGold, { pos: [cx, b.maxY - 0.11, cz] });
       if (sx >= sz) {
         props.addBox(Math.max(0.4, sx - 0.4), 0.12, sz + 0.08, echoGlow, { pos: [cx, cy, cz], emissive: 0.9 });
@@ -627,7 +616,7 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
       props.addBoxBounds(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, pillarTrim);
       props.addBox(sx + 0.08, 0.16, sz + 0.08, trimGold, { pos: [cx, b.maxY - 0.06, cz] });
     } else if (b.kind === 'obelisk') {
-      props.addBoxBounds(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, pillarCol);
+      props.addBoxBoundsWithFootAo(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, pillarCol, 0.65, 0.70);
       props.addBox(sx + 0.34, 0.65, sz + 0.34, trimGold, { pos: [cx, b.minY + 0.32, cz] });
       props.addBox(sx * 0.62, 1.4, sz * 0.62, echoGlow, { pos: [cx, b.maxY + 0.65, cz], emissive: 1.0 });
       props.addHoop(1.9, 0.09, 16, 'xz', trimGold, { pos: [cx, b.maxY + 0.75, cz], emissive: 1.0 });

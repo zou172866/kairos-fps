@@ -20,6 +20,7 @@ const WEAVER_SLATE: Vec3 = [0.2, 0.18, 0.34];
 const WEAVER_MAGENTA: Vec3 = [0.78, 0.38, 1.0];
 const ARCHON_OBSIDIAN: Vec3 = [0.16, 0.11, 0.18];
 const ARCHON_CRIMSON: Vec3 = [0.96, 0.2, 0.22];
+const THREAT_CORAL: Vec3 = [1.0, 0.23, 0.36];
 const MOXXI_MAGENTA: Vec3 = [0.84, 0.18, 0.46];
 
 /**
@@ -37,25 +38,27 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addBox(0.28, 0.2, 0.32, DARK_STEEL, { pos: [-0.2, 0.1, 0.04] });
     mb.addBox(0.28, 0.2, 0.32, DARK_STEEL, { pos: [0.2, 0.1, 0.04] });
 
-    // Waist & rugged psycho torso
+    // Waist & rugged psycho torso + bold #FF3B5C threat chest chevron
     mb.addBox(0.68, 0.72, 0.38, PSYCHO_TAN, { pos: [0, 1.04, 0] });
-    mb.addBox(0.72, 0.16, 0.42, FLESH_RED, { pos: [0, 0.74, 0] });
+    mb.addBox(0.72, 0.16, 0.42, THREAT_CORAL, { pos: [0, 0.74, 0], emissive: 0.88 });
     mb.addBox(0.18, 0.68, 0.42, DARK_STEEL, { pos: [-0.14, 1.06, 0], rot: [0, 0, -0.35] });
+    mb.addBox(0.46, 0.24, 0.43, THREAT_CORAL, { pos: [0, 1.12, 0.01], emissive: 0.95 });
 
-    // Asymmetric spiked shoulder pauldron + arms + cleaver/rifle
+    // Asymmetric spiked shoulder pauldron + threat beacon + arms + cleaver/rifle
     mb.addBox(0.32, 0.32, 0.38, FLESH_RED, { pos: [-0.52, 1.3, 0], rot: [0, 0, 0.24] });
+    mb.addBox(0.36, 0.14, 0.42, THREAT_CORAL, { pos: [-0.52, 1.44, 0], rot: [0, 0, 0.24], emissive: 0.95 });
     mb.addBox(0.24, 0.56, 0.24, PSYCHO_TAN, { pos: [-0.52, 0.96, 0.12], rot: [-0.35, 0, 0] });
     mb.addBox(0.24, 0.56, 0.24, PSYCHO_TAN, { pos: [0.52, 0.98, 0.2], rot: [-0.7, 0, 0] });
     // Raider scrap SMG pointing +Z
     mb.addBox(0.16, 0.18, 0.72, DARK_STEEL, { pos: [0.46, 1.05, 0.54] });
-    mb.addBox(0.12, 0.06, 0.24, CRIT_HOT, { pos: [0.46, 1.12, 0.74], emissive: 0.9 });
+    mb.addBox(0.12, 0.06, 0.24, THREAT_CORAL, { pos: [0.46, 1.12, 0.74], emissive: 0.95 });
 
     // HEAD CRIT WEAKPOINT centered at spec.headOffsetY (1.66)
     mb.addCylinder(0.12, 0.14, 0.18, 8, 'y', DARK_STEEL, { pos: [0, 1.44, 0] });
     mb.addBox(0.42, 0.42, 0.4, [0.92, 0.88, 0.82], { pos: [0, spec.headOffsetY, 0] });
-    // Glowing Psycho goggles on +Z face
+    // Glowing Psycho goggles + threat coral mask accent on +Z face
     mb.addBox(0.34, 0.14, 0.08, CRIT_GOLD, { pos: [0, spec.headOffsetY + 0.03, 0.2], emissive: 1.0 });
-    mb.addBox(0.16, 0.1, 0.08, FLESH_RED, { pos: [0, spec.headOffsetY - 0.1, 0.2], emissive: 0.8 });
+    mb.addBox(0.24, 0.12, 0.09, THREAT_CORAL, { pos: [0, spec.headOffsetY - 0.1, 0.2], emissive: 0.95 });
     return mb.build();
   }
 
@@ -66,14 +69,18 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addBox(0.28, 0.34, 0.32, ORDER_WHITE, { pos: [-0.21, 0.22, 0.03] });
     mb.addBox(0.28, 0.34, 0.32, ORDER_WHITE, { pos: [0.21, 0.22, 0.03] });
 
-    // Order white/slate armored torso + glowing chest core
+    // Order white/slate armored torso + glowing chest core + flanking #FF3B5C threat strips
     mb.addBox(0.76, 0.78, 0.44, ORDER_WHITE, { pos: [0, 1.12, 0] });
     mb.addBox(0.56, 0.44, 0.48, ORDER_SLATE, { pos: [0, 1.14, 0.02] });
     mb.addBox(0.24, 0.18, 0.5, SHIELD_CYAN, { pos: [0, 1.2, 0.03], emissive: 0.95 });
+    mb.addBox(0.14, 0.36, 0.5, THREAT_CORAL, { pos: [-0.26, 1.12, 0.02], emissive: 0.95 });
+    mb.addBox(0.14, 0.36, 0.5, THREAT_CORAL, { pos: [0.26, 1.12, 0.02], emissive: 0.95 });
 
-    // Angular floating Order shoulder pauldrons & rifle
+    // Angular floating Order shoulder pauldrons with #FF3B5C threat beacons & rifle
     mb.addBox(0.32, 0.34, 0.42, ORDER_WHITE, { pos: [-0.56, 1.38, 0], rot: [0, 0, 0.2] });
     mb.addBox(0.32, 0.34, 0.42, ORDER_WHITE, { pos: [0.56, 1.38, 0], rot: [0, 0, -0.2] });
+    mb.addBox(0.36, 0.12, 0.46, THREAT_CORAL, { pos: [-0.58, 1.52, 0], rot: [0, 0, 0.2], emissive: 0.95 });
+    mb.addBox(0.36, 0.12, 0.46, THREAT_CORAL, { pos: [0.58, 1.52, 0], rot: [0, 0, -0.2], emissive: 0.95 });
     mb.addBox(0.22, 0.56, 0.22, ORDER_SLATE, { pos: [-0.54, 1.0, 0.16], rot: [-0.45, 0, 0] });
     mb.addBox(0.22, 0.56, 0.22, ORDER_SLATE, { pos: [0.54, 1.02, 0.24], rot: [-0.75, 0, 0] });
     mb.addBox(0.14, 0.18, 0.88, ORDER_WHITE, { pos: [0.44, 1.12, 0.62] });
@@ -83,6 +90,7 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addCylinder(0.12, 0.14, 0.18, 8, 'y', DARK_STEEL, { pos: [0, 1.54, 0] });
     mb.addBox(0.42, 0.44, 0.44, ORDER_WHITE, { pos: [0, spec.headOffsetY, 0] });
     mb.addBox(0.36, 0.15, 0.08, SHIELD_CYAN, { pos: [0, spec.headOffsetY + 0.02, 0.22], emissive: 1.0 });
+    mb.addBox(0.44, 0.08, 0.46, THREAT_CORAL, { pos: [0, spec.headOffsetY + 0.18, 0], emissive: 0.95 });
     mb.addBox(0.1, 0.2, 0.36, ORDER_SLATE, { pos: [0, spec.headOffsetY + 0.22, -0.02] });
 
     if (hasShieldRing) {
@@ -98,14 +106,17 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addBox(0.48, 0.48, 0.54, ARMOR_YELLOW, { pos: [-0.4, 0.34, 0.06] });
     mb.addBox(0.48, 0.48, 0.54, ARMOR_YELLOW, { pos: [0.4, 0.34, 0.06] });
 
-    // Chunky armored chassis
+    // Chunky armored yellow chassis + bold #FF3B5C threat core panel
     mb.addBox(1.22, 1.1, 0.86, ARMOR_YELLOW, { pos: [0, 1.48, 0] });
     mb.addBox(1.28, 0.24, 0.9, DARK_STEEL, { pos: [0, 1.02, 0] });
     mb.addBox(0.96, 0.4, 0.92, GUNMETAL, { pos: [0, 1.55, 0] });
+    mb.addBox(0.68, 0.24, 0.96, THREAT_CORAL, { pos: [0, 1.55, 0], emissive: 0.96 });
 
-    // Oversized yellow industrial shoulder blocks + twin arm cannons
+    // Oversized yellow industrial shoulder blocks + #FF3B5C shoulder threat beacons + twin arm cannons
     mb.addBox(0.46, 0.58, 0.66, ARMOR_YELLOW, { pos: [-0.84, 1.82, 0] });
     mb.addBox(0.46, 0.58, 0.66, ARMOR_YELLOW, { pos: [0.84, 1.82, 0] });
+    mb.addBox(0.5, 0.16, 0.7, THREAT_CORAL, { pos: [-0.84, 2.06, 0], emissive: 0.95 });
+    mb.addBox(0.5, 0.16, 0.7, THREAT_CORAL, { pos: [0.84, 2.06, 0], emissive: 0.95 });
     mb.addBox(0.32, 0.32, 0.95, DARK_STEEL, { pos: [-0.88, 1.38, 0.46] });
     mb.addBox(0.32, 0.32, 0.95, DARK_STEEL, { pos: [0.88, 1.38, 0.46] });
     mb.addCylinder(0.11, 0.11, 0.46, 8, 'z', ARMOR_AMBER, { pos: [-0.88, 1.38, 1.0], emissive: 0.9 });
@@ -114,24 +125,26 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     // CRIT EYE-POD HEAD centered at spec.headOffsetY (2.12)
     mb.addBox(0.58, 0.54, 0.58, DARK_STEEL, { pos: [0, spec.headOffsetY, 0.08] });
     mb.addBox(0.62, 0.14, 0.62, ARMOR_YELLOW, { pos: [0, spec.headOffsetY + 0.24, 0.08] });
-    mb.addOctahedron(0.22, CRIT_HOT, { pos: [0, spec.headOffsetY, 0.36], emissive: 1.0 });
+    mb.addOctahedron(0.24, THREAT_CORAL, { pos: [0, spec.headOffsetY, 0.36], emissive: 1.0 });
     return mb.build();
   }
 
   if (kind === 'drone') {
     // Flying Kamikaze Drone centered at spec.headOffsetY (0.48)
     const cy = spec.headOffsetY;
-    // Glowing volatile crit core sphere/octahedron
+    // Glowing volatile crit core sphere/octahedron + #FF3B5C threat collar
     mb.addOctahedron(0.36, DRONE_PURPLE, { pos: [0, cy, 0], emissive: 1.0 });
     mb.addOctahedron(0.2, CRIT_GOLD, { pos: [0, cy, 0.26], emissive: 1.0 });
-    // Armored equatorial chassis ring + 2 side thruster nacelles + twin rotor hoops
+    // Armored equatorial chassis ring + #FF3B5C threat halo + 2 side thruster nacelles + twin rotor hoops
     mb.addHoop(0.52, 0.055, 12, 'xz', DARK_STEEL, { pos: [0, cy, 0] });
+    mb.addHoop(0.56, 0.044, 12, 'xz', THREAT_CORAL, { pos: [0, cy + 0.06, 0], emissive: 1.0 });
     mb.addBox(1.18, 0.14, 0.22, GUNMETAL, { pos: [0, cy, 0] });
+    mb.addBox(0.26, 0.2, 0.24, THREAT_CORAL, { pos: [0, cy + 0.14, -0.28], emissive: 0.95 });
     mb.addHoop(0.28, 0.032, 10, 'xz', SHIELD_CYAN, { pos: [-0.62, cy + 0.12, 0], emissive: 0.95 });
     mb.addHoop(0.28, 0.032, 10, 'xz', SHIELD_CYAN, { pos: [0.62, cy + 0.12, 0], emissive: 0.95 });
-    // Forward spike prongs (+Z)
-    mb.addBox(0.08, 0.08, 0.44, CRIT_HOT, { pos: [-0.22, cy - 0.1, 0.36], emissive: 0.85 });
-    mb.addBox(0.08, 0.08, 0.44, CRIT_HOT, { pos: [0.22, cy - 0.1, 0.36], emissive: 0.85 });
+    // Forward #FF3B5C spike prongs (+Z)
+    mb.addBox(0.1, 0.1, 0.48, THREAT_CORAL, { pos: [-0.22, cy - 0.1, 0.36], emissive: 1.0 });
+    mb.addBox(0.1, 0.1, 0.48, THREAT_CORAL, { pos: [0.22, cy - 0.1, 0.36], emissive: 1.0 });
     return mb.build();
   }
 
@@ -182,20 +195,23 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addBox(0.24, 0.3, 0.28, STALKER_CLOAK, { pos: [-0.19, 0.24, 0.03] });
     mb.addBox(0.24, 0.3, 0.28, STALKER_CLOAK, { pos: [0.19, 0.24, 0.03] });
 
-    // Slim armored sniper torso + trailing cyber cloak cape
+    // Slim armored sniper torso + trailing cyber cloak cape + bold #FF3B5C threat panels
     mb.addBox(0.64, 0.74, 0.36, STALKER_CLOAK, { pos: [0, 1.12, 0] });
     mb.addBox(0.46, 0.44, 0.4, DARK_STEEL, { pos: [0, 1.16, 0.02] });
-    mb.addBox(0.16, 0.42, 0.42, STALKER_CRIMSON, { pos: [0, 1.16, 0.03], emissive: 0.95 });
-    // Swept tactical cloak behind (-Z)
+    mb.addBox(0.24, 0.46, 0.44, THREAT_CORAL, { pos: [0, 1.16, 0.03], emissive: 1.0 });
+    // Swept tactical cloak behind (-Z) with #FF3B5C hem stripe
     mb.addBox(0.6, 0.92, 0.14, STALKER_CLOAK, { pos: [0, 0.9, -0.26], rot: [0.18, 0, 0] });
+    mb.addBox(0.64, 0.16, 0.16, THREAT_CORAL, { pos: [0, 0.56, -0.32], rot: [0.18, 0, 0], emissive: 0.95 });
     mb.addBox(0.28, 0.28, 0.34, DARK_STEEL, { pos: [-0.46, 1.38, 0], rot: [0, 0, 0.22] });
     mb.addBox(0.28, 0.28, 0.34, DARK_STEEL, { pos: [0.46, 1.38, 0], rot: [0, 0, -0.22] });
+    mb.addBox(0.32, 0.12, 0.38, THREAT_CORAL, { pos: [-0.47, 1.5, 0], rot: [0, 0, 0.22], emissive: 0.95 });
+    mb.addBox(0.32, 0.12, 0.38, THREAT_CORAL, { pos: [0.47, 1.5, 0], rot: [0, 0, -0.22], emissive: 0.95 });
     mb.addBox(0.18, 0.54, 0.18, STALKER_CLOAK, { pos: [-0.42, 1.06, 0.22], rot: [-0.72, 0, 0] });
     mb.addBox(0.18, 0.54, 0.18, STALKER_CLOAK, { pos: [0.42, 1.06, 0.22], rot: [-0.78, 0, 0] });
 
     // Long glowing crimson cyber rail-sniper rifle pointing +Z
     mb.addBox(0.14, 0.18, 1.48, DARK_STEEL, { pos: [0.3, 1.24, 0.78] });
-    mb.addBox(0.08, 0.08, 1.24, STALKER_CRIMSON, { pos: [0.3, 1.26, 0.92], emissive: 1.0 });
+    mb.addBox(0.08, 0.08, 1.24, THREAT_CORAL, { pos: [0.3, 1.26, 0.92], emissive: 1.0 });
     mb.addCylinder(0.06, 0.06, 0.42, 8, 'z', GUNMETAL, { pos: [0.3, 1.4, 0.56] });
     mb.addOctahedron(0.07, STALKER_CRIMSON, { pos: [0.3, 1.4, 0.79], emissive: 1.0 });
 
@@ -203,8 +219,8 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addCylinder(0.11, 0.13, 0.16, 8, 'y', DARK_STEEL, { pos: [0, 1.54, 0] });
     mb.addBox(0.42, 0.44, 0.44, STALKER_CLOAK, { pos: [0, spec.headOffsetY, 0] });
     mb.addBox(0.46, 0.14, 0.48, DARK_STEEL, { pos: [0, spec.headOffsetY + 0.18, -0.02], rot: [-0.1, 0, 0] });
-    // Glowing crimson sniper visor optic on +Z face
-    mb.addBox(0.34, 0.13, 0.08, STALKER_CRIMSON, { pos: [0, spec.headOffsetY + 0.02, 0.22], emissive: 1.0 });
+    // Glowing #FF3B5C sniper visor optic on +Z face
+    mb.addBox(0.38, 0.15, 0.1, THREAT_CORAL, { pos: [0, spec.headOffsetY + 0.02, 0.22], emissive: 1.0 });
 
     if (hasShieldRing) {
       mb.addHoop(0.76, 0.032, 18, 'xz', STALKER_CRIMSON, { pos: [0, 1.15, 0], emissive: 1.0 });
@@ -218,14 +234,17 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     mb.addCylinder(0.36, 0.14, 0.74, 8, 'y', WEAVER_SLATE, { pos: [0, 0.58, 0] });
     mb.addOctahedron(0.18, WEAVER_MAGENTA, { pos: [0, 0.18, 0], emissive: 1.0 });
 
-    // Occult Order caster torso + glowing rune core
+    // Occult Order caster torso + glowing rune core + #FF3B5C threat chest chevron
     mb.addBox(0.68, 0.78, 0.42, WEAVER_SLATE, { pos: [0, 1.24, 0] });
     mb.addBox(0.48, 0.52, 0.46, DRONE_PURPLE, { pos: [0, 1.26, 0.02] });
-    mb.addOctahedron(0.2, WEAVER_MAGENTA, { pos: [0, 1.28, 0.24], emissive: 1.0 });
+    mb.addBox(0.56, 0.16, 0.48, THREAT_CORAL, { pos: [0, 1.26, 0.03], emissive: 0.95 });
+    mb.addOctahedron(0.2, THREAT_CORAL, { pos: [0, 1.28, 0.25], emissive: 1.0 });
 
-    // High angular occult shoulder mantles + channeling arms + arcane foci
+    // High angular occult shoulder mantles + #FF3B5C threat crests + channeling arms + arcane foci
     mb.addBox(0.34, 0.42, 0.36, WEAVER_SLATE, { pos: [-0.52, 1.54, 0], rot: [0, 0, 0.28] });
     mb.addBox(0.34, 0.42, 0.36, WEAVER_SLATE, { pos: [0.52, 1.54, 0], rot: [0, 0, -0.28] });
+    mb.addBox(0.38, 0.13, 0.4, THREAT_CORAL, { pos: [-0.54, 1.72, 0], rot: [0, 0, 0.28], emissive: 0.95 });
+    mb.addBox(0.38, 0.13, 0.4, THREAT_CORAL, { pos: [0.54, 1.72, 0], rot: [0, 0, -0.28], emissive: 0.95 });
     mb.addBox(0.18, 0.52, 0.18, WEAVER_SLATE, { pos: [-0.52, 1.18, 0.24], rot: [-0.75, 0, 0] });
     mb.addBox(0.18, 0.52, 0.18, WEAVER_SLATE, { pos: [0.52, 1.18, 0.24], rot: [-0.75, 0, 0] });
     mb.addOctahedron(0.14, WEAVER_MAGENTA, { pos: [-0.52, 1.26, 0.54], emissive: 1.0 });
@@ -238,7 +257,8 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     // Hooded occult helm HEAD CRIT WEAKPOINT centered EXACTLY at spec.headOffsetY (1.82)
     mb.addCylinder(0.12, 0.14, 0.16, 8, 'y', DARK_STEEL, { pos: [0, 1.62, 0] });
     mb.addBox(0.44, 0.46, 0.44, WEAVER_SLATE, { pos: [0, spec.headOffsetY, 0] });
-    mb.addBox(0.28, 0.34, 0.1, WEAVER_MAGENTA, { pos: [0, spec.headOffsetY + 0.02, 0.22], emissive: 1.0 });
+    mb.addBox(0.34, 0.14, 0.11, THREAT_CORAL, { pos: [0, spec.headOffsetY + 0.04, 0.22], emissive: 1.0 });
+    mb.addBox(0.24, 0.22, 0.1, WEAVER_MAGENTA, { pos: [0, spec.headOffsetY - 0.06, 0.21], emissive: 1.0 });
     mb.addCylinder(0.04, 0.24, 0.32, 6, 'y', DRONE_PURPLE, { pos: [0, spec.headOffsetY + 0.34, -0.02] });
 
     if (hasShieldRing) {
@@ -251,21 +271,23 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     // STAGE 2 FLYING BOSS: CRIMSON ARCHON // 猩红执政官 (Winged Hovering Colossus)
     // Hovering armored lower thruster chassis (y = 0.55..1.55)
     mb.addCylinder(0.72, 0.26, 1.05, 8, 'y', ARCHON_OBSIDIAN, { pos: [0, 1.05, 0] });
-    mb.addHoop(0.68, 0.065, 16, 'xz', ARCHON_CRIMSON, { pos: [0, 0.62, 0], emissive: 1.0 });
+    mb.addHoop(0.68, 0.065, 16, 'xz', THREAT_CORAL, { pos: [0, 0.62, 0], emissive: 1.0 });
     mb.addOctahedron(0.32, CRIT_GOLD, { pos: [0, 0.42, 0], emissive: 1.0 });
 
-    // Massive regal obsidian-crimson torso + blazing solar chest core
+    // Massive regal obsidian-crimson torso + blazing solar chest core + #FF3B5C threat chevron bar
     mb.addBox(1.72, 1.52, 1.12, ARCHON_OBSIDIAN, { pos: [0, 2.24, 0] });
     mb.addBox(1.42, 1.18, 1.2, ARCHON_CRIMSON, { pos: [0, 2.28, 0.04] });
+    mb.addBox(1.52, 0.24, 1.25, THREAT_CORAL, { pos: [0, 2.74, 0.05], emissive: 1.0 });
     mb.addBox(0.86, 0.86, 1.24, ARCHON_OBSIDIAN, { pos: [0, 2.3, 0.06] });
     mb.addOctahedron(0.42, CRIT_GOLD, { pos: [0, 2.32, 0.56], emissive: 1.0 });
-    mb.addHoop(0.56, 0.045, 14, 'yz', ARCHON_CRIMSON, { pos: [0, 2.32, 0.64], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
+    mb.addHoop(0.56, 0.045, 14, 'yz', THREAT_CORAL, { pos: [0, 2.32, 0.64], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
 
-    // Heavy armored shoulders + twin forward crimson-gold lance cannons
+    // Heavy armored shoulders + #FF3B5C beacons + twin forward crimson-gold lance cannons
     for (const side of [-1, 1] as const) {
       mb.addBox(0.68, 0.78, 0.88, CRIT_GOLD, { pos: [side * 1.18, 2.86, 0], rot: [0, 0, -side * 0.2] });
+      mb.addBox(0.74, 0.18, 0.92, THREAT_CORAL, { pos: [side * 1.22, 3.22, 0], rot: [0, 0, -side * 0.2], emissive: 0.98 });
       mb.addBox(0.42, 1.08, 0.44, ARCHON_OBSIDIAN, { pos: [side * 1.28, 2.02, 0.24], rot: [-0.48, 0, 0] });
-      mb.addCylinder(0.16, 0.18, 1.38, 8, 'z', ARCHON_CRIMSON, {
+      mb.addCylinder(0.16, 0.18, 1.38, 8, 'z', THREAT_CORAL, {
         pos: [side * 1.32, 1.84, 1.06],
         emissive: 1.0,
       });
@@ -280,7 +302,7 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
         rot: [0.12, -side * 0.26, side * 0.38],
         emissive: 0.92,
       });
-      mb.addBox(1.75, 0.24, 0.16, ARCHON_CRIMSON, {
+      mb.addBox(1.75, 0.24, 0.16, THREAT_CORAL, {
         pos: [side * 2.02, 2.46, -0.44],
         rot: [0.1, -side * 0.28, side * 0.18],
         emissive: 1.0,
@@ -294,18 +316,18 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
       // Twin hovering wing-tip thruster pods at +/-2.55m
       mb.addCylinder(0.24, 0.18, 0.86, 8, 'y', ARCHON_OBSIDIAN, { pos: [side * 2.55, 2.66, -0.52] });
       mb.addHoop(0.32, 0.045, 12, 'xz', CRIT_GOLD, { pos: [side * 2.55, 2.24, -0.52], emissive: 1.0 });
-      mb.addOctahedron(0.18, ARCHON_CRIMSON, { pos: [side * 2.55, 2.12, -0.52], emissive: 1.0 });
+      mb.addOctahedron(0.18, THREAT_CORAL, { pos: [side * 2.55, 2.12, -0.52], emissive: 1.0 });
     }
 
     // Radiant crimson solar eclipse halo behind Archon crown
-    mb.addHoop(1.68, 0.075, 22, 'yz', ARCHON_CRIMSON, { pos: [0, 3.35, -0.78], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
+    mb.addHoop(1.68, 0.075, 22, 'yz', THREAT_CORAL, { pos: [0, 3.35, -0.78], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
     mb.addHoop(1.22, 0.055, 18, 'yz', CRIT_GOLD, { pos: [0, 3.35, -0.72], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
 
     // HORNED CRIMSON-GOLD CROWN HEAD CRIT WEAKPOINT centered EXACTLY at spec.headOffsetY (3.45)
     mb.addCylinder(0.24, 0.28, 0.28, 10, 'y', DARK_STEEL, { pos: [0, 3.04, 0] });
     mb.addBox(0.84, 0.86, 0.84, ARCHON_OBSIDIAN, { pos: [0, spec.headOffsetY, 0] });
     mb.addBox(0.72, 0.28, 0.14, CRIT_GOLD, { pos: [0, spec.headOffsetY + 0.04, 0.42], emissive: 1.0 });
-    mb.addBox(0.24, 0.42, 0.12, ARCHON_CRIMSON, { pos: [0, spec.headOffsetY - 0.12, 0.42], emissive: 0.95 });
+    mb.addBox(0.24, 0.42, 0.12, THREAT_CORAL, { pos: [0, spec.headOffsetY - 0.12, 0.42], emissive: 1.0 });
     // Swept twin archon crown horns
     mb.addBox(0.18, 0.72, 0.2, CRIT_GOLD, {
       pos: [-0.44, spec.headOffsetY + 0.62, 0],
@@ -317,7 +339,7 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
       rot: [0, 0, -0.34],
       emissive: 0.95,
     });
-    mb.addOctahedron(0.2, ARCHON_CRIMSON, { pos: [0, spec.headOffsetY + 0.64, 0.08], emissive: 1.0 });
+    mb.addOctahedron(0.2, THREAT_CORAL, { pos: [0, spec.headOffsetY + 0.64, 0.08], emissive: 1.0 });
 
     if (hasShieldRing) {
       mb.addHoop(2.05, 0.065, 24, 'xz', SHIELD_CYAN, { pos: [0, 2.25, 0], emissive: 1.0 });
@@ -332,14 +354,18 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
   mb.addBox(0.7, 0.64, 0.76, ORDER_WHITE, { pos: [-0.62, 0.46, 0.08] });
   mb.addBox(0.7, 0.64, 0.76, ORDER_WHITE, { pos: [0.62, 0.46, 0.08] });
 
-  // Regal Kairos armored torso + glowing temporal chest emblem
+  // Regal Kairos armored torso + glowing temporal chest emblem + flanking #FF3B5C threat chevrons
   mb.addBox(1.78, 1.65, 1.08, ORDER_SLATE, { pos: [0, 2.26, 0] });
   mb.addBox(1.52, 1.24, 1.18, ORDER_WHITE, { pos: [0, 2.34, 0.04] });
   mb.addBox(0.56, 0.62, 1.24, CRIT_GOLD, { pos: [0, 2.38, 0.06], emissive: 1.0 });
+  mb.addBox(0.28, 0.74, 1.23, THREAT_CORAL, { pos: [-0.54, 2.36, 0.05], emissive: 0.96 });
+  mb.addBox(0.28, 0.74, 1.23, THREAT_CORAL, { pos: [0.54, 2.36, 0.05], emissive: 0.96 });
 
-  // Towering shoulder monoliths + golden arms + plasma lances
+  // Towering shoulder monoliths + #FF3B5C threat crown strips + golden arms + plasma lances
   mb.addBox(0.68, 0.92, 0.94, CRIT_GOLD, { pos: [-1.26, 2.94, 0], rot: [0, 0, 0.18] });
   mb.addBox(0.68, 0.92, 0.94, CRIT_GOLD, { pos: [1.26, 2.94, 0], rot: [0, 0, -0.18] });
+  mb.addBox(0.74, 0.2, 0.98, THREAT_CORAL, { pos: [-1.32, 3.36, 0], rot: [0, 0, 0.18], emissive: 0.98 });
+  mb.addBox(0.74, 0.2, 0.98, THREAT_CORAL, { pos: [1.32, 3.36, 0], rot: [0, 0, -0.18], emissive: 0.98 });
   mb.addBox(0.46, 1.24, 0.5, DARK_STEEL, { pos: [-1.3, 2.02, 0.25], rot: [-0.45, 0, 0] });
   mb.addBox(0.46, 1.24, 0.5, DARK_STEEL, { pos: [1.3, 2.02, 0.25], rot: [-0.45, 0, 0] });
   mb.addCylinder(0.18, 0.18, 1.35, 10, 'z', SHIELD_CYAN, { pos: [-1.3, 1.82, 1.08], emissive: 1.0 });
@@ -353,6 +379,7 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
   mb.addCylinder(0.24, 0.28, 0.3, 10, 'y', DARK_STEEL, { pos: [0, 3.24, 0] });
   mb.addBox(0.86, 0.88, 0.84, ORDER_WHITE, { pos: [0, spec.headOffsetY, 0] });
   mb.addBox(0.72, 0.28, 0.14, CRIT_GOLD, { pos: [0, spec.headOffsetY + 0.04, 0.42], emissive: 1.0 });
+  mb.addBox(0.78, 0.14, 0.16, THREAT_CORAL, { pos: [0, spec.headOffsetY + 0.28, 0.42], emissive: 1.0 });
   // Crown horns
   mb.addBox(0.16, 0.52, 0.18, CRIT_GOLD, { pos: [-0.36, spec.headOffsetY + 0.56, 0], rot: [0, 0, 0.22], emissive: 0.9 });
   mb.addBox(0.16, 0.52, 0.18, CRIT_GOLD, { pos: [0.36, spec.headOffsetY + 0.56, 0], rot: [0, 0, -0.22], emissive: 0.9 });
@@ -1112,5 +1139,5 @@ export function buildDesertSpireMesh(): BuiltMesh {
   mb.addBox(1.28, 1.1, 1.28, ARMOR_AMBER, { pos: [-5.6, 14.5, -1.2] });
   mb.addBox(4.2, 0.44, 0.48, pylonIron, { pos: [-4.4, 17.6, -1.2] });
   mb.addOctahedron(0.45, CRIT_GOLD, { pos: [-2.4, 17.95, -1.2], emissive: 1.0 });
-  return mb.build();
+  return mb.build({ creaseMinDot: 0.35 });
 }

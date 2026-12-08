@@ -6,6 +6,7 @@ import {
   RARITY_TABLE,
   SHRINE_META,
 } from '../game/lootGenerator';
+import { sampleSupportHeight } from '../game/physics3d';
 import type {
   ArenaId,
   ElementId,
@@ -73,6 +74,8 @@ import {
   OUTLINE_VERT,
   PARTICLE_FRAG,
   PARTICLE_VERT,
+  SHADOW_FRAG,
+  SHADOW_VERT,
   SHIELD_WALL_FRAG,
   SHIELD_WALL_VERT,
   SKY_FRAG,
@@ -96,6 +99,9 @@ interface OutlineUniforms {
   uOutlineMinClamp: WebGLUniformLocation | null;
   uOutlineMaxClamp: WebGLUniformLocation | null;
   uInkColor: WebGLUniformLocation | null;
+  uFogColor: WebGLUniformLocation | null;
+  uFogParams: WebGLUniformLocation | null;
+  uFogScale: WebGLUniformLocation | null;
 }
 
 interface CelUniforms {
@@ -109,6 +115,14 @@ interface CelUniforms {
   uFlashAmount: WebGLUniformLocation | null;
   uPulseTime: WebGLUniformLocation | null;
   uLightMode: WebGLUniformLocation | null;
+  uFogColor: WebGLUniformLocation | null;
+  uFogParams: WebGLUniformLocation | null;
+  uFogScale: WebGLUniformLocation | null;
+  uEmissiveCtrl: WebGLUniformLocation | null;
+  uViewmodel: WebGLUniformLocation | null;
+  uCamUp: WebGLUniformLocation | null;
+  uIsFloor: WebGLUniformLocation | null;
+  uHatchOffset: WebGLUniformLocation | null;
 }
 
 interface CreaseUniforms {
@@ -116,6 +130,16 @@ interface CreaseUniforms {
   uViewProj: WebGLUniformLocation | null;
   uDepthBias: WebGLUniformLocation | null;
   uInkColor: WebGLUniformLocation | null;
+  uAlpha: WebGLUniformLocation | null;
+  uFogColor: WebGLUniformLocation | null;
+  uFogParams: WebGLUniformLocation | null;
+  uFogScale: WebGLUniformLocation | null;
+}
+
+interface ShadowUniforms {
+  uModel: WebGLUniformLocation | null;
+  uViewProj: WebGLUniformLocation | null;
+  uColor: WebGLUniformLocation | null;
   uAlpha: WebGLUniformLocation | null;
 }
 
@@ -257,6 +281,7 @@ export class FpsWebGLRenderer {
   private beamProg: WebGLProgram;
   private shieldWallProg: WebGLProgram;
   private particleProg: WebGLProgram;
+  private shadowProg: WebGLProgram;
 
   private skyU: SkyUniforms;
   private outlineU: OutlineUniforms;
@@ -265,6 +290,7 @@ export class FpsWebGLRenderer {
   private beamU: BeamUniforms;
   private shieldWallU: ShieldWallUniforms;
   private particleU: ParticleUniforms;
+  private shadowU: ShadowUniforms;
 
   // Static & shared GPU caches
   private skyVao: WebGLVertexArrayObject;
@@ -336,6 +362,8 @@ export class FpsWebGLRenderer {
   private particleBuf: WebGLBuffer;
   private lineVao: WebGLVertexArrayObject;
   private lineBuf: WebGLBuffer;
+  private shadowVao: WebGLVertexArrayObject;
+  private shadowBuf: WebGLBuffer;
   private lineCursor = 0;
   private particleStaging = new Float32Array(MAX_PARTICLES * 8);
   private ringVerts = new Float32Array((RING_SEGS + 1) * 3);
@@ -366,6 +394,13 @@ export class FpsWebGLRenderer {
   private batchMatPool: Mat4[] = [];
   private batchItemsPool: Array<{ model: Mat4; flashAmt: number; rimRgb?: Vec3 }> = [];
 
+  // V12.0 Per-frame reusable atmosphere & shader state (zero per-frame heap allocations)
+  private frameFogColor: Vec3 = [0.16, 0.19, 0.24];
+  private frameFogParams: Vec3 = [18, 95, 0.55];
+  private frameCamUp: Vec3 = [0, 1, 0];
+  private frameHatchOffsetX = 0;
+  private frameHatchOffsetY = 0;
+
   public lastViewProj: Mat4 = mat4Identity();
 
   constructor(canvas: HTMLCanvasElement, opts?: { antialias?: boolean }) {
@@ -390,6 +425,7 @@ export class FpsWebGLRenderer {
     this.beamProg = createProgram(gl, BEAM_VERT, BEAM_FRAG);
     this.shieldWallProg = createProgram(gl, SHIELD_WALL_VERT, SHIELD_WALL_FRAG);
     this.particleProg = createProgram(gl, PARTICLE_VERT, PARTICLE_FRAG);
+    this.shadowProg = createProgram(gl, SHADOW_VERT, SHADOW_FRAG);
 
     this.skyU = {
       uCamForward: gl.getUniformLocation(this.skyProg, 'uCamForward'),
@@ -411,6 +447,9 @@ export class FpsWebGLRenderer {
       uOutlineMinClamp: gl.getUniformLocation(this.outlineProg, 'uOutlineMinClamp'),
       uOutlineMaxClamp: gl.getUniformLocation(this.outlineProg, 'uOutlineMaxClamp'),
       uInkColor: gl.getUniformLocation(this.outlineProg, 'uInkColor'),
+      uFogColor: gl.getUniformLocation(this.outlineProg, 'uFogColor'),
+      uFogParams: gl.getUniformLocation(this.outlineProg, 'uFogParams'),
+      uFogScale: gl.getUniformLocation(this.outlineProg, 'uFogScale'),
     };
     this.celU = {
       uModel: gl.getUniformLocation(this.celProg, 'uModel'),
@@ -423,6 +462,14 @@ export class FpsWebGLRenderer {
       uFlashAmount: gl.getUniformLocation(this.celProg, 'uFlashAmount'),
       uPulseTime: gl.getUniformLocation(this.celProg, 'uPulseTime'),
       uLightMode: gl.getUniformLocation(this.celProg, 'uLightMode'),
+      uFogColor: gl.getUniformLocation(this.celProg, 'uFogColor'),
+      uFogParams: gl.getUniformLocation(this.celProg, 'uFogParams'),
+      uFogScale: gl.getUniformLocation(this.celProg, 'uFogScale'),
+      uEmissiveCtrl: gl.getUniformLocation(this.celProg, 'uEmissiveCtrl'),
+      uViewmodel: gl.getUniformLocation(this.celProg, 'uViewmodel'),
+      uCamUp: gl.getUniformLocation(this.celProg, 'uCamUp'),
+      uIsFloor: gl.getUniformLocation(this.celProg, 'uIsFloor'),
+      uHatchOffset: gl.getUniformLocation(this.celProg, 'uHatchOffset'),
     };
     this.creaseU = {
       uModel: gl.getUniformLocation(this.creaseProg, 'uModel'),
@@ -430,6 +477,9 @@ export class FpsWebGLRenderer {
       uDepthBias: gl.getUniformLocation(this.creaseProg, 'uDepthBias'),
       uInkColor: gl.getUniformLocation(this.creaseProg, 'uInkColor'),
       uAlpha: gl.getUniformLocation(this.creaseProg, 'uAlpha'),
+      uFogColor: gl.getUniformLocation(this.creaseProg, 'uFogColor'),
+      uFogParams: gl.getUniformLocation(this.creaseProg, 'uFogParams'),
+      uFogScale: gl.getUniformLocation(this.creaseProg, 'uFogScale'),
     };
     this.beamU = {
       uModel: gl.getUniformLocation(this.beamProg, 'uModel'),
@@ -449,6 +499,12 @@ export class FpsWebGLRenderer {
     this.particleU = {
       uViewProj: gl.getUniformLocation(this.particleProg, 'uViewProj'),
       uDpr: gl.getUniformLocation(this.particleProg, 'uDpr'),
+    };
+    this.shadowU = {
+      uModel: gl.getUniformLocation(this.shadowProg, 'uModel'),
+      uViewProj: gl.getUniformLocation(this.shadowProg, 'uViewProj'),
+      uColor: gl.getUniformLocation(this.shadowProg, 'uColor'),
+      uAlpha: gl.getUniformLocation(this.shadowProg, 'uAlpha'),
     };
 
     const sVao = gl.createVertexArray();
@@ -521,6 +577,22 @@ export class FpsWebGLRenderer {
     gl.bufferData(gl.ARRAY_BUFFER, STREAM_LINE_MAX_VERTS * 3 * 4, gl.STREAM_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+
+    // V12.0 Static Unit Ground Contact Shadow Quad VAO ([-1, 1]^2 in local XZ)
+    const shVao = gl.createVertexArray();
+    const shBuf = gl.createBuffer();
+    if (!shVao || !shBuf) throw new Error('Shadow quad buffer creation failed');
+    this.shadowVao = shVao;
+    this.shadowBuf = shBuf;
+    const shadowVerts = new Float32Array([
+      -1, -1,  1, -1,  1,  1,
+      -1, -1,  1,  1, -1,  1,
+    ]);
+    gl.bindVertexArray(this.shadowVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.shadowBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, shadowVerts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
 
     gl.bindVertexArray(null);
 
@@ -811,11 +883,17 @@ export class FpsWebGLRenderer {
       creaseAlpha: number;
       lightMode: number;
       elapsed: number;
+      fogScale: number;
+      envEmissive?: boolean;
     },
     count = items.length
   ): void {
     if (count === 0) return;
     const gl = this.gl;
+    const fc = this.frameFogColor;
+    const fp = this.frameFogParams;
+    const emScale = shared.envEmissive ? 0.68 : 1.0;
+    const emPulse = shared.envEmissive ? 0.03 : 0.12;
 
     if (shared.outline) {
       gl.useProgram(this.outlineProg);
@@ -827,6 +905,9 @@ export class FpsWebGLRenderer {
       gl.uniform1f(this.outlineU.uOutlineMinClamp, shared.outlineMinClamp);
       gl.uniform1f(this.outlineU.uOutlineMaxClamp, shared.outlineMaxClamp);
       gl.uniform3fv(this.outlineU.uInkColor, shared.inkRgb);
+      gl.uniform3f(this.outlineU.uFogColor, fc[0], fc[1], fc[2]);
+      gl.uniform3f(this.outlineU.uFogParams, fp[0], fp[1], fp[2]);
+      gl.uniform1f(this.outlineU.uFogScale, shared.fogScale);
       gl.bindVertexArray(gpu.vao);
       for (let i = 0; i < count; i++) {
         gl.uniformMatrix4fv(this.outlineU.uModel, false, items[i].model);
@@ -845,6 +926,14 @@ export class FpsWebGLRenderer {
     gl.uniform1f(this.celU.uLineworkStrength, shared.lineStrength);
     gl.uniform1f(this.celU.uPulseTime, shared.elapsed);
     gl.uniform1f(this.celU.uLightMode, shared.lightMode);
+    gl.uniform3f(this.celU.uFogColor, fc[0], fc[1], fc[2]);
+    gl.uniform3f(this.celU.uFogParams, fp[0], fp[1], fp[2]);
+    gl.uniform1f(this.celU.uFogScale, shared.fogScale);
+    gl.uniform2f(this.celU.uEmissiveCtrl, emScale, emPulse);
+    gl.uniform1f(this.celU.uViewmodel, 0.0);
+    gl.uniform3f(this.celU.uCamUp, this.frameCamUp[0], this.frameCamUp[1], this.frameCamUp[2]);
+    gl.uniform1f(this.celU.uIsFloor, 0.0);
+    gl.uniform2f(this.celU.uHatchOffset, this.frameHatchOffsetX, this.frameHatchOffsetY);
     gl.bindVertexArray(gpu.vao);
     for (let i = 0; i < count; i++) {
       const it = items[i];
@@ -865,6 +954,9 @@ export class FpsWebGLRenderer {
       gl.uniform1f(this.creaseU.uDepthBias, shared.depthBias);
       gl.uniform3fv(this.creaseU.uInkColor, shared.inkRgb);
       gl.uniform1f(this.creaseU.uAlpha, shared.creaseAlpha);
+      gl.uniform3f(this.creaseU.uFogColor, fc[0], fc[1], fc[2]);
+      gl.uniform3f(this.creaseU.uFogParams, fp[0], fp[1], fp[2]);
+      gl.uniform1f(this.creaseU.uFogScale, shared.fogScale);
       gl.bindVertexArray(gpu.creaseVao);
       for (let i = 0; i < count; i++) {
         gl.uniformMatrix4fv(this.creaseU.uModel, false, items[i].model);
@@ -895,8 +987,18 @@ export class FpsWebGLRenderer {
     creaseAlpha: number;
     lightMode: number;
     elapsed: number;
+    fogScale: number;
+    envEmissive?: boolean;
+    isViewmodel?: boolean;
+    isFloor?: boolean;
   }): void {
     const gl = this.gl;
+    const fc = this.frameFogColor;
+    const fp = this.frameFogParams;
+    const isVm = Boolean(opts.isViewmodel);
+    const fogScale = isVm ? 0.0 : opts.fogScale;
+    const emScale = opts.envEmissive ? 0.68 : 1.0;
+    const emPulse = opts.envEmissive ? 0.03 : 0.12;
 
     // Pass 1: Smooth-Normal Inverted-Hull Silhouette Ink Outline
     if (opts.outline) {
@@ -910,11 +1012,14 @@ export class FpsWebGLRenderer {
       gl.uniform1f(this.outlineU.uOutlineMinClamp, opts.outlineMinClamp);
       gl.uniform1f(this.outlineU.uOutlineMaxClamp, opts.outlineMaxClamp);
       gl.uniform3fv(this.outlineU.uInkColor, opts.inkRgb);
+      gl.uniform3f(this.outlineU.uFogColor, fc[0], fc[1], fc[2]);
+      gl.uniform3f(this.outlineU.uFogParams, fp[0], fp[1], fp[2]);
+      gl.uniform1f(this.outlineU.uFogScale, fogScale);
       gl.bindVertexArray(opts.gpu.vao);
       gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
     }
 
-    // Pass 2: 3-Band Cel Shading + Screen-Space -45deg Cross-Hatching + Ben-Day + Fresnel Rim
+    // Pass 2: 3-Band Cel Shading + Procedural Floor Grid + Camera-Stabilized Hatching + Fresnel Rim + Fog
     gl.useProgram(this.celProg);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
@@ -928,6 +1033,19 @@ export class FpsWebGLRenderer {
     gl.uniform1f(this.celU.uFlashAmount, opts.flashAmt);
     gl.uniform1f(this.celU.uPulseTime, opts.elapsed);
     gl.uniform1f(this.celU.uLightMode, opts.lightMode);
+    gl.uniform3f(this.celU.uFogColor, fc[0], fc[1], fc[2]);
+    gl.uniform3f(this.celU.uFogParams, fp[0], fp[1], fp[2]);
+    gl.uniform1f(this.celU.uFogScale, fogScale);
+    gl.uniform2f(this.celU.uEmissiveCtrl, emScale, emPulse);
+    gl.uniform1f(this.celU.uViewmodel, isVm ? 1.0 : 0.0);
+    if (isVm) {
+      gl.uniform3f(this.celU.uCamUp, 0.0, 1.0, 0.0);
+      gl.uniform2f(this.celU.uHatchOffset, 0.0, 0.0);
+    } else {
+      gl.uniform3f(this.celU.uCamUp, this.frameCamUp[0], this.frameCamUp[1], this.frameCamUp[2]);
+      gl.uniform2f(this.celU.uHatchOffset, this.frameHatchOffsetX, this.frameHatchOffsetY);
+    }
+    gl.uniform1f(this.celU.uIsFloor, opts.isFloor ? 1.0 : 0.0);
     gl.bindVertexArray(opts.gpu.vao);
     gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
 
@@ -942,6 +1060,9 @@ export class FpsWebGLRenderer {
       gl.uniform1f(this.creaseU.uDepthBias, opts.depthBias);
       gl.uniform3fv(this.creaseU.uInkColor, opts.inkRgb);
       gl.uniform1f(this.creaseU.uAlpha, opts.creaseAlpha);
+      gl.uniform3f(this.creaseU.uFogColor, fc[0], fc[1], fc[2]);
+      gl.uniform3f(this.creaseU.uFogParams, fp[0], fp[1], fp[2]);
+      gl.uniform1f(this.creaseU.uFogScale, fogScale);
       gl.bindVertexArray(opts.gpu.creaseVao);
       gl.drawArrays(gl.LINES, 0, opts.gpu.creaseVertexCount);
       gl.disable(gl.BLEND);
@@ -949,6 +1070,79 @@ export class FpsWebGLRenderer {
 
     gl.bindVertexArray(null);
     gl.disable(gl.CULL_FACE);
+  }
+
+  /** V12.0 Zero-GC Ground Contact Blob Shadow Pass (enemies + intact crates) */
+  private renderContactShadows(state: RenderFrameState, viewProj: Mat4, inkRgb: Vec3): void {
+    const gl = this.gl;
+    let shadowBound = false;
+
+    for (let i = 0; i < state.enemies.length; i++) {
+      const e = state.enemies[i];
+      if (e.dead) continue;
+      const groundY = sampleSupportHeight(e.x, e.z, e.y + 0.15, 0.25, state.arenaId);
+      if (groundY <= -12) continue;
+      const hAbove = Math.max(0, e.y - groundY);
+      if (hAbove > 5.5) continue;
+      const hFrac = hAbove / 5.5;
+      const alpha = 0.42 * (1 - hFrac) * (1 - hFrac * 0.35);
+      if (alpha <= 0.01) continue;
+      const r = e.bodyRadius * (e.eliteAffix ? 1.24 : 1.12) * (1 - hFrac * 0.32);
+      if (!shadowBound) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(this.shadowProg);
+        gl.uniformMatrix4fv(this.shadowU.uViewProj, false, viewProj);
+        gl.uniform3f(this.shadowU.uColor, inkRgb[0], inkRgb[1], inkRgb[2]);
+        gl.bindVertexArray(this.shadowVao);
+        shadowBound = true;
+      }
+      mat4SetTRSUniformInto(this.mWork, e.x, groundY + 0.028, e.z, 0, 0, 0, r);
+      gl.uniformMatrix4fv(this.shadowU.uModel, false, this.mWork);
+      gl.uniform1f(this.shadowU.uAlpha, alpha);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    for (let i = 0; i < state.crates.length; i++) {
+      const c = state.crates[i];
+      if (c.hp <= 0) continue;
+      const groundY = sampleSupportHeight(c.x, c.z, c.y + 0.15, 0.25, state.arenaId);
+      if (groundY <= -12) continue;
+      const hAbove = Math.max(0, c.y - groundY);
+      if (hAbove > 5.5) continue;
+      const hFrac = hAbove / 5.5;
+      const alpha = 0.42 * (1 - hFrac);
+      if (alpha <= 0.01) continue;
+      const r = c.halfSize * 1.48 * (1 - hFrac * 0.3);
+      if (!shadowBound) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.LEQUAL);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(this.shadowProg);
+        gl.uniformMatrix4fv(this.shadowU.uViewProj, false, viewProj);
+        gl.uniform3f(this.shadowU.uColor, inkRgb[0], inkRgb[1], inkRgb[2]);
+        gl.bindVertexArray(this.shadowVao);
+        shadowBound = true;
+      }
+      mat4SetTRSUniformInto(this.mWork, c.x, groundY + 0.028, c.z, 0, 0, 0, r);
+      gl.uniformMatrix4fv(this.shadowU.uModel, false, this.mWork);
+      gl.uniform1f(this.shadowU.uAlpha, alpha);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    if (shadowBound) {
+      gl.bindVertexArray(null);
+      gl.depthFunc(gl.LESS);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
   }
 
   public render(state: RenderFrameState): Mat4 {
@@ -1028,6 +1222,69 @@ export class FpsWebGLRenderer {
     mat4Copy(this.lastViewProj, this.mViewProj);
     const viewProj = this.mViewProj;
 
+    // V12.0 Per-arena & per-theme atmospheric fog + camera-stabilized hatching state (zero-GC in-place writes)
+    this.frameCamUp[0] = up[0];
+    this.frameCamUp[1] = up[1];
+    this.frameCamUp[2] = up[2];
+    this.frameHatchOffsetX = camYaw * 240.0;
+    this.frameHatchOffsetY = effPitch * 240.0;
+
+    if (state.arenaId === 'citadel') {
+      this.frameFogParams[0] = 18;
+      this.frameFogParams[1] = 92;
+      this.frameFogParams[2] = 0.56;
+    } else if (state.arenaId === 'sky-islands') {
+      this.frameFogParams[0] = 22;
+      this.frameFogParams[1] = 120;
+      this.frameFogParams[2] = 0.52;
+    } else if (state.arenaId === 'train-heist') {
+      this.frameFogParams[0] = 20;
+      this.frameFogParams[1] = 105;
+      this.frameFogParams[2] = 0.58;
+    } else if (state.arenaId === 'train-foundry') {
+      this.frameFogParams[0] = 20;
+      this.frameFogParams[1] = 100;
+      this.frameFogParams[2] = 0.58;
+    } else if (state.arenaId === 'train-orbital') {
+      this.frameFogParams[0] = 20;
+      this.frameFogParams[1] = 105;
+      this.frameFogParams[2] = 0.54;
+    } else {
+      this.frameFogParams[0] = 18;
+      this.frameFogParams[1] = 95;
+      this.frameFogParams[2] = 0.55;
+    }
+
+    if (state.theme === 'light') {
+      this.frameFogColor[0] = 0.84;
+      this.frameFogColor[1] = 0.88;
+      this.frameFogColor[2] = 0.93;
+    } else if (state.arenaId === 'citadel') {
+      this.frameFogColor[0] = 0.32;
+      this.frameFogColor[1] = 0.11;
+      this.frameFogColor[2] = 0.11;
+    } else if (state.arenaId === 'sky-islands') {
+      this.frameFogColor[0] = 0.15;
+      this.frameFogColor[1] = 0.16;
+      this.frameFogColor[2] = 0.29;
+    } else if (state.arenaId === 'train-heist') {
+      this.frameFogColor[0] = 0.34;
+      this.frameFogColor[1] = 0.20;
+      this.frameFogColor[2] = 0.18;
+    } else if (state.arenaId === 'train-foundry') {
+      this.frameFogColor[0] = 0.28;
+      this.frameFogColor[1] = 0.14;
+      this.frameFogColor[2] = 0.12;
+    } else if (state.arenaId === 'train-orbital') {
+      this.frameFogColor[0] = 0.12;
+      this.frameFogColor[1] = 0.20;
+      this.frameFogColor[2] = 0.28;
+    } else {
+      this.frameFogColor[0] = 0.16;
+      this.frameFogColor[1] = 0.19;
+      this.frameFogColor[2] = 0.24;
+    }
+
     // Ensure clean depth state before opaque world geometry (Early-Z Sky Dome runs after opaque pass!)
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
@@ -1087,6 +1344,9 @@ export class FpsWebGLRenderer {
         creaseAlpha: worldCreaseAlpha * 0.85,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 1.0,
+        envEmissive: true,
+        isFloor: true,
       });
     }
 
@@ -1098,7 +1358,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: arenaPropsOutline,
-        outlineWidth: worldOutlineW * 0.85,
+        outlineWidth: worldOutlineW * 0.8,
         outlineDistFactor: 0.075,
         outlineMinClamp: 0.45,
         outlineMaxClamp: 2.6,
@@ -1109,6 +1369,8 @@ export class FpsWebGLRenderer {
         creaseAlpha: worldCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 1.0,
+        envEmissive: true,
       });
     }
 
@@ -1138,6 +1400,7 @@ export class FpsWebGLRenderer {
           creaseAlpha: propCreaseAlpha,
           lightMode,
           elapsed: state.elapsed,
+          fogScale: 0.35,
         },
         crateCount
       );
@@ -1159,7 +1422,7 @@ export class FpsWebGLRenderer {
           cameraPos: eye,
           inkRgb,
           outline: propOutline,
-          outlineWidth: worldOutlineW * 0.9,
+          outlineWidth: worldOutlineW,
           outlineDistFactor: 0.08,
           outlineMinClamp: 0.45,
           outlineMaxClamp: 2.3,
@@ -1169,6 +1432,7 @@ export class FpsWebGLRenderer {
           creaseAlpha: propCreaseAlpha,
           lightMode,
           elapsed: state.elapsed,
+          fogScale: 0.35,
         },
         jpCount
       );
@@ -1191,7 +1455,7 @@ export class FpsWebGLRenderer {
           cameraPos: eye,
           inkRgb,
           outline: propOutline,
-          outlineWidth: worldOutlineW * 0.95,
+          outlineWidth: worldOutlineW,
           outlineDistFactor: 0.08,
           outlineMinClamp: 0.45,
           outlineMaxClamp: 2.6,
@@ -1201,6 +1465,7 @@ export class FpsWebGLRenderer {
           creaseAlpha: propCreaseAlpha,
           lightMode,
           elapsed: state.elapsed,
+          fogScale: 0.35,
         },
         anchorCount
       );
@@ -1216,7 +1481,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: propOutline,
-        outlineWidth: worldOutlineW * 1.15,
+        outlineWidth: worldOutlineW,
         outlineDistFactor: 0.085,
         outlineMinClamp: 0.5,
         outlineMaxClamp: 3.0,
@@ -1227,6 +1492,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1262,6 +1528,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1288,6 +1555,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1357,7 +1625,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: true,
-        outlineWidth: worldOutlineW * 1.2,
+        outlineWidth: worldOutlineW,
         outlineDistFactor: 0.085,
         outlineMinClamp: 0.5,
         outlineMaxClamp: 3.1,
@@ -1368,6 +1636,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1406,6 +1675,7 @@ export class FpsWebGLRenderer {
           creaseAlpha: 0.5,
           lightMode,
           elapsed: state.elapsed,
+          fogScale: 0.35,
         });
       }
     }
@@ -1437,7 +1707,7 @@ export class FpsWebGLRenderer {
           cameraPos: eye,
           inkRgb,
           outline: propOutline,
-          outlineWidth: worldOutlineW * 1.15,
+          outlineWidth: worldOutlineW * 0.8,
           outlineDistFactor: 0.085,
           outlineMinClamp: 0.5,
           outlineMaxClamp: 3.0,
@@ -1447,6 +1717,8 @@ export class FpsWebGLRenderer {
           creaseAlpha: worldCreaseAlpha * 0.85,
           lightMode,
           elapsed: state.elapsed,
+          fogScale: 1.0,
+          envEmissive: true,
         },
         spireCount
       );
@@ -1463,7 +1735,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: true,
-        outlineWidth: worldOutlineW * 1.2,
+        outlineWidth: worldOutlineW,
         outlineDistFactor: 0.085,
         outlineMinClamp: 0.5,
         outlineMaxClamp: 3.0,
@@ -1474,6 +1746,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1495,7 +1768,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: propOutline,
-        outlineWidth: worldOutlineW * (sh.used ? 0.85 : 1.1),
+        outlineWidth: worldOutlineW,
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
         outlineMaxClamp: 2.7,
@@ -1506,6 +1779,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1539,6 +1813,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1572,6 +1847,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: 0.6,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1608,6 +1884,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1643,6 +1920,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1677,6 +1955,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: 0.5,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1713,6 +1992,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1748,6 +2028,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1773,6 +2054,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1802,6 +2084,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1836,6 +2119,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1861,6 +2145,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1894,6 +2179,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1910,7 +2196,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: propOutline,
-        outlineWidth: worldOutlineW * (isInspected ? 1.25 : 0.9),
+        outlineWidth: worldOutlineW * (isInspected ? 1.18 : 1.0),
         outlineDistFactor: 0.08,
         outlineMinClamp: 0.45,
         outlineMaxClamp: 2.2,
@@ -1921,6 +2207,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: propCreaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -1985,7 +2272,7 @@ export class FpsWebGLRenderer {
       const archonOverdriveFlash =
         e.kind === 'archon' && e.phase2Triggered ? 0.12 + 0.12 * Math.sin(state.elapsed * 12) : 0;
       const elitePulseFlash = eliteMeta ? 0.08 + 0.08 * Math.sin(state.elapsed * 8.5 + e.id) : 0;
-      const bossScale = e.kind === 'boss' || e.kind === 'archon' ? 1.35 : eliteMeta ? 1.16 : 1.0;
+      const enemyOutlineScale = e.kind === 'boss' || e.kind === 'archon' ? 2.0 : eliteMeta ? 1.75 : 1.6;
       this.drawCelObject({
         gpu,
         model,
@@ -1993,7 +2280,7 @@ export class FpsWebGLRenderer {
         cameraPos: eye,
         inkRgb,
         outline: true,
-        outlineWidth: worldOutlineW * bossScale,
+        outlineWidth: worldOutlineW * enemyOutlineScale,
         outlineDistFactor: 0.085,
         outlineMinClamp: 0.5,
         outlineMaxClamp: 3.1,
@@ -2004,6 +2291,7 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -2030,6 +2318,7 @@ export class FpsWebGLRenderer {
         creaseAlpha: 0.5,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.35,
       });
     }
 
@@ -2073,6 +2362,13 @@ export class FpsWebGLRenderer {
     gl.bindVertexArray(null);
     gl.depthFunc(gl.LESS);
     gl.depthMask(true);
+
+    // =========================================================================
+    // PASS 3.6: V12.0 Ground Contact Blob Shadows (enemies + intact supply crates, zero-GC)
+    // =========================================================================
+    if (state.enemies.length > 0 || state.crates.length > 0) {
+      this.renderContactShadows(state, viewProj, inkRgb);
+    }
 
     // =========================================================================
     // PASS 4: Additive World FX (Volumetric Loot Beams, Tracers, Rings, Particles)
@@ -2288,6 +2584,9 @@ export class FpsWebGLRenderer {
     gl.uniformMatrix4fv(this.creaseU.uModel, false, identity);
     gl.uniformMatrix4fv(this.creaseU.uViewProj, false, viewProj);
     gl.uniform1f(this.creaseU.uDepthBias, 0.0);
+    gl.uniform3f(this.creaseU.uFogColor, this.frameFogColor[0], this.frameFogColor[1], this.frameFogColor[2]);
+    gl.uniform3f(this.creaseU.uFogParams, this.frameFogParams[0], this.frameFogParams[1], this.frameFogParams[2]);
+    gl.uniform1f(this.creaseU.uFogScale, 0.0);
     gl.bindVertexArray(this.lineVao);
     this.resetLineStream();
 
@@ -3893,6 +4192,8 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.0,
+        isViewmodel: true,
       });
 
       // V11.5.4 4-Tap Sub-Frame 3D Motion-Smear Afterimage Trail (bridges 60Hz shutter gap for 240Hz-silky spins!)
@@ -3948,6 +4249,9 @@ export class FpsWebGLRenderer {
           gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
           gl.uniform1f(this.creaseU.uDepthBias, -0.0004);
           gl.uniform3fv(this.creaseU.uInkColor, knifeRim);
+          gl.uniform3f(this.creaseU.uFogColor, this.frameFogColor[0], this.frameFogColor[1], this.frameFogColor[2]);
+          gl.uniform3f(this.creaseU.uFogParams, this.frameFogParams[0], this.frameFogParams[1], this.frameFogParams[2]);
+          gl.uniform1f(this.creaseU.uFogScale, 0.0);
           gl.bindVertexArray(knifeGpu.vao);
 
           const tapFracs = [0.28, 0.58, 0.9, 1.24];
@@ -4218,7 +4522,7 @@ export class FpsWebGLRenderer {
 
       const sprintCant = vm.sprintAlpha * (1 - ads);
       const tx =
-        lerp(isSidearm ? 0.245 : 0.28, 0.0, ads) +
+        lerp(isSidearm ? 0.228 : 0.26, 0.0, ads) +
         breathX +
         bobX +
         vm.swayX * swayScale +
@@ -4226,7 +4530,7 @@ export class FpsWebGLRenderer {
         inspTx -
         sprintCant * 0.032;
       const ty =
-        lerp(isSidearm ? -0.195 : -0.22, opticAdsY, ads) +
+        lerp(isSidearm ? -0.178 : -0.2, opticAdsY, ads) +
         breathY -
         bobY +
         vm.swayY * swayScale -
@@ -4309,6 +4613,8 @@ export class FpsWebGLRenderer {
         creaseAlpha,
         lightMode,
         elapsed: state.elapsed,
+        fogScale: 0.0,
+        isViewmodel: true,
       });
 
       // Multi-Petal 3D Star Muzzle Flash at ViewModel barrel tip (compact in ADS, punchy in hip-fire!)
@@ -4330,6 +4636,9 @@ export class FpsWebGLRenderer {
         gl.uniformMatrix4fv(this.creaseU.uModel, false, identity);
         gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
         gl.uniform1f(this.creaseU.uDepthBias, 0.0);
+        gl.uniform3f(this.creaseU.uFogColor, this.frameFogColor[0], this.frameFogColor[1], this.frameFogColor[2]);
+        gl.uniform3f(this.creaseU.uFogParams, this.frameFogParams[0], this.frameFogParams[1], this.frameFogParams[2]);
+        gl.uniform1f(this.creaseU.uFogScale, 0.0);
         gl.bindVertexArray(this.lineVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
 
@@ -4417,6 +4726,8 @@ export class FpsWebGLRenderer {
             creaseAlpha: 0,
             lightMode,
             elapsed: state.elapsed,
+            fogScale: 0.0,
+            isViewmodel: true,
           });
         }
         gl.depthMask(true);
@@ -4479,6 +4790,8 @@ export class FpsWebGLRenderer {
     gl.deleteBuffer(this.particleBuf);
     gl.deleteVertexArray(this.lineVao);
     gl.deleteBuffer(this.lineBuf);
+    gl.deleteVertexArray(this.shadowVao);
+    gl.deleteBuffer(this.shadowBuf);
 
     gl.deleteProgram(this.skyProg);
     gl.deleteProgram(this.outlineProg);
@@ -4487,5 +4800,6 @@ export class FpsWebGLRenderer {
     gl.deleteProgram(this.beamProg);
     gl.deleteProgram(this.shieldWallProg);
     gl.deleteProgram(this.particleProg);
+    gl.deleteProgram(this.shadowProg);
   }
 }

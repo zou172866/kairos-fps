@@ -14,6 +14,7 @@ const GUNMETAL: Vec3 = [0.28, 0.33, 0.42];
 const LIGHT_ALLOY: Vec3 = [0.68, 0.74, 0.82];
 const RUBBER_GRIP: Vec3 = [0.11, 0.13, 0.17];
 const COPPER_COIL: Vec3 = [0.88, 0.56, 0.22];
+const STRUCTURAL_TRIM_NEUTRAL: Vec3 = [0.46, 0.5, 0.58];
 
 function mixColor(a: Vec3, b: Vec3, t: number): Vec3 {
   return [
@@ -27,6 +28,7 @@ function buildSidearmMesh(
   weapon: WeaponItem,
   bodyCol: Vec3,
   trimCol: Vec3,
+  mutedTrim: Vec3,
   elemCol: Vec3,
   rarityCol: Vec3,
   bodyDark: Vec3,
@@ -44,7 +46,7 @@ function buildSidearmMesh(
   // Rear tang & beaver-tail frame cap
   mb.addChamferBeamX(0.32, 0.22, 0.22, 0.04, bodyCol, { pos: [-0.22, 0.055, 0] });
   // Sculpted angled rear hammer / striker spur
-  mb.addBox(0.11, 0.13, 0.075, trimCol, { pos: [-0.39, 0.145, 0], rot: [0, 0, 0.42] });
+  mb.addBox(0.11, 0.13, 0.075, mutedTrim, { pos: [-0.39, 0.145, 0], rot: [0, 0, 0.42] });
   mb.addBox(0.06, 0.045, 0.095, GUNMETAL, { pos: [-0.43, 0.20, 0] });
 
   // 2. SCULPTED ANGLED PISTOL GRIP & TRIGGER GUARD
@@ -54,15 +56,15 @@ function buildSidearmMesh(
     pos: [-0.27, -0.34, 0],
     rot: [0, 0, -0.32],
   });
-  mb.addBox(0.055, 0.22, 0.208, trimCol, { pos: [-0.25, -0.33, 0], rot: [0, 0, -0.32] });
+  mb.addBox(0.055, 0.22, 0.208, mutedTrim, { pos: [-0.25, -0.33, 0], rot: [0, 0, -0.32] });
   // Flared beveled tactical magwell / pommel basepad
-  mb.addBox(0.25, 0.082, 0.21, trimCol, { pos: [-0.35, -0.57, 0], rot: [0, 0, -0.32] });
+  mb.addBox(0.25, 0.082, 0.21, mutedTrim, { pos: [-0.35, -0.57, 0], rot: [0, 0, -0.32] });
   mb.addBox(0.18, 0.035, 0.22, elemCol, { pos: [-0.36, -0.60, 0], rot: [0, 0, -0.32], emissive: 0.92 });
 
   // Crisp enclosed trigger guard loop + curved metallic trigger
   mb.addBox(0.30, 0.038, 0.095, DARK_STEEL, { pos: [-0.02, -0.295, 0] });
   mb.addBox(0.042, 0.165, 0.095, DARK_STEEL, { pos: [0.13, -0.215, 0] });
-  mb.addBox(0.036, 0.115, 0.042, trimCol, { pos: [-0.07, -0.205, 0], rot: [0, 0, 0.24] });
+  mb.addBox(0.036, 0.115, 0.042, mutedTrim, { pos: [-0.07, -0.205, 0], rot: [0, 0, 0.24] });
 
   // 3. MID-FRAME ACTION: Fluted 6-Chamber Revolver Cylinder OR Sleek Beveled Sci-Fi Power Slide
   if (isRevolver) {
@@ -77,13 +79,13 @@ function buildSidearmMesh(
       const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
       const cy = 0.055 + Math.cos(a) * 0.138;
       const cz = Math.sin(a) * 0.138;
-      mb.addCylinder(0.034, 0.034, 0.33, 6, 'x', i % 2 === 0 ? DARK_STEEL : trimCol, {
+      mb.addCylinder(0.034, 0.034, 0.33, 6, 'x', i % 2 === 0 ? DARK_STEEL : mutedTrim, {
         pos: [0.16, cy, cz],
       });
     }
     // Glowing elemental cylinder ring collar & crane latch
     mb.addHoop(0.158, 0.017, 12, 'yz', elemCol, { pos: [0.16, 0.055, 0], emissive: 1.0 });
-    mb.addBox(0.16, 0.055, 0.04, trimCol, { pos: [-0.14, 0.08, -0.125] });
+    mb.addBox(0.16, 0.055, 0.04, mutedTrim, { pos: [-0.14, 0.08, -0.125] });
   } else {
     // Sleek beveled sci-fi hand-cannon upper power slide
     mb.addChamferBeamX(0.96, 0.22, 0.23, 0.05, bodyCol, { pos: [0.16, 0.115, 0] });
@@ -99,7 +101,7 @@ function buildSidearmMesh(
       mb.addHoop(0.145, 0.018, 12, 'yz', elemCol, { pos: [0.46, 0.095, 0], emissive: 1.0 });
       mb.addHoop(0.125, 0.016, 12, 'yz', altCol, { pos: [0.24, 0.095, 0], emissive: 0.94 });
     } else if (weapon.manufacturer === 'tediore') {
-      mb.addBox(0.28, 0.24, 0.27, trimCol, { pos: [0.36, 0.09, 0] });
+      mb.addBox(0.28, 0.24, 0.27, mutedTrim, { pos: [0.36, 0.09, 0] });
       mb.addBox(0.18, 0.055, 0.29, elemCol, { pos: [0.36, 0.155, 0], emissive: 1.0 });
     } else {
       // Order sleek prism side bevels
@@ -110,7 +112,7 @@ function buildSidearmMesh(
 
   // 4. SHORT HEAVY VENTED BARREL + COMPENSATOR MUZZLE BRAKE + UNDER-BARREL NEON LASER RAIL
   mb.addChamferBeamX(0.76, 0.195, 0.185, 0.045, bodyDark, { pos: [0.84, 0.115, 0] });
-  mb.addBox(0.62, 0.045, 0.13, trimCol, { pos: [0.84, 0.215, 0] });
+  mb.addBox(0.62, 0.045, 0.13, mutedTrim, { pos: [0.84, 0.215, 0] });
   // 3 heavy barrel cooling vents with glowing elemental core ports
   for (let i = 0; i < 3; i++) {
     mb.addBox(0.10, 0.058, 0.202, elemCol, { pos: [0.64 + i * 0.18, 0.125, 0], emissive: 0.95 });
@@ -118,7 +120,7 @@ function buildSidearmMesh(
   // Rifled gunmetal barrel bore & crisp ported muzzle brake
   mb.addCylinder(0.056, 0.06, 0.34, 10, 'x', GUNMETAL, { pos: [1.18, 0.115, 0] });
   mb.addChamferBeamX(0.22, 0.165, 0.165, 0.036, DARK_STEEL, { pos: [1.32, 0.115, 0] });
-  mb.addBox(0.08, 0.18, 0.175, trimCol, { pos: [1.26, 0.115, 0] });
+  mb.addBox(0.08, 0.18, 0.175, mutedTrim, { pos: [1.26, 0.115, 0] });
   mb.addBox(0.045, 0.075, 0.182, elemCol, { pos: [1.34, 0.115, 0], emissive: 0.92 });
 
   // Under-barrel tactical laser / neon energy rail + glowing front lens
@@ -144,8 +146,8 @@ function buildSidearmMesh(
     mb.addCylinder(0.056, 0.056, 0.022, 10, 'x', elemCol, { pos: [0.49, 0.31, 0], emissive: 1.0 });
   } else {
     // Crisp high-visibility pistol combat iron sights (twin rear tritium ears + glowing front blade)
-    mb.addBox(0.08, 0.052, 0.026, trimCol, { pos: [-0.22, 0.265, 0.068] });
-    mb.addBox(0.08, 0.052, 0.026, trimCol, { pos: [-0.22, 0.265, -0.068] });
+    mb.addBox(0.08, 0.052, 0.026, mutedTrim, { pos: [-0.22, 0.265, 0.068] });
+    mb.addBox(0.08, 0.052, 0.026, mutedTrim, { pos: [-0.22, 0.265, -0.068] });
     mb.addBox(0.03, 0.022, 0.028, elemCol, { pos: [-0.25, 0.28, 0.068], emissive: 1.0 });
     mb.addBox(0.03, 0.022, 0.028, elemCol, { pos: [-0.25, 0.28, -0.068], emissive: 1.0 });
     mb.addBox(0.075, 0.062, 0.028, elemCol, { pos: [1.14, 0.255, 0], emissive: 1.0 });
@@ -171,15 +173,17 @@ function buildSidearmMesh(
  */
 export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
   const mfg = MANUFACTURER_STYLES[weapon.manufacturer];
-  const bodyCol = mfg.bodyColor;
+  // V12.0: Anchor large painted manufacturer chassis blocks in brushed gunmetal so glowing ports & pips pop cleanly.
+  const bodyCol = mixColor(mfg.bodyColor, GUNMETAL, 0.35);
   const trimCol = mfg.trimColor;
+  const mutedTrim = mixColor(mfg.trimColor, STRUCTURAL_TRIM_NEUTRAL, 0.45);
   const elemCol = ELEMENT_TABLE[weapon.element].rgb;
   const rarityCol = RARITY_TABLE[weapon.rarity].rgb;
   const bodyDark = mixColor(bodyCol, DARK_STEEL, 0.45);
   const bodyLight = mixColor(bodyCol, LIGHT_ALLOY, 0.32);
 
   if (weapon.archetype === 'sidearm' || weapon.barrel === 'sidearm') {
-    return buildSidearmMesh(weapon, bodyCol, trimCol, elemCol, rarityCol, bodyDark, bodyLight);
+    return buildSidearmMesh(weapon, bodyCol, trimCol, mutedTrim, elemCol, rarityCol, bodyDark, bodyLight);
   }
 
   const mb = new MeshBuilder();
@@ -188,40 +192,40 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
   mb.addChamferBeamX(1.38, 0.34, 0.28, 0.065, bodyCol, { pos: [0.1, 0.08, 0] });
   mb.addChamferBeamX(1.06, 0.22, 0.24, 0.04, DARK_STEEL, { pos: [0.02, -0.14, 0] });
   mb.addBox(0.92, 0.16, 0.32, bodyDark, { pos: [0.18, 0.06, 0] });
-  mb.addBox(0.76, 0.065, 0.34, trimCol, { pos: [0.22, 0.14, 0] });
+  mb.addBox(0.76, 0.065, 0.34, mutedTrim, { pos: [0.22, 0.14, 0] });
   mb.addBox(1.16, 0.045, 0.13, DARK_STEEL, { pos: [0.14, 0.27, 0] });
   for (let i = 0; i < 8; i++) {
     mb.addBox(0.07, 0.028, 0.145, GUNMETAL, { pos: [-0.34 + i * 0.135, 0.3, 0] });
   }
   mb.addBox(0.24, 0.09, 0.04, RUBBER_GRIP, { pos: [0.28, 0.12, 0.15] });
-  mb.addBox(0.14, 0.045, 0.12, trimCol, { pos: [-0.14, 0.17, -0.18] });
+  mb.addBox(0.14, 0.045, 0.12, mutedTrim, { pos: [-0.14, 0.17, -0.18] });
 
   if (weapon.manufacturer === 'daedalus') {
     mb.addBox(0.46, 0.22, 0.35, bodyLight, { pos: [0.52, 0.07, 0], rot: [0, 0, -0.12] });
     mb.addBox(0.32, 0.035, 0.37, elemCol, { pos: [0.54, 0.01, 0], emissive: 0.9 });
     mb.addChamferBeamX(0.92, 0.26, 0.18, 0.05, bodyCol, { pos: [-0.92, 0.03, 0] });
     mb.addBox(0.14, 0.4, 0.2, RUBBER_GRIP, { pos: [-1.4, -0.05, 0] });
-    mb.addBox(0.42, 0.05, 0.2, trimCol, { pos: [-1.02, 0.15, 0] });
+    mb.addBox(0.42, 0.05, 0.2, mutedTrim, { pos: [-1.02, 0.15, 0] });
   } else if (weapon.manufacturer === 'order') {
     mb.addChamferBeamX(0.88, 0.12, 0.36, 0.03, bodyLight, { pos: [0.45, 0.2, 0], rot: [0, 0, -0.06] });
     mb.addBox(0.52, 0.04, 0.38, trimCol, { pos: [0.46, 0.2, 0], emissive: 0.95 });
     mb.addChamferBeamX(0.88, 0.22, 0.16, 0.05, bodyCol, { pos: [-0.94, 0.08, 0], rot: [0, 0, 0.05] });
-    mb.addBox(0.12, 0.36, 0.19, trimCol, { pos: [-1.38, -0.02, 0] });
+    mb.addBox(0.12, 0.36, 0.19, mutedTrim, { pos: [-1.38, -0.02, 0] });
     mb.addBox(0.66, 0.05, 0.14, elemCol, { pos: [-0.96, -0.1, 0], rot: [0, 0, 0.18], emissive: 0.9 });
   } else if (weapon.manufacturer === 'ripper') {
     mb.addBox(0.82, 0.3, 0.36, bodyDark, { pos: [0.22, 0.02, 0] });
-    mb.addBox(0.28, 0.34, 0.39, trimCol, { pos: [-0.15, 0.05, 0] });
+    mb.addBox(0.28, 0.34, 0.39, mutedTrim, { pos: [-0.15, 0.05, 0] });
     mb.addCylinder(0.03, 0.03, 0.72, 8, 'x', GUNMETAL, { pos: [0.26, 0.24, 0.19] });
     mb.addCylinder(0.03, 0.03, 0.72, 8, 'x', GUNMETAL, { pos: [0.26, 0.24, -0.19] });
     mb.addBox(0.86, 0.12, 0.14, GUNMETAL, { pos: [-0.92, 0.08, 0] });
-    mb.addBox(0.18, 0.42, 0.22, trimCol, { pos: [-1.34, -0.04, 0] });
+    mb.addBox(0.18, 0.42, 0.22, mutedTrim, { pos: [-1.34, -0.04, 0] });
   } else if (weapon.manufacturer === 'tediore') {
     // Tediore: blocky modular digistruct chassis + hazard ordnance stripes + glowing charge core
     mb.addBox(1.02, 0.3, 0.36, bodyCol, { pos: [0.2, 0.05, 0] });
-    mb.addBox(0.32, 0.34, 0.38, trimCol, { pos: [0.52, 0.05, 0] });
+    mb.addBox(0.32, 0.34, 0.38, mutedTrim, { pos: [0.52, 0.05, 0] });
     mb.addBox(0.22, 0.065, 0.4, elemCol, { pos: [0.52, 0.14, 0], emissive: 0.95 });
     mb.addBox(0.86, 0.24, 0.2, bodyDark, { pos: [-0.9, 0.04, 0] });
-    mb.addBox(0.18, 0.38, 0.22, trimCol, { pos: [-1.36, -0.02, 0] });
+    mb.addBox(0.18, 0.38, 0.22, mutedTrim, { pos: [-1.36, -0.02, 0] });
     mb.addBox(0.28, 0.05, 0.24, elemCol, { pos: [-0.9, 0.16, 0], emissive: 0.85 });
   } else if (weapon.manufacturer === 'maliwan') {
     // Maliwan: sleek contoured futuristic frame + dual-element indicator rings (primary + altElement!)
@@ -231,23 +235,23 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addHoop(0.15, 0.02, 12, 'yz', altCol, { pos: [0.24, 0.06, 0], emissive: 0.92 });
     mb.addBox(0.56, 0.045, 0.38, altCol, { pos: [-0.08, -0.08, 0], emissive: 0.9 });
     mb.addChamferBeamX(0.96, 0.18, 0.16, 0.05, bodyLight, { pos: [-0.94, 0.04, 0], rot: [0, 0, 0.08] });
-    mb.addBox(0.12, 0.36, 0.18, trimCol, { pos: [-1.4, -0.04, 0] });
+    mb.addBox(0.12, 0.36, 0.18, mutedTrim, { pos: [-1.4, -0.04, 0] });
   } else {
     mb.addChamferBeamX(0.72, 0.3, 0.33, 0.05, COPPER_COIL, { pos: [-0.08, 0.04, 0] });
-    mb.addBox(0.18, 0.09, 0.1, trimCol, { pos: [-0.52, 0.16, 0], rot: [0, 0, -0.32] });
+    mb.addBox(0.18, 0.09, 0.1, mutedTrim, { pos: [-0.52, 0.16, 0], rot: [0, 0, -0.32] });
     mb.addChamferBeamX(1.0, 0.25, 0.17, 0.045, [0.42, 0.24, 0.14], {
       pos: [-0.98, -0.05, 0],
       rot: [0, 0, 0.16],
     });
-    mb.addBox(0.1, 0.36, 0.19, trimCol, { pos: [-1.46, -0.14, 0] });
+    mb.addBox(0.1, 0.36, 0.19, mutedTrim, { pos: [-1.46, -0.14, 0] });
   }
 
   // Pistol grip & trigger guard
   mb.addBox(0.2, 0.5, 0.17, RUBBER_GRIP, { pos: [-0.32, -0.38, 0], rot: [0, 0, -0.26] });
-  mb.addBox(0.22, 0.07, 0.19, trimCol, { pos: [-0.39, -0.62, 0], rot: [0, 0, -0.26] });
+  mb.addBox(0.22, 0.07, 0.19, mutedTrim, { pos: [-0.39, -0.62, 0], rot: [0, 0, -0.26] });
   mb.addBox(0.28, 0.04, 0.1, DARK_STEEL, { pos: [-0.08, -0.34, 0] });
   mb.addBox(0.04, 0.14, 0.1, DARK_STEEL, { pos: [0.06, -0.27, 0] });
-  mb.addBox(0.035, 0.11, 0.04, trimCol, { pos: [-0.14, -0.25, 0], rot: [0, 0, 0.22] });
+  mb.addBox(0.035, 0.11, 0.04, mutedTrim, { pos: [-0.14, -0.25, 0], rot: [0, 0, 0.22] });
 
   // 2. BARREL ASSEMBLY (5 archetypes including dedicated Seeker Vault Arc barrel)
   let muzzleX = 1.9;
@@ -255,21 +259,21 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
 
   if (weapon.barrel === 'carbine') {
     mb.addChamferBeamX(0.95, 0.26, 0.24, 0.065, bodyDark, { pos: [1.12, 0.07, 0] });
-    mb.addBox(0.72, 0.04, 0.26, trimCol, { pos: [1.12, 0.17, 0] });
+    mb.addBox(0.72, 0.04, 0.26, mutedTrim, { pos: [1.12, 0.17, 0] });
     for (let i = 0; i < 4; i++) {
       mb.addBox(0.09, 0.05, 0.27, elemCol, { pos: [0.84 + i * 0.18, 0.07, 0], emissive: 0.85 });
     }
     mb.addCylinder(0.062, 0.068, 0.65, 10, 'x', GUNMETAL, { pos: [1.74, 0.09, 0] });
     mb.addChamferBeamX(0.26, 0.16, 0.16, 0.04, DARK_STEEL, { pos: [2.04, 0.09, 0] });
-    mb.addBox(0.12, 0.035, 0.14, trimCol, { pos: [1.96, 0.165, 0] });
+    mb.addBox(0.12, 0.035, 0.14, mutedTrim, { pos: [1.96, 0.165, 0] });
     muzzleX = 2.2;
     muzzleY = 0.09;
   } else if (weapon.barrel === 'twin') {
     mb.addChamferBeamX(0.62, 0.28, 0.3, 0.06, bodyDark, { pos: [0.96, 0.06, 0] });
     mb.addCylinder(0.058, 0.062, 1.24, 10, 'x', GUNMETAL, { pos: [1.56, 0.11, 0.085] });
     mb.addCylinder(0.058, 0.062, 1.24, 10, 'x', GUNMETAL, { pos: [1.56, 0.11, -0.085] });
-    mb.addBox(0.11, 0.22, 0.3, trimCol, { pos: [1.34, 0.09, 0] });
-    mb.addBox(0.11, 0.22, 0.3, trimCol, { pos: [1.78, 0.09, 0] });
+    mb.addBox(0.11, 0.22, 0.3, mutedTrim, { pos: [1.34, 0.09, 0] });
+    mb.addBox(0.11, 0.22, 0.3, mutedTrim, { pos: [1.78, 0.09, 0] });
     mb.addCylinder(0.078, 0.078, 0.18, 8, 'x', DARK_STEEL, { pos: [2.16, 0.11, 0.085] });
     mb.addCylinder(0.078, 0.078, 0.18, 8, 'x', DARK_STEEL, { pos: [2.16, 0.11, -0.085] });
     mb.addCylinder(0.036, 0.036, 0.9, 8, 'x', elemCol, { pos: [1.46, -0.04, 0], emissive: 0.85 });
@@ -281,11 +285,11 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addBox(1.52, 0.065, 0.09, elemCol, { pos: [1.5, 0.08, 0], emissive: 1.0 });
     for (let i = 0; i < 4; i++) {
       const rx = 1.02 + i * 0.34;
-      mb.addBox(0.08, 0.34, 0.24, trimCol, { pos: [rx, 0.08, 0] });
+      mb.addBox(0.08, 0.34, 0.24, mutedTrim, { pos: [rx, 0.08, 0] });
       mb.addBox(0.12, 0.14, 0.27, DARK_STEEL, { pos: [rx, 0.08, 0] });
     }
-    mb.addBox(0.24, 0.07, 0.15, trimCol, { pos: [2.44, 0.2, 0] });
-    mb.addBox(0.24, 0.07, 0.15, trimCol, { pos: [2.44, -0.04, 0] });
+    mb.addBox(0.24, 0.07, 0.15, mutedTrim, { pos: [2.44, 0.2, 0] });
+    mb.addBox(0.24, 0.07, 0.15, mutedTrim, { pos: [2.44, -0.04, 0] });
     muzzleX = 2.58;
     muzzleY = 0.08;
   } else if (weapon.barrel === 'seeker') {
@@ -293,7 +297,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addChamferBeamX(0.66, 0.24, 0.28, 0.05, bodyDark, { pos: [1.0, 0.06, 0] });
     mb.addCylinder(0.042, 0.052, 1.38, 10, 'x', elemCol, { pos: [1.58, 0.06, 0], emissive: 1.0 });
     mb.addHoop(0.14, 0.022, 12, 'yz', rarityCol, { pos: [1.28, 0.06, 0], emissive: 0.95 });
-    mb.addHoop(0.12, 0.02, 12, 'yz', trimCol, { pos: [1.62, 0.06, 0] });
+    mb.addHoop(0.12, 0.02, 12, 'yz', mutedTrim, { pos: [1.62, 0.06, 0] });
     mb.addHoop(0.1, 0.018, 10, 'yz', elemCol, { pos: [1.94, 0.06, 0], emissive: 1.0 });
     mb.addBox(0.45, 0.045, 0.06, bodyLight, { pos: [2.05, 0.14, 0.12] });
     mb.addBox(0.45, 0.045, 0.06, bodyLight, { pos: [2.05, 0.14, -0.12] });
@@ -305,7 +309,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addChamferBeamX(0.78, 0.34, 0.32, 0.06, bodyDark, { pos: [1.08, 0.06, 0] });
     mb.addBox(0.56, 0.16, 0.26, RUBBER_GRIP, { pos: [1.12, -0.15, 0] });
     mb.addChamferBeamX(0.42, 0.26, 0.3, 0.045, DARK_STEEL, { pos: [1.62, 0.1, 0] });
-    mb.addBox(0.18, 0.3, 0.34, trimCol, { pos: [1.56, 0.1, 0] });
+    mb.addBox(0.18, 0.3, 0.34, mutedTrim, { pos: [1.56, 0.1, 0] });
     mb.addBox(0.05, 0.14, 0.2, elemCol, { pos: [1.82, 0.1, 0], emissive: 0.95 });
     muzzleX = 1.88;
     muzzleY = 0.1;
@@ -317,7 +321,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
       pos: [0.38, -0.43, 0],
       rot: [0, 0, 0.22],
     });
-    mb.addBox(0.3, 0.08, 0.2, trimCol, {
+    mb.addBox(0.3, 0.08, 0.2, mutedTrim, {
       pos: [0.44, -0.69, 0],
       rot: [0, 0, 0.22],
     });
@@ -325,12 +329,12 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addBox(0.24, 0.26, 0.2, DARK_STEEL, { pos: [0.36, -0.32, 0] });
     mb.addCylinder(0.25, 0.25, 0.22, 12, 'x', bodyDark, { pos: [0.38, -0.48, 0.22] });
     mb.addCylinder(0.25, 0.25, 0.22, 12, 'x', bodyDark, { pos: [0.38, -0.48, -0.22] });
-    mb.addCylinder(0.14, 0.14, 0.26, 10, 'x', trimCol, { pos: [0.38, -0.48, 0.22] });
-    mb.addCylinder(0.14, 0.14, 0.26, 10, 'x', trimCol, { pos: [0.38, -0.48, -0.22] });
+    mb.addCylinder(0.14, 0.14, 0.26, 10, 'x', mutedTrim, { pos: [0.38, -0.48, 0.22] });
+    mb.addCylinder(0.14, 0.14, 0.26, 10, 'x', mutedTrim, { pos: [0.38, -0.48, -0.22] });
   } else if (weapon.magazine === 'plasma') {
     mb.addChamferBeamX(0.38, 0.44, 0.24, 0.045, DARK_STEEL, { pos: [0.38, -0.42, 0] });
     mb.addBox(0.26, 0.3, 0.27, elemCol, { pos: [0.38, -0.43, 0], emissive: 1.0 });
-    mb.addBox(0.4, 0.06, 0.26, trimCol, { pos: [0.38, -0.63, 0] });
+    mb.addBox(0.4, 0.06, 0.26, mutedTrim, { pos: [0.38, -0.63, 0] });
   } else {
     mb.addChamferBeamX(0.24, 0.44, 0.17, 0.03, GUNMETAL, {
       pos: [0.36, -0.39, 0],
@@ -340,7 +344,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
       pos: [0.48, -0.74, 0],
       rot: [0, 0, 0.38],
     });
-    mb.addBox(0.26, 0.07, 0.2, trimCol, {
+    mb.addBox(0.26, 0.07, 0.2, mutedTrim, {
       pos: [0.56, -0.94, 0],
       rot: [0, 0, 0.38],
     });
@@ -365,15 +369,15 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
   } else if (weapon.optic === 'iron') {
     // Open twin-ear combat iron sights with completely clear center channel
     mb.addBox(0.14, 0.07, 0.16, DARK_STEEL, { pos: [-0.26, 0.33, 0] });
-    mb.addBox(0.07, 0.06, 0.028, trimCol, { pos: [-0.26, 0.38, 0.085] });
-    mb.addBox(0.07, 0.06, 0.028, trimCol, { pos: [-0.26, 0.38, -0.085] });
+    mb.addBox(0.07, 0.06, 0.028, mutedTrim, { pos: [-0.26, 0.38, 0.085] });
+    mb.addBox(0.07, 0.06, 0.028, mutedTrim, { pos: [-0.26, 0.38, -0.085] });
     mb.addBox(0.06, 0.055, 0.025, elemCol, { pos: [0.56, 0.36, 0.075], emissive: 0.95 });
     mb.addBox(0.06, 0.055, 0.025, elemCol, { pos: [0.56, 0.36, -0.075], emissive: 0.95 });
   } else {
     // Legendary/Pearl/Seraph Vault Resonance Optic: twin side-flank glowing emitter wings (center 100% open!)
     mb.addChamferBeamX(0.48, 0.05, 0.22, 0.02, DARK_STEEL, { pos: [0.08, 0.32, 0] });
-    mb.addBox(0.28, 0.045, 0.03, trimCol, { pos: [0.08, 0.36, 0.14] });
-    mb.addBox(0.28, 0.045, 0.03, trimCol, { pos: [0.08, 0.36, -0.14] });
+    mb.addBox(0.28, 0.045, 0.03, mutedTrim, { pos: [0.08, 0.36, 0.14] });
+    mb.addBox(0.28, 0.045, 0.03, mutedTrim, { pos: [0.08, 0.36, -0.14] });
     mb.addHoop(0.072, 0.014, 10, 'yz', rarityCol, { pos: [0.1, 0.39, 0.165], emissive: 1.0 });
     mb.addHoop(0.072, 0.014, 10, 'yz', elemCol, { pos: [0.1, 0.39, -0.165], emissive: 1.0 });
   }

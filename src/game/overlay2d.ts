@@ -95,6 +95,17 @@ function wrapAngle(a: number): number {
   return r;
 }
 
+/**
+ * V12.0 Reticle Proximity Auto-Fade: fades projected world markers smoothly down to
+ * `minAlpha` (default 0.16) as they pass through the center aiming reticle (NDC 0.035..0.125).
+ */
+export function reticleFade(sx: number, sy: number, cx: number, cy: number, minAlpha = 0.16): number {
+  const ndcDist = Math.hypot((sx - cx) / Math.max(1, cx), (sy - cy) / Math.max(1, cy));
+  const t = clamp((ndcDist - 0.035) / (0.125 - 0.035), 0, 1);
+  const s = t * t * (3 - 2 * t);
+  return lerp(minAlpha, 1, s);
+}
+
 interface LosCacheEntry {
   visible: boolean;
   t: number;
@@ -595,8 +606,9 @@ export function renderOverlay2D(
         const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
         const col = eliteMeta ? eliteMeta.hex : enemyMarkerColor(e.kind);
         const r = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'goblin' ? 6.5 : 4.8;
+        const baseAlpha = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'goblin' ? 0.88 : 0.62;
         ctx.save();
-        ctx.globalAlpha = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'goblin' ? 0.88 : 0.62;
+        ctx.globalAlpha = baseAlpha * reticleFade(proj.x, proj.y, cx, cy);
         ctx.translate(proj.x, proj.y);
         ctx.strokeStyle = ink;
         ctx.lineWidth = 2.4;
@@ -823,9 +835,10 @@ export function renderOverlay2D(
 
     if (onScreen) {
       const aimDist = Math.hypot(proj.x - cx, proj.y - cy);
+      const rFade = reticleFade(proj.x, proj.y, cx, cy);
       if (dist > 38 && aimDist > 120) {
         ctx.save();
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha = 0.72 * rFade;
         ctx.translate(proj.x, proj.y);
         ctx.fillStyle = '#B66CFF';
         ctx.strokeStyle = ink;
@@ -846,6 +859,7 @@ export function renderOverlay2D(
         const y0 = proj.y;
         setFont(`900 10px ${FONT_FAMILY}`);
         ctx.save();
+        ctx.globalAlpha = rFade;
         ctx.fillStyle = ink;
         ctx.fillRect(x0 - 1.2, y0 - 1.2, barW + 2.4, 6.4);
         ctx.fillStyle = '#181E29';
@@ -873,12 +887,11 @@ export function renderOverlay2D(
     }
   }
 
-  // Vault Beacon: compact progress badge on screen, priority #1 off-screen
+  // Vault Beacon: crisp 20px icon diamond + minimal text + slim 32px progress hairline (reticle auto-fade), priority #1 off-screen
   if (state.vaultBeacon && state.vaultBeacon.active) {
     const vb = state.vaultBeacon;
     const dist = Math.hypot(vb.x - state.eyePos[0], vb.y - state.eyePos[1], vb.z - state.eyePos[2]);
     const pct = clamp(Math.round(vb.progress), 0, 100);
-    const label = `📡 信标 ${pct}%`;
     const accent = vb.inside ? '#00E5FF' : '#FFB900';
     const proj = projectToScreen(viewProj, [vb.x, vb.y + 3.15, vb.z], cssW, cssH);
     const inFront = proj.depth > 0.35;
@@ -886,28 +899,52 @@ export function renderOverlay2D(
       inFront && proj.x >= 44 && proj.x <= cssW - 44 && proj.y >= 64 && proj.y <= cssH - 96;
 
     if (onScreen) {
-      setFont(`900 10.5px ${FONT_FAMILY}`);
+      const r = 10;
+      const barW = 32;
+      const rFade = reticleFade(proj.x, proj.y, cx, cy);
+      setFont(`900 9.5px ${FONT_FAMILY}`);
       ctx.save();
-      const tw = ctx.measureText(label).width;
-      const pw = Math.max(72, tw + 14);
-      const ph = 20;
-      const px = proj.x - pw * 0.5;
-      const py = proj.y - ph * 0.5;
-      ctx.fillStyle = isLight ? 'rgba(18, 22, 30, 0.86)' : 'rgba(10, 14, 22, 0.86)';
+      ctx.globalAlpha = 0.94 * rFade;
+
+      // Crisp 20px comic-ink diamond icon
+      ctx.beginPath();
+      ctx.moveTo(proj.x, proj.y - r);
+      ctx.lineTo(proj.x + r, proj.y);
+      ctx.lineTo(proj.x, proj.y + r);
+      ctx.lineTo(proj.x - r, proj.y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? 'rgba(18, 22, 30, 0.84)' : 'rgba(10, 14, 22, 0.84)';
+      ctx.fill();
       ctx.strokeStyle = ink;
-      ctx.lineWidth = 2.0;
-      ctx.fillRect(px, py, pw, ph);
-      ctx.strokeRect(px, py, pw, ph);
-      ctx.fillStyle = accent;
-      ctx.fillRect(px, py, 3, ph);
-      ctx.fillStyle = '#181E29';
-      ctx.fillRect(px + 4, py + ph - 4, pw - 5, 3);
-      ctx.fillStyle = accent;
-      ctx.fillRect(px + 4, py + ph - 4, (pw - 5) * (pct / 100), 3);
+      ctx.lineWidth = 3.0;
+      ctx.stroke();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = accent;
-      ctx.fillText(label, proj.x + 1.5, py + 8.5);
+      ctx.fillText('📡', proj.x, proj.y + 0.5);
+
+      // Compact stroked progress label above diamond (no bulky opaque box)
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = ink;
+      const label = `信标 ${pct}%`;
+      ctx.strokeText(label, proj.x, proj.y - r - 3);
+      ctx.fillStyle = accent;
+      ctx.fillText(label, proj.x, proj.y - r - 3);
+
+      // Slim 32px progress hairline beneath diamond
+      const bx = proj.x - barW * 0.5;
+      const by = proj.y + r + 3.5;
+      ctx.fillStyle = ink;
+      ctx.fillRect(bx - 1, by - 1, barW + 2, 4.6);
+      ctx.fillStyle = '#181E29';
+      ctx.fillRect(bx, by, barW, 2.6);
+      ctx.fillStyle = accent;
+      ctx.fillRect(bx, by, barW * (pct / 100), 2.6);
       ctx.restore();
     } else if (state.phase === 'playing') {
       considerOffscreenObj({
@@ -921,7 +958,7 @@ export function renderOverlay2D(
     }
   }
 
-  // 3d. V11.1/V11.2 Decluttered 3D Objective Node Markers (distant sky-cores shrink to crisp cyan dots; max 1 off-screen arrow; subtle Speedrun Checkpoints!)
+  // 3d. V12.0 Decluttered 3D Objective Node Markers (20px icon diamonds + reticle auto-fade + slim 32px damaged HP hairline; max 1 off-screen arrow)
   for (const node of state.objectiveNodes) {
     if (node.kind === 'checkpoint') {
       const dist = Math.hypot(node.x - state.eyePos[0], node.y - state.eyePos[1], node.z - state.eyePos[2]);
@@ -931,7 +968,7 @@ export function renderOverlay2D(
       if (proj.depth <= 0.35 || proj.x < 44 || proj.x > cssW - 44 || proj.y < 64 || proj.y > cssH - 96) continue;
       setFont(`900 10px ${FONT_FAMILY}`);
       ctx.save();
-      ctx.globalAlpha = node.completed ? 0.72 : 0.88;
+      ctx.globalAlpha = (node.completed ? 0.72 : 0.88) * reticleFade(proj.x, proj.y, cx, cy);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 2.8;
@@ -960,18 +997,16 @@ export function renderOverlay2D(
             : finishUnlocked
               ? '#FFD700'
               : '#C4B5FD';
-    const badgeLabel =
+    const compactLabel =
       node.kind === 'sky-core'
-        ? node.label
+        ? `${node.label.replace(/^[^A-Za-z0-9\u4e00-\u9fff]+/, '').trim() || '晶核'} ${Math.round(dist)}m`
         : node.kind === 'train-engine'
-          ? node.locked
-            ? '🔒 引擎核'
-            : '🔥 引擎核'
+          ? `${node.locked ? '锁定' : '引擎'} ${Math.round(dist)}m`
           : node.kind === 'extract-pod'
-            ? '🚁 撤离舱'
+            ? `撤离 ${Math.round(dist)}m`
             : finishUnlocked
-              ? '🏁 金门'
-              : `🏁 余${state.speedrunTargetsLeft}`;
+              ? `金门 ${Math.round(dist)}m`
+              : `余${state.speedrunTargetsLeft}`;
     const shortIcon =
       node.kind === 'sky-core'
         ? '💎'
@@ -991,13 +1026,14 @@ export function renderOverlay2D(
 
     if (onScreen) {
       const aimDist = Math.hypot(proj.x - cx, proj.y - cy);
+      const rFade = reticleFade(proj.x, proj.y, cx, cy);
       const shrinkToDot =
         (node.kind === 'sky-core' && dist > 42 && aimDist > 125) ||
         (node.kind === 'train-engine' && Boolean(node.locked) && dist > 36) ||
         (node.kind === 'finish-gate' && !finishUnlocked && dist > 36);
       if (shrinkToDot) {
         ctx.save();
-        ctx.globalAlpha = 0.78;
+        ctx.globalAlpha = 0.78 * rFade;
         ctx.translate(proj.x, proj.y);
         ctx.fillStyle = accent;
         ctx.strokeStyle = ink;
@@ -1012,37 +1048,55 @@ export function renderOverlay2D(
         ctx.stroke();
         ctx.restore();
       } else {
-        const fullTxt = `${badgeLabel} ${Math.round(dist)}m`;
-        setFont(`900 10.5px ${FONT_FAMILY}`);
-        ctx.save();
-        const tw = ctx.measureText(fullTxt).width;
+        const r = 10;
         const hasHpBar = node.maxHp > 0 && !node.locked && node.kind !== 'extract-pod' && node.kind !== 'finish-gate';
-        const pw = Math.max(76, tw + 14);
-        const ph = hasHpBar ? 22 : 18;
-        const px = proj.x - pw * 0.5;
-        const py = proj.y - ph * 0.5;
+        const showDamagedHp = hasHpBar && node.hp < node.maxHp;
+        setFont(`900 9.5px ${FONT_FAMILY}`);
+        ctx.save();
+        ctx.globalAlpha = 0.94 * rFade;
 
-        ctx.fillStyle = isLight ? 'rgba(18, 22, 30, 0.86)' : 'rgba(10, 14, 22, 0.86)';
+        // Crisp 20px comic-ink diamond icon
+        ctx.beginPath();
+        ctx.moveTo(proj.x, proj.y - r);
+        ctx.lineTo(proj.x + r, proj.y);
+        ctx.lineTo(proj.x, proj.y + r);
+        ctx.lineTo(proj.x - r, proj.y);
+        ctx.closePath();
+        ctx.fillStyle = isLight ? 'rgba(18, 22, 30, 0.84)' : 'rgba(10, 14, 22, 0.84)';
+        ctx.fill();
         ctx.strokeStyle = ink;
-        ctx.lineWidth = 2.0;
-        ctx.fillRect(px, py, pw, ph);
-        ctx.strokeRect(px, py, pw, ph);
-
-        ctx.fillStyle = accent;
-        ctx.fillRect(px, py, 3.2, ph);
-
-        if (hasHpBar) {
-          const hpPct = clamp(node.hp / Math.max(1, node.maxHp), 0, 1);
-          ctx.fillStyle = '#181E29';
-          ctx.fillRect(px + 4.5, py + ph - 4.5, pw - 6, 3.2);
-          ctx.fillStyle = accent;
-          ctx.fillRect(px + 4.5, py + ph - 4.5, (pw - 6) * hpPct, 3.2);
-        }
+        ctx.lineWidth = 3.0;
+        ctx.stroke();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = accent;
-        ctx.fillText(fullTxt, proj.x + 1.5, py + (hasHpBar ? 8.5 : ph * 0.5 + 0.5));
+        ctx.fillText(shortIcon, proj.x, proj.y + 0.5);
+
+        // Minimal stroked label above diamond (zero bulky 76px opaque rectangle)
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = ink;
+        ctx.strokeText(compactLabel, proj.x, proj.y - r - 3);
+        ctx.fillStyle = accent;
+        ctx.fillText(compactLabel, proj.x, proj.y - r - 3);
+
+        // Slim 32px HP hairline directly beneath diamond when damaged
+        if (showDamagedHp) {
+          const barW = 32;
+          const hpPct = clamp(node.hp / Math.max(1, node.maxHp), 0, 1);
+          const bx = proj.x - barW * 0.5;
+          const by = proj.y + r + 3.5;
+          ctx.fillStyle = ink;
+          ctx.fillRect(bx - 1, by - 1, barW + 2, 4.6);
+          ctx.fillStyle = '#181E29';
+          ctx.fillRect(bx, by, barW, 2.6);
+          ctx.fillStyle = accent;
+          ctx.fillRect(bx, by, barW * hpPct, 2.6);
+        }
         ctx.restore();
       }
     } else if (state.phase === 'playing') {
@@ -1829,7 +1883,7 @@ export function renderOverlay2D(
   }
 
   // 9. Compact Rotating ECHO-4 Tactical Minimap Radar (bottom-left corner, clears bottom bar on narrow viewports)
-  renderRadar(ctx, state, cssW, cssH, isLight, ink, setFont);
+  renderRadar(ctx, state, cssW, cssH, isLight, ink);
 }
 
 function renderStyleRankMeter(
@@ -1914,8 +1968,7 @@ function renderRadar(
   cssW: number,
   cssH: number,
   isLight: boolean,
-  ink: string,
-  setFont: (f: string) => void
+  ink: string
 ): void {
   const isNarrow = cssW <= 900;
   const size = isNarrow ? 84 : 98;
@@ -2108,10 +2161,5 @@ function renderRadar(
   ctx.stroke();
 
   ctx.restore();
-
-  setFont(`900 9.5px ${FONT_FAMILY}`);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = isLight ? '#12161E' : '#00D2FF';
-  ctx.fillText('ECHO-4 RADAR', rcx, ry + size + 10);
   ctx.restore();
 }

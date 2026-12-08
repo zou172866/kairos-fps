@@ -87,13 +87,16 @@ export const FpsHud = memo(function FpsHud({
   const showAnarchy = hud.anarchyStacks > 0;
   const showPerfectReload = hud.perfectReloadBuff;
   const hasWeaponTelemetry = showRipperHeat || showOrderCharge || showAnarchy || showPerfectReload;
+  const pointerUnlocked = hud.phase === 'playing' && !hud.pointerLocked && !touchActive;
+  const showBanner = Boolean(hud.bannerText && !hud.ffylActive);
   const hasWaveObjective = hud.gameMode === 'arena' && hud.waveMode !== 'exterminate';
-  const hasTopAlerts =
+  const hasUrgentTopAlerts =
     hasWaveObjective ||
-    Boolean(hud.waveContract && !hud.waveContract.completed) ||
     hud.goblinActive ||
     hud.lowGravPulseActive ||
     hud.vaultPortalActive;
+  const showContractPill = !showBanner && Boolean(hud.waveContract && !hud.waveContract.completed);
+  const hasTopSubRow = !pointerUnlocked && (hasUrgentTopAlerts || showBanner || showContractPill);
   const mayhemBadge = hud.mayhemLevel > 0 ? (MAYHEM_LEVELS[hud.mayhemLevel]?.badge ?? `M${hud.mayhemLevel}`) : null;
   const isCitadel = hud.arenaId === 'citadel';
   const speedrunCourse = SPEEDRUN_COURSE_MAP[hud.speedrunCourseId];
@@ -189,10 +192,13 @@ export const FpsHud = memo(function FpsHud({
 
   const renderInspectBanner = () => {
     const info = hud.inspectBanner;
-    if (!info || hud.ffylActive) return null;
+    if (!info || hud.ffylActive || pointerUnlocked) return null;
     const chain = info.chainCount ?? 0;
+    const line2Text = info.redText || info.subtitle;
+    const isRedLine = Boolean(info.redText);
     return (
       <div
+        key={info.title}
         className="inspect-banner bl-tabular"
         style={{ '--inspect-color': info.color } as CSSProperties}
         role="status"
@@ -204,16 +210,16 @@ export const FpsHud = memo(function FpsHud({
           {chain > 0 && (
             <span className="inspect-chain-pill">连招 ×{chain + 1}</span>
           )}
+          {!touchActive && (
+            <span className="inspect-key-tag">[{kInspect}]</span>
+          )}
         </div>
-        <div className="inspect-banner-sub">
-          <span>{info.subtitle}</span>
-          <span className="inspect-hint">
-            {touchActive
-              ? '· 点 ✨检视 续接花式'
-              : `· 再按 [${kInspect}]${hud.isKnifeActive ? ` / [${slotLabels[2]}]` : ''} 续接花式`}
-          </span>
+        <div
+          className={`inspect-banner-line2 ${isRedLine ? 'is-red' : ''}`}
+          title={line2Text}
+        >
+          {line2Text}
         </div>
-        {info.redText && <div className="inspect-banner-red">{info.redText}</div>}
       </div>
     );
   };
@@ -245,19 +251,31 @@ export const FpsHud = memo(function FpsHud({
         </>
       )}
 
-      {hud.phase === 'playing' && !hud.pointerLocked && !touchActive && (
-        <button
-          type="button"
-          className={`lock-prompt-bar ${hud.ffylActive ? 'is-below-ffyl' : ''}`}
+      {pointerUnlocked && (
+        <div
+          className={`lock-prompt-scrim ${hud.ffylActive ? 'is-below-ffyl' : ''}`}
+          role="dialog"
+          aria-label="点击画面锁定视角"
           onClick={onRequestLock}
         >
-          <span className="bl-skew-badge">
-            <span>POINTER LOCK</span>
-          </span>
-          <span style={{ fontSize: 13, fontWeight: 900, color: 'var(--bl-text)' }}>
-            点击画面锁定 360° 视角（{hud.gameMode !== 'speedrun' ? `${kInv} 背包 · ` : ''}Esc 暂停）
-          </span>
-        </button>
+          <button
+            type="button"
+            className="lock-prompt-modal"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestLock();
+            }}
+          >
+            <span className="bl-skew-badge">
+              <span>POINTER LOCK</span>
+            </span>
+            <span className="lock-prompt-title">点击画面锁定 360° 视角</span>
+            <span className="lock-prompt-sub bl-tabular">
+              {hud.gameMode !== 'speedrun' ? `[${kInv}] 背包 · ` : ''}
+              [Esc] 暂停 · 点击任意位置恢复瞄准
+            </span>
+          </button>
+        </div>
       )}
 
       <div className="hud-layer">
@@ -501,7 +519,7 @@ export const FpsHud = memo(function FpsHud({
               )}
             </div>
 
-            {hasTopAlerts && (
+            {hasTopSubRow && (
               <div className="hud-telemetry-pills bl-tabular">
                 {hud.gameMode === 'arena' && hud.waveMode === 'adrenaline' && (
                   <div
@@ -541,19 +559,30 @@ export const FpsHud = memo(function FpsHud({
                   </div>
                 )}
 
-                {hud.waveContract && !hud.waveContract.completed && (
-                  <div className="contract-pill">
-                    <span>◈ {hud.waveContract.title}</span>
-                    <span className="contract-progress">
-                      {hud.waveContract.progress}/{hud.waveContract.target}
-                    </span>
-                  </div>
-                )}
-
                 {hud.goblinActive && (
                   <div className="goblin-alert-pill" role="status">
                     <span>💎 黄金哥布林 {Math.max(0, Math.ceil(hud.goblinTimeLeft))}s</span>
                   </div>
+                )}
+
+                {showBanner ? (
+                  <div
+                    className="hud-toast-strip"
+                    style={{ borderLeftColor: hud.bannerColor }}
+                    role="status"
+                  >
+                    {hud.bannerText}
+                  </div>
+                ) : (
+                  showContractPill &&
+                  hud.waveContract && (
+                    <div className="contract-pill">
+                      <span>◈ {hud.waveContract.title}</span>
+                      <span className="contract-progress">
+                        {hud.waveContract.progress}/{hud.waveContract.target}
+                      </span>
+                    </div>
+                  )
                 )}
               </div>
             )}
@@ -651,15 +680,6 @@ export const FpsHud = memo(function FpsHud({
                 </div>
               </div>
             )}
-
-            {hud.bannerText && !hud.ffylActive && (
-              <div
-                className="hud-toast-strip"
-                style={{ borderLeftColor: hud.bannerColor }}
-              >
-                {hud.bannerText}
-              </div>
-            )}
           </div>
 
           {/* Top-Right: Ultra-Compact Score Strip + Pause (no duplicate Backpack button!) */}
@@ -693,15 +713,15 @@ export const FpsHud = memo(function FpsHud({
           </div>
         </div>
 
-        {/* BOTTOM MINIMALIST ROW: Centered Transient Prompt + Bottom-Right Slot & Ammo Capsule ONLY */}
+        {/* BOTTOM MINIMALIST ROW: Centered Transient Prompt + Bottom-Right Slot, Inspect & Ammo Dock */}
         <div className="hud-bottom-minimal">
           <div className="hud-bottom-prompts">
-            {renderInspectBanner()}
             {renderMinimalLootPill()}
             {renderTerminalPrompt()}
           </div>
 
           <div className="ammo-dock">
+            {renderInspectBanner()}
             {discardSkillMeta && !touchActive && (
               <button
                 type="button"
@@ -843,28 +863,30 @@ export const FpsHud = memo(function FpsHud({
                   aria-hidden="true"
                 />
                 {hud.isKnifeActive ? (
-                  <span className="ammo-big-num" style={{ color: knifeCol }}>
+                  <span
+                    className="ammo-big-num"
+                    style={{ color: touchActive ? knifeCol : knifeMeta.accentHex }}
+                  >
                     近战
                   </span>
                 ) : hud.reloading ? (
-                  <span className="ammo-big-num" style={{ color: 'var(--bl-accent)' }}>
+                  <span className="ammo-big-num is-reload">
                     换弹 {hud.reloadPct}%
                   </span>
                 ) : isInfinityGun ? (
-                  <span className="ammo-big-num" style={{ color: 'var(--bl-accent)' }}>
+                  <span className="ammo-big-num is-buff">
                     ∞
                   </span>
                 ) : (
                   <div className="ammo-nums">
                     <span
-                      className="ammo-big-num"
-                      style={{
-                        color: hud.perfectReloadBuff
-                          ? 'var(--bl-accent)'
+                      className={`ammo-big-num ${
+                        hud.perfectReloadBuff
+                          ? 'is-buff'
                           : heldGun && heldGun.ammo <= Math.max(2, Math.floor(heldGun.magSize * 0.2))
-                            ? 'var(--bl-danger-text)'
-                            : 'var(--bl-text)',
-                      }}
+                            ? 'is-low'
+                            : ''
+                      }`}
                     >
                       {heldGun ? heldGun.ammo : 0}
                     </span>

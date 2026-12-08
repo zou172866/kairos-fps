@@ -87,21 +87,32 @@ void main() {
   vec3 inkCol = mix(vec3(0.025, 0.032, 0.05), vec3(0.071, 0.086, 0.118), uLightMode);
 
   // Plaza celestial body vs Citadel Crimson Solar Eclipse & Rift Nebula
-  vec3 moonDir = normalize(vec3(0.38, 0.36, -0.85));
+  vec3 moonDir = normalize(vec3(0.46, 0.35, -0.82));
   float moonDot = dot(dir, moonDir);
   if (cit < 0.5) {
-    // Stylized Kairos Twin-Moon silhouette in upper North-East sky
-    float moonDisc = smoothstep(0.9808, 0.9818, moonDot);
-    float moonRim  = smoothstep(0.9782, 0.9792, moonDot) * (1.0 - moonDisc);
-    vec3 moonFill  = mix(vec3(0.98, 0.74, 0.14), vec3(0.96, 0.68, 0.05), uLightMode);
-    col = mix(col, moonFill, moonDisc * 0.92);
-    col = mix(col, inkCol, moonRim * 0.95);
+    // Stylized Kairos Twin-Moon silhouette in upper North-East sky (creamy moon-white + cool-silver companion)
+    float moonDisc = smoothstep(0.9960, 0.9965, moonDot);
+    float moonRim  = smoothstep(0.9950, 0.9955, moonDot) * (1.0 - moonDisc);
+    vec3 moonFill  = mix(vec3(0.91, 0.85, 0.70), vec3(0.96, 0.90, 0.74), uLightMode) * 0.88;
 
-    // Tilted glowing cyan Vault orbital arc sweeping across sky
+    vec3 moon2Dir  = normalize(vec3(0.32, 0.44, -0.84));
+    float moon2Dot = dot(dir, moon2Dir);
+    float moon2Disc = smoothstep(0.9991, 0.9994, moon2Dot);
+    float moon2Rim  = smoothstep(0.9985, 0.9988, moon2Dot) * (1.0 - moon2Disc);
+    vec3 moon2Fill  = mix(vec3(0.62, 0.70, 0.78), vec3(0.76, 0.82, 0.88), uLightMode);
+
+    // Tilted atmospheric sky-cyan Vault orbital arc masked cleanly behind BOTH moons (zero green-mud overlap)
     float arcCoord = abs(dir.y - 0.26 - dir.x * 0.22);
     float arcLine = (1.0 - smoothstep(0.004, 0.014, arcCoord)) * smoothstep(0.04, 0.28, dir.y);
-    vec3 arcCol = mix(vec3(0.0, 0.82, 1.0), vec3(0.0, 0.49, 0.66), uLightMode);
-    col = mix(col, arcCol, arcLine * (0.42 + 0.12 * sin(uTime * 2.2)));
+    float arcOcclude = (1.0 - smoothstep(0.9942, 0.9955, moonDot)) * (1.0 - smoothstep(0.9980, 0.9988, moon2Dot));
+    arcLine *= arcOcclude;
+    vec3 arcCol = mix(vec3(0.24, 0.72, 0.84), vec3(0.14, 0.52, 0.64), uLightMode);
+    col = mix(col, arcCol, arcLine * (0.36 + 0.06 * sin(uTime * 1.8)));
+
+    col = mix(col, moonFill, moonDisc * 0.96);
+    col = mix(col, inkCol, moonRim * 0.95);
+    col = mix(col, moon2Fill, moon2Disc * 0.94);
+    col = mix(col, inkCol, moon2Rim * 0.92);
   } else {
     // Crimson-Gold Rift Nebula ribbons sweeping across Orbital Citadel sky
     float nebCoord = dir.y * 3.8 + sin(dir.x * 4.5 + uTime * 0.24) * 0.35 + cos(dir.z * 3.6 - uTime * 0.18) * 0.28;
@@ -179,6 +190,8 @@ uniform float uOutlineDistFactor;
 uniform float uOutlineMinClamp;
 uniform float uOutlineMaxClamp;
 
+out float vDist;
+
 void main() {
   vec4 worldPos = uModel * vec4(aPosition, 1.0);
   vec3 worldSmoothN = normalize(mat3(uModel) * aSmoothNormal);
@@ -187,17 +200,26 @@ void main() {
   float distScale = clamp(clipPos.w * uOutlineDistFactor, uOutlineMinClamp, uOutlineMaxClamp);
   vec4 extrudedWorld = vec4(worldPos.xyz + worldSmoothN * uOutlineWidth * distScale, 1.0);
   gl_Position = uViewProj * extrudedWorld;
+  vDist = gl_Position.w;
 }
 `;
 
 export const OUTLINE_FRAG = `#version 300 es
 precision highp float;
 
+in float vDist;
+
 uniform vec3 uInkColor;
+uniform vec3 uFogColor;
+uniform vec3 uFogParams;
+uniform float uFogScale;
+
 out vec4 fragColor;
 
 void main() {
-  fragColor = vec4(uInkColor, 1.0);
+  float fogF = smoothstep(uFogParams.x, uFogParams.y, vDist) * uFogParams.z * uFogScale;
+  vec3 col = mix(uInkColor, uFogColor, min(0.85, fogF * 1.15));
+  fragColor = vec4(col, 1.0);
 }
 `;
 
@@ -216,6 +238,7 @@ out vec3 vWorldPos;
 out vec3 vNormal;
 out vec3 vColor;
 out float vEmissive;
+out float vDist;
 
 void main() {
   vec4 worldPos = uModel * vec4(aPosition, 1.0);
@@ -223,7 +246,9 @@ void main() {
   vNormal = normalize(mat3(uModel) * aNormal);
   vColor = aColor;
   vEmissive = aEmissive;
-  gl_Position = uViewProj * worldPos;
+  vec4 clipPos = uViewProj * worldPos;
+  vDist = clipPos.w;
+  gl_Position = clipPos;
 }
 `;
 
@@ -234,6 +259,7 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec3 vColor;
 in float vEmissive;
+in float vDist;
 
 uniform vec3 uLightDir;
 uniform vec3 uCameraPos;
@@ -243,6 +269,14 @@ uniform float uLineworkStrength;
 uniform float uFlashAmount;
 uniform float uPulseTime;
 uniform float uLightMode;
+uniform vec3 uFogColor;
+uniform vec3 uFogParams;
+uniform float uFogScale;
+uniform vec2 uEmissiveCtrl;
+uniform float uViewmodel;
+uniform vec3 uCamUp;
+uniform float uIsFloor;
+uniform vec2 uHatchOffset;
 
 out vec4 fragColor;
 
@@ -250,10 +284,24 @@ void main() {
   vec3 N = normalize(vNormal);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(uCameraPos - vWorldPos);
+  float fogF = smoothstep(uFogParams.x, uFogParams.y, vDist) * uFogParams.z * uFogScale;
+
+  // Hoist floor-grid derivatives into uniform control flow BEFORE per-fragment early return (WebGL2/ANGLE/Metal safe)
+  vec2 floorP4 = vec2(0.0);
+  vec2 floorFw4 = vec2(1.0);
+  vec2 floorP1 = vec2(0.0);
+  vec2 floorFw1 = vec2(1.0);
+  if (uIsFloor > 0.5) {
+    floorP4 = vWorldPos.xz * 0.25;
+    floorFw4 = max(fwidth(floorP4), vec2(0.0005));
+    floorP1 = vWorldPos.xz;
+    floorFw1 = max(fwidth(floorP1), vec2(0.0005));
+  }
 
   if (vEmissive > 0.5) {
-    float pulse = 0.90 + 0.14 * sin(uPulseTime * 4.8 + vWorldPos.x * 2.5 + vWorldPos.z * 2.5);
-    vec3 glow = vColor * (1.14 * pulse) + vec3(0.16) * uFlashAmount;
+    float pulse = 1.0 - uEmissiveCtrl.y * 0.5 + uEmissiveCtrl.y * sin(uPulseTime * 3.8 + vWorldPos.x * 2.0 + vWorldPos.z * 2.0);
+    vec3 glow = vColor * (uEmissiveCtrl.x * pulse) + vec3(0.16) * uFlashAmount;
+    glow = mix(glow, uFogColor, fogF * 0.45);
     fragColor = vec4(clamp(glow, 0.0, 1.0), 1.0);
     return;
   }
@@ -261,7 +309,7 @@ void main() {
   float ndl = dot(N, L);
   float fillDot = dot(N, normalize(vec3(-0.65, 0.38, -0.55)));
 
-  // 3-band Gearbox cel-shading quantization
+  // 3-band Gearbox cel-shading quantization (+ ViewModel dark-floor separation lift)
   float celBand;
   if (ndl > 0.44) {
     celBand = 1.08;
@@ -270,9 +318,13 @@ void main() {
   } else {
     celBand = mix(0.48, 0.62, uLightMode);
   }
+  celBand = max(celBand, uViewmodel * 0.62);
 
   vec3 baseCol = vColor * celBand;
   baseCol += vColor * max(fillDot, 0.0) * 0.11;
+
+  // ViewModel top-plane key lift for crisp weapon/blade silhouette separation
+  baseCol += vColor * smoothstep(0.55, 0.65, dot(N, uCamUp)) * 0.22 * uViewmodel;
 
   // Stepped metallic bevel specular chip
   vec3 H = normalize(L + V);
@@ -281,19 +333,39 @@ void main() {
     baseCol += vec3(0.22, 0.24, 0.28);
   }
 
-  // Subtle single-direction -45deg Gearbox ink shading in deep shadow crevices only (zero grid moire)
-  vec2 sc = gl_FragCoord.xy;
+  // Anti-aliased procedural 4m major + near-field 1m minor floor grid (arena architecture only)
+  if (uIsFloor > 0.5) {
+    float upMask = smoothstep(0.75, 0.90, N.y);
+    vec2 g4 = abs(fract(floorP4 - 0.5) - 0.5) / floorFw4;
+    float majorFade = 1.0 - smoothstep(0.22, 0.48, max(floorFw4.x, floorFw4.y));
+    float majorLine = (1.0 - min(min(g4.x, g4.y), 1.0)) * upMask * majorFade * (1.0 - fogF);
+
+    vec2 g1 = abs(fract(floorP1 - 0.5) - 0.5) / floorFw1;
+    float nearMask = 1.0 - smoothstep(10.0, 26.0, vDist);
+    float minorFade = 1.0 - smoothstep(0.22, 0.48, max(floorFw1.x, floorFw1.y));
+    float minorLine = (1.0 - min(min(g1.x, g1.y), 1.0)) * upMask * nearMask * minorFade * (1.0 - fogF);
+
+    float gridMix = clamp(majorLine * 0.22 + minorLine * 0.08, 0.0, 0.28);
+    baseCol = mix(baseCol, uInkColor, gridMix);
+  }
+
+  // Subtle single-direction -45deg Gearbox ink shading in deep shadow crevices (camera-offset stabilized)
+  vec2 sc = gl_FragCoord.xy + uHatchOffset;
   float hatch = step(10.8, mod(sc.x + sc.y, 12.0));
   float deepShadow = 1.0 - smoothstep(-0.38, -0.10, ndl);
   baseCol = mix(baseCol, uInkColor, hatch * deepShadow * 0.24 * uLineworkStrength);
 
-  // Stepped Fresnel rim light
+  // Stepped Fresnel rim light (damped on flat floor planes to avoid grazing-angle neon glare)
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
   float rimStep = smoothstep(0.48, 0.62, fresnel);
-  baseCol += uRimColor * rimStep * mix(0.52, 0.26, uLightMode);
+  float floorRimDamp = 1.0 - uIsFloor * smoothstep(0.75, 0.90, N.y) * 0.88;
+  baseCol += uRimColor * rimStep * mix(0.52, 0.26, uLightMode) * floorRimDamp;
 
   // Hit flash / muzzle illumination
   baseCol = mix(baseCol, vec3(1.0, 0.96, 0.86), clamp(uFlashAmount, 0.0, 0.85));
+
+  // Atmospheric distance fog
+  baseCol = mix(baseCol, uFogColor, fogF);
 
   fragColor = vec4(clamp(baseCol, 0.0, 1.0), 1.0);
 }
@@ -308,8 +380,11 @@ uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform float uDepthBias;
 
+out float vDist;
+
 void main() {
   vec4 clip = uViewProj * uModel * vec4(aPosition, 1.0);
+  vDist = clip.w;
   clip.z -= uDepthBias * clip.w;
   gl_Position = clip;
 }
@@ -318,12 +393,21 @@ void main() {
 export const CREASE_FRAG = `#version 300 es
 precision highp float;
 
+in float vDist;
+
 uniform vec3 uInkColor;
 uniform float uAlpha;
+uniform vec3 uFogColor;
+uniform vec3 uFogParams;
+uniform float uFogScale;
+
 out vec4 fragColor;
 
 void main() {
-  fragColor = vec4(uInkColor, uAlpha);
+  float fogF = smoothstep(uFogParams.x, uFogParams.y, vDist) * uFogParams.z * uFogScale;
+  vec3 col = mix(uInkColor, uFogColor, min(0.85, fogF * 1.1));
+  float distFade = 1.0 - smoothstep(24.0, 62.0, vDist) * clamp(uFogScale, 0.0, 1.0);
+  fragColor = vec4(col, uAlpha * distFade);
 }
 `;
 
@@ -498,6 +582,41 @@ void main() {
 }
 `;
 
+export const SHADOW_VERT = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPos;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+
+out vec2 vLocal;
+
+void main() {
+  vLocal = aPos;
+  vec4 worldPos = uModel * vec4(aPos.x, 0.0, aPos.y, 1.0);
+  gl_Position = uViewProj * worldPos;
+}
+`;
+
+export const SHADOW_FRAG = `#version 300 es
+precision highp float;
+
+in vec2 vLocal;
+
+uniform vec3 uColor;
+uniform float uAlpha;
+
+out vec4 fragColor;
+
+void main() {
+  float d = length(vLocal);
+  if (d > 1.0) discard;
+  float falloff = 1.0 - smoothstep(0.25, 1.0, d);
+  fragColor = vec4(uColor, falloff * uAlpha);
+}
+`;
+
 /** Exported shader list for automated static smoothstep(lo < hi) audit */
 export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SKY_VERT', source: SKY_VERT },
@@ -514,4 +633,6 @@ export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'PARTICLE_FRAG', source: PARTICLE_FRAG },
   { name: 'SHIELD_WALL_VERT', source: SHIELD_WALL_VERT },
   { name: 'SHIELD_WALL_FRAG', source: SHIELD_WALL_FRAG },
+  { name: 'SHADOW_VERT', source: SHADOW_VERT },
+  { name: 'SHADOW_FRAG', source: SHADOW_FRAG },
 ];

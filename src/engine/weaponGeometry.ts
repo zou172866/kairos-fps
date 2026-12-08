@@ -35,6 +35,7 @@ function buildSidearmMesh(
   bodyLight: Vec3
 ): WeaponMeshBundle {
   const mb = new MeshBuilder();
+  const isMaliwan = weapon.manufacturer === 'maliwan';
   const isRevolver =
     weapon.manufacturer === 'jakobs' ||
     weapon.manufacturer === 'ripper' ||
@@ -96,10 +97,10 @@ function buildSidearmMesh(
     }
     // Right ejection port + glowing left-flank energy charge channel
     mb.addBox(0.20, 0.078, 0.035, RUBBER_GRIP, { pos: [0.18, 0.145, 0.128] });
-    if (weapon.manufacturer === 'maliwan') {
-      const altCol = weapon.altElement ? ELEMENT_TABLE[weapon.altElement].rgb : trimCol;
-      mb.addHoop(0.145, 0.018, 12, 'yz', elemCol, { pos: [0.46, 0.095, 0], emissive: 1.0 });
-      mb.addHoop(0.125, 0.016, 12, 'yz', altCol, { pos: [0.24, 0.095, 0], emissive: 0.94 });
+    if (isMaliwan) {
+      // V12.1 Maliwan 2+1 Palette Restraint: deep violet chassis + vivid magenta secondary hoop + compact active element coil (<= 15%)
+      mb.addHoop(0.136, 0.015, 12, 'yz', elemCol, { pos: [0.46, 0.095, 0], emissive: 1.0 });
+      mb.addHoop(0.122, 0.013, 12, 'yz', trimCol, { pos: [0.24, 0.095, 0], emissive: 0.9 });
     } else if (weapon.manufacturer === 'tediore') {
       mb.addBox(0.28, 0.24, 0.27, mutedTrim, { pos: [0.36, 0.09, 0] });
       mb.addBox(0.18, 0.055, 0.29, elemCol, { pos: [0.36, 0.155, 0], emissive: 1.0 });
@@ -113,19 +114,25 @@ function buildSidearmMesh(
   // 4. SHORT HEAVY VENTED BARREL + COMPENSATOR MUZZLE BRAKE + UNDER-BARREL NEON LASER RAIL
   mb.addChamferBeamX(0.76, 0.195, 0.185, 0.045, bodyDark, { pos: [0.84, 0.115, 0] });
   mb.addBox(0.62, 0.045, 0.13, mutedTrim, { pos: [0.84, 0.215, 0] });
-  // 3 heavy barrel cooling vents with glowing elemental core ports
+  // 3 heavy barrel cooling vents (Maliwan confines elemCol to compact energy core/coil <= 15%)
   for (let i = 0; i < 3; i++) {
-    mb.addBox(0.10, 0.058, 0.202, elemCol, { pos: [0.64 + i * 0.18, 0.125, 0], emissive: 0.95 });
+    mb.addBox(0.10, 0.058, 0.202, isMaliwan ? mutedTrim : elemCol, {
+      pos: [0.64 + i * 0.18, 0.125, 0],
+      emissive: isMaliwan ? 0 : 0.95,
+    });
   }
   // Rifled gunmetal barrel bore & crisp ported muzzle brake
   mb.addCylinder(0.056, 0.06, 0.34, 10, 'x', GUNMETAL, { pos: [1.18, 0.115, 0] });
   mb.addChamferBeamX(0.22, 0.165, 0.165, 0.036, DARK_STEEL, { pos: [1.32, 0.115, 0] });
   mb.addBox(0.08, 0.18, 0.175, mutedTrim, { pos: [1.26, 0.115, 0] });
-  mb.addBox(0.045, 0.075, 0.182, elemCol, { pos: [1.34, 0.115, 0], emissive: 0.92 });
+  mb.addBox(0.045, 0.075, 0.182, isMaliwan ? trimCol : elemCol, { pos: [1.34, 0.115, 0], emissive: 0.92 });
 
   // Under-barrel tactical laser / neon energy rail + glowing front lens
   mb.addChamferBeamX(0.62, 0.092, 0.135, 0.024, DARK_STEEL, { pos: [0.82, -0.045, 0] });
-  mb.addBox(0.52, 0.032, 0.15, elemCol, { pos: [0.82, -0.045, 0], emissive: 1.0 });
+  mb.addBox(0.52, 0.032, 0.15, isMaliwan ? mutedTrim : elemCol, {
+    pos: [0.82, -0.045, 0],
+    emissive: isMaliwan ? 0 : 1.0,
+  });
   mb.addCylinder(0.032, 0.036, 0.10, 8, 'x', elemCol, { pos: [1.15, -0.045, 0], emissive: 1.0 });
 
   // 5. COMPACT OPEN-CENTER PISTOL MICRO-OPTIC (zero crosshair occlusion!)
@@ -137,7 +144,7 @@ function buildSidearmMesh(
     mb.addBox(0.042, 0.022, 0.026, elemCol, { pos: [0.14, 0.332, -0.095], emissive: 1.0 });
   } else if (weapon.optic === 'vault') {
     mb.addBox(0.30, 0.035, 0.16, DARK_STEEL, { pos: [0.14, 0.245, 0] });
-    mb.addHoop(0.056, 0.012, 10, 'yz', rarityCol, { pos: [0.16, 0.30, 0.115], emissive: 1.0 });
+    mb.addHoop(0.056, 0.012, 10, 'yz', isMaliwan ? trimCol : rarityCol, { pos: [0.16, 0.30, 0.115], emissive: 1.0 });
     mb.addHoop(0.056, 0.012, 10, 'yz', elemCol, { pos: [0.16, 0.30, -0.115], emissive: 1.0 });
   } else if (weapon.optic === 'thermal') {
     mb.addBox(0.08, 0.06, 0.11, DARK_STEEL, { pos: [0.06, 0.255, 0] });
@@ -156,8 +163,9 @@ function buildSidearmMesh(
   // 6. LEFT-FLANK (-Z) ELEMENTAL REACTOR CELL & RARITY CREST (directly visible to FPS player!)
   mb.addBox(0.32, 0.085, 0.055, DARK_STEEL, { pos: [0.36, -0.05, -0.12] });
   mb.addCylinder(0.036, 0.036, 0.26, 8, 'x', elemCol, { pos: [0.36, -0.05, -0.145], emissive: 1.0 });
-  mb.addBox(0.24, 0.042, 0.045, rarityCol, { pos: [-0.14, 0.02, -0.125], emissive: 0.94 });
-  mb.addBox(0.24, 0.042, 0.045, rarityCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.94 });
+  const sideCrestCol = isMaliwan ? trimCol : rarityCol;
+  mb.addBox(isMaliwan ? 0.16 : 0.24, 0.042, 0.045, sideCrestCol, { pos: [-0.14, 0.02, -0.125], emissive: 0.94 });
+  mb.addBox(isMaliwan ? 0.16 : 0.24, 0.042, 0.045, sideCrestCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.94 });
 
   return {
     mesh: mb.build(),
@@ -187,6 +195,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
   }
 
   const mb = new MeshBuilder();
+  const isMaliwan = weapon.manufacturer === 'maliwan';
 
   // 1. RECEIVER & MANUFACTURER CHASSIS
   mb.addChamferBeamX(1.38, 0.34, 0.28, 0.065, bodyCol, { pos: [0.1, 0.08, 0] });
@@ -227,13 +236,12 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addBox(0.86, 0.24, 0.2, bodyDark, { pos: [-0.9, 0.04, 0] });
     mb.addBox(0.18, 0.38, 0.22, mutedTrim, { pos: [-1.36, -0.02, 0] });
     mb.addBox(0.28, 0.05, 0.24, elemCol, { pos: [-0.9, 0.16, 0], emissive: 0.85 });
-  } else if (weapon.manufacturer === 'maliwan') {
-    // Maliwan: sleek contoured futuristic frame + dual-element indicator rings (primary + altElement!)
-    const altCol = weapon.altElement ? ELEMENT_TABLE[weapon.altElement].rgb : trimCol;
+  } else if (isMaliwan) {
+    // V12.1 Maliwan 2+1 Palette Restraint: sleek deep-violet chassis + vivid magenta accent ring/strip + compact active element coil (<= 15%)
     mb.addChamferBeamX(1.06, 0.26, 0.36, 0.08, bodyCol, { pos: [0.22, 0.06, 0] });
-    mb.addHoop(0.19, 0.024, 12, 'yz', elemCol, { pos: [0.56, 0.06, 0], emissive: 1.0 });
-    mb.addHoop(0.15, 0.02, 12, 'yz', altCol, { pos: [0.24, 0.06, 0], emissive: 0.92 });
-    mb.addBox(0.56, 0.045, 0.38, altCol, { pos: [-0.08, -0.08, 0], emissive: 0.9 });
+    mb.addHoop(0.168, 0.018, 12, 'yz', elemCol, { pos: [0.56, 0.06, 0], emissive: 1.0 });
+    mb.addHoop(0.142, 0.015, 12, 'yz', trimCol, { pos: [0.24, 0.06, 0], emissive: 0.9 });
+    mb.addBox(0.42, 0.032, 0.37, trimCol, { pos: [-0.08, -0.08, 0], emissive: 0.88 });
     mb.addChamferBeamX(0.96, 0.18, 0.16, 0.05, bodyLight, { pos: [-0.94, 0.04, 0], rot: [0, 0, 0.08] });
     mb.addBox(0.12, 0.36, 0.18, mutedTrim, { pos: [-1.4, -0.04, 0] });
   } else {
@@ -261,7 +269,10 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addChamferBeamX(0.95, 0.26, 0.24, 0.065, bodyDark, { pos: [1.12, 0.07, 0] });
     mb.addBox(0.72, 0.04, 0.26, mutedTrim, { pos: [1.12, 0.17, 0] });
     for (let i = 0; i < 4; i++) {
-      mb.addBox(0.09, 0.05, 0.27, elemCol, { pos: [0.84 + i * 0.18, 0.07, 0], emissive: 0.85 });
+      mb.addBox(0.09, 0.05, 0.27, isMaliwan && i % 2 === 1 ? mutedTrim : elemCol, {
+        pos: [0.84 + i * 0.18, 0.07, 0],
+        emissive: isMaliwan && i % 2 === 1 ? 0 : 0.85,
+      });
     }
     mb.addCylinder(0.062, 0.068, 0.65, 10, 'x', GUNMETAL, { pos: [1.74, 0.09, 0] });
     mb.addChamferBeamX(0.26, 0.16, 0.16, 0.04, DARK_STEEL, { pos: [2.04, 0.09, 0] });
@@ -296,7 +307,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     // Vault Arc Seeker: sleek low-profile induction rings around glowing central arc rod + side emitters
     mb.addChamferBeamX(0.66, 0.24, 0.28, 0.05, bodyDark, { pos: [1.0, 0.06, 0] });
     mb.addCylinder(0.042, 0.052, 1.38, 10, 'x', elemCol, { pos: [1.58, 0.06, 0], emissive: 1.0 });
-    mb.addHoop(0.14, 0.022, 12, 'yz', rarityCol, { pos: [1.28, 0.06, 0], emissive: 0.95 });
+    mb.addHoop(0.14, 0.022, 12, 'yz', isMaliwan ? trimCol : rarityCol, { pos: [1.28, 0.06, 0], emissive: 0.95 });
     mb.addHoop(0.12, 0.02, 12, 'yz', mutedTrim, { pos: [1.62, 0.06, 0] });
     mb.addHoop(0.1, 0.018, 10, 'yz', elemCol, { pos: [1.94, 0.06, 0], emissive: 1.0 });
     mb.addBox(0.45, 0.045, 0.06, bodyLight, { pos: [2.05, 0.14, 0.12] });
@@ -378,7 +389,7 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     mb.addChamferBeamX(0.48, 0.05, 0.22, 0.02, DARK_STEEL, { pos: [0.08, 0.32, 0] });
     mb.addBox(0.28, 0.045, 0.03, mutedTrim, { pos: [0.08, 0.36, 0.14] });
     mb.addBox(0.28, 0.045, 0.03, mutedTrim, { pos: [0.08, 0.36, -0.14] });
-    mb.addHoop(0.072, 0.014, 10, 'yz', rarityCol, { pos: [0.1, 0.39, 0.165], emissive: 1.0 });
+    mb.addHoop(0.072, 0.014, 10, 'yz', isMaliwan ? trimCol : rarityCol, { pos: [0.1, 0.39, 0.165], emissive: 1.0 });
     mb.addHoop(0.072, 0.014, 10, 'yz', elemCol, { pos: [0.1, 0.39, -0.165], emissive: 1.0 });
   }
 
@@ -388,9 +399,13 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     pos: [0.34, -0.04, -0.215],
     emissive: 1.0,
   });
-  mb.addBox(0.38, 0.055, 0.06, rarityCol, { pos: [-0.08, 0.02, 0.165], emissive: 0.92 });
-  mb.addBox(0.3, 0.055, 0.06, rarityCol, { pos: [-0.08, 0.02, -0.165], emissive: 0.92 });
-  mb.addBox(0.28, 0.055, 0.06, elemCol, { pos: [0.68, -0.05, 0.155], emissive: 0.92 });
+  const flankCrestCol = isMaliwan ? trimCol : rarityCol;
+  mb.addBox(isMaliwan ? 0.24 : 0.38, 0.055, 0.06, flankCrestCol, { pos: [-0.08, 0.02, 0.165], emissive: 0.92 });
+  mb.addBox(isMaliwan ? 0.22 : 0.3, 0.055, 0.06, flankCrestCol, { pos: [-0.08, 0.02, -0.165], emissive: 0.92 });
+  mb.addBox(0.28, 0.055, 0.06, isMaliwan ? mutedTrim : elemCol, {
+    pos: [0.68, -0.05, 0.155],
+    emissive: isMaliwan ? 0 : 0.92,
+  });
 
   return {
     mesh: mb.build(),

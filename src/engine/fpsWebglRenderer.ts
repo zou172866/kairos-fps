@@ -43,6 +43,11 @@ import {
   buildVaultCoinMesh,
   buildVaultPortalMesh,
 } from './enemyGeometry';
+import {
+  buildGunLeftHandMesh,
+  buildGunRightHandMesh,
+  buildKnifeRightHandMesh,
+} from './handGeometry';
 import { buildKnifeMesh, KNIFE_SKIN_MAP } from './knifeGeometry';
 import {
   cameraForward,
@@ -80,6 +85,8 @@ import {
   SHIELD_WALL_VERT,
   SKY_FRAG,
   SKY_VERT,
+  SMEAR_FRAG,
+  SMEAR_VERT,
 } from './shaders';
 import { buildLootPickupMesh, buildThrownWeaponMesh, buildWeaponMesh } from './weaponGeometry';
 
@@ -102,6 +109,7 @@ interface OutlineUniforms {
   uFogColor: WebGLUniformLocation | null;
   uFogParams: WebGLUniformLocation | null;
   uFogScale: WebGLUniformLocation | null;
+  uImpactFrame: WebGLUniformLocation | null;
 }
 
 interface CelUniforms {
@@ -123,6 +131,9 @@ interface CelUniforms {
   uCamUp: WebGLUniformLocation | null;
   uIsFloor: WebGLUniformLocation | null;
   uHatchOffset: WebGLUniformLocation | null;
+  uGradeTint: WebGLUniformLocation | null;
+  uImpactFrame: WebGLUniformLocation | null;
+  uImpactBlack: WebGLUniformLocation | null;
 }
 
 interface CreaseUniforms {
@@ -143,6 +154,12 @@ interface ShadowUniforms {
   uAlpha: WebGLUniformLocation | null;
 }
 
+interface SmearUniforms {
+  uViewProj: WebGLUniformLocation | null;
+  uColor: WebGLUniformLocation | null;
+  uIntensity: WebGLUniformLocation | null;
+}
+
 interface SkyUniforms {
   uCamForward: WebGLUniformLocation | null;
   uCamRight: WebGLUniformLocation | null;
@@ -154,6 +171,7 @@ interface SkyUniforms {
   uTime: WebGLUniformLocation | null;
   uTimeWarp: WebGLUniformLocation | null;
   uArenaMode: WebGLUniformLocation | null;
+  uImpactFrame: WebGLUniformLocation | null;
 }
 
 interface BeamUniforms {
@@ -213,6 +231,29 @@ const MAX_PARTICLES = 960;
 const RING_SEGS = 28;
 const MAX_LINE_VERTS = 128;
 const STREAM_LINE_MAX_VERTS = 4096;
+const SMEAR_MAX_SAMPLES = 14;
+
+const ZERO_VEC3: Vec3 = [0, 0, 0];
+const TRAIN_ENEMY_RIM: Vec3 = [0.12, 0.92, 1.0];
+
+/** Exact local-space blade root & tip endpoints for all 6 knives (drives P1-3 hard-cut comic smear ribbon) */
+const KNIFE_BLADE_ENDPOINTS: Record<KnifeSkinId, { root: Vec3; tip: Vec3 }> = {
+  butterfly: { root: [0, 0.04, -0.02], tip: [0, 0.955, -0.095] },
+  karambit: { root: [0, 0.06, -0.03], tip: [0, 0.455, -0.576] },
+  katana: { root: [0, 0.095, -0.01], tip: [0, 1.155, -0.126] },
+  phase: { root: [0, 0.24, -0.02], tip: [0, 1.08, -0.032] },
+  kunai: { root: [0, 0.09, 0], tip: [0, 0.965, 0] },
+  scythe: { root: [0, 0.42, -0.1], tip: [0, 0.042, -0.742] },
+};
+
+function transformPointInto(m: Mat4, p: Vec3, out: Float32Array, offset: number): void {
+  const x = p[0];
+  const y = p[1];
+  const z = p[2];
+  out[offset] = m[0] * x + m[4] * y + m[8] * z + m[12];
+  out[offset + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+  out[offset + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+}
 
 function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
@@ -282,6 +323,7 @@ export class FpsWebGLRenderer {
   private shieldWallProg: WebGLProgram;
   private particleProg: WebGLProgram;
   private shadowProg: WebGLProgram;
+  private smearProg: WebGLProgram;
 
   private skyU: SkyUniforms;
   private outlineU: OutlineUniforms;
@@ -291,6 +333,7 @@ export class FpsWebGLRenderer {
   private shieldWallU: ShieldWallUniforms;
   private particleU: ParticleUniforms;
   private shadowU: ShadowUniforms;
+  private smearU: SmearUniforms;
 
   // Static & shared GPU caches
   private skyVao: WebGLVertexArrayObject;
@@ -330,6 +373,10 @@ export class FpsWebGLRenderer {
   private lootPickupGpus: Record<RarityId, GpuMesh>;
   private knifeGpus: Record<KnifeSkinId, GpuMesh>;
   private thrownWeaponGpus: Record<ElementId, GpuMesh>;
+  private gunRightHandGpu: GpuMesh;
+  private gunLeftHandGpu: GpuMesh;
+  private knifeHandClosedGpu: GpuMesh;
+  private knifeHandOpenGpu: GpuMesh;
 
   // Dynamic ViewModel cache
   private weaponGpu: GpuMesh | null = null;
@@ -347,11 +394,39 @@ export class FpsWebGLRenderer {
   private lastGunDrawProgress = 0;
   private gunSpringStyle: 'twitch' | 'draw' = 'draw';
 
-  // V11.5.4 Sub-frame 3D Knife Motion-Smear Trail tracking (effective 240Hz silk on 60Hz screens!)
-  private lastKnifeTrailSkin: KnifeSkinId | null = null;
-  private lastKnifeTrailDrawP = 0;
-  private lastKnifeTrailInspectP = 0;
-  private lastKnifeTrailMeleeP = 0;
+  // V12.1 P1-3 Zero-GC 8-Sample Blade Smear Ring Buffer (replaces translucent whole-knife ghost taps)
+  private smearRoots = new Float32Array(SMEAR_MAX_SAMPLES * 3);
+  private smearTips = new Float32Array(SMEAR_MAX_SAMPLES * 3);
+  private smearHead = 0;
+  private smearCount = 0;
+  private smearSkin: KnifeSkinId | null = null;
+  private smearLastElapsed = -1;
+  private smearStripVerts = new Float32Array(SMEAR_MAX_SAMPLES * 2 * 5);
+  private smearTipLineVerts = new Float32Array(SMEAR_MAX_SAMPLES * 3);
+  private smearCurRoot = new Float32Array(3);
+  private smearCurTip = new Float32Array(3);
+  private knifePoseOut = {
+    tx: 0,
+    ty: 0,
+    tz: -0.455,
+    rotX: 0,
+    rotY: 0,
+    rotZ: 0,
+    baseTx: 0.245,
+    baseTy: -0.205,
+    baseTz: -0.455,
+    baseRotX: -0.14,
+    baseRotY: 0.28,
+    baseRotZ: 0.14,
+    handRotX: -0.14,
+    handRotY: 0.28,
+    handRotZ: 0.14,
+    flashAmt: 0,
+    sheenRimBoost: 0,
+    tossAlpha: 0,
+    catchAlpha: 0,
+    heroHold: 0,
+  };
 
   // Dynamic FX buffers
   private beamVao: WebGLVertexArrayObject;
@@ -364,6 +439,8 @@ export class FpsWebGLRenderer {
   private lineBuf: WebGLBuffer;
   private shadowVao: WebGLVertexArrayObject;
   private shadowBuf: WebGLBuffer;
+  private smearVao: WebGLVertexArrayObject;
+  private smearBuf: WebGLBuffer;
   private lineCursor = 0;
   private particleStaging = new Float32Array(MAX_PARTICLES * 8);
   private ringVerts = new Float32Array((RING_SEGS + 1) * 3);
@@ -391,15 +468,19 @@ export class FpsWebGLRenderer {
   private mTmp: Mat4 = new Float32Array(16);
   private mVmProj: Mat4 = new Float32Array(16);
   private mVmModel: Mat4 = new Float32Array(16);
+  private mHandLocal: Mat4 = new Float32Array(16);
   private batchMatPool: Mat4[] = [];
   private batchItemsPool: Array<{ model: Mat4; flashAmt: number; rimRgb?: Vec3 }> = [];
 
-  // V12.0 Per-frame reusable atmosphere & shader state (zero per-frame heap allocations)
+  // V12.0/V12.1 Per-frame reusable atmosphere, grading & impact frame state (zero per-frame heap allocations)
   private frameFogColor: Vec3 = [0.16, 0.19, 0.24];
   private frameFogParams: Vec3 = [18, 95, 0.55];
   private frameCamUp: Vec3 = [0, 1, 0];
   private frameHatchOffsetX = 0;
   private frameHatchOffsetY = 0;
+  private frameGradeTint: Vec3 = [1, 1, 1];
+  private frameImpactAlpha = 0;
+  private impactFrameEnabled = true;
 
   public lastViewProj: Mat4 = mat4Identity();
 
@@ -426,6 +507,7 @@ export class FpsWebGLRenderer {
     this.shieldWallProg = createProgram(gl, SHIELD_WALL_VERT, SHIELD_WALL_FRAG);
     this.particleProg = createProgram(gl, PARTICLE_VERT, PARTICLE_FRAG);
     this.shadowProg = createProgram(gl, SHADOW_VERT, SHADOW_FRAG);
+    this.smearProg = createProgram(gl, SMEAR_VERT, SMEAR_FRAG);
 
     this.skyU = {
       uCamForward: gl.getUniformLocation(this.skyProg, 'uCamForward'),
@@ -438,6 +520,7 @@ export class FpsWebGLRenderer {
       uTime: gl.getUniformLocation(this.skyProg, 'uTime'),
       uTimeWarp: gl.getUniformLocation(this.skyProg, 'uTimeWarp'),
       uArenaMode: gl.getUniformLocation(this.skyProg, 'uArenaMode'),
+      uImpactFrame: gl.getUniformLocation(this.skyProg, 'uImpactFrame'),
     };
     this.outlineU = {
       uModel: gl.getUniformLocation(this.outlineProg, 'uModel'),
@@ -450,6 +533,7 @@ export class FpsWebGLRenderer {
       uFogColor: gl.getUniformLocation(this.outlineProg, 'uFogColor'),
       uFogParams: gl.getUniformLocation(this.outlineProg, 'uFogParams'),
       uFogScale: gl.getUniformLocation(this.outlineProg, 'uFogScale'),
+      uImpactFrame: gl.getUniformLocation(this.outlineProg, 'uImpactFrame'),
     };
     this.celU = {
       uModel: gl.getUniformLocation(this.celProg, 'uModel'),
@@ -470,6 +554,9 @@ export class FpsWebGLRenderer {
       uCamUp: gl.getUniformLocation(this.celProg, 'uCamUp'),
       uIsFloor: gl.getUniformLocation(this.celProg, 'uIsFloor'),
       uHatchOffset: gl.getUniformLocation(this.celProg, 'uHatchOffset'),
+      uGradeTint: gl.getUniformLocation(this.celProg, 'uGradeTint'),
+      uImpactFrame: gl.getUniformLocation(this.celProg, 'uImpactFrame'),
+      uImpactBlack: gl.getUniformLocation(this.celProg, 'uImpactBlack'),
     };
     this.creaseU = {
       uModel: gl.getUniformLocation(this.creaseProg, 'uModel'),
@@ -505,6 +592,11 @@ export class FpsWebGLRenderer {
       uViewProj: gl.getUniformLocation(this.shadowProg, 'uViewProj'),
       uColor: gl.getUniformLocation(this.shadowProg, 'uColor'),
       uAlpha: gl.getUniformLocation(this.shadowProg, 'uAlpha'),
+    };
+    this.smearU = {
+      uViewProj: gl.getUniformLocation(this.smearProg, 'uViewProj'),
+      uColor: gl.getUniformLocation(this.smearProg, 'uColor'),
+      uIntensity: gl.getUniformLocation(this.smearProg, 'uIntensity'),
     };
 
     const sVao = gl.createVertexArray();
@@ -594,6 +686,20 @@ export class FpsWebGLRenderer {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
 
+    // V12.1 P1-3 Dynamic Blade Smear Ribbon VAO (pos3 + uv2 = 20 bytes, 16 vertices TRIANGLE_STRIP)
+    const smVao = gl.createVertexArray();
+    const smBuf = gl.createBuffer();
+    if (!smVao || !smBuf) throw new Error('Smear ribbon buffer creation failed');
+    this.smearVao = smVao;
+    this.smearBuf = smBuf;
+    gl.bindVertexArray(this.smearVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.smearBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, SMEAR_MAX_SAMPLES * 2 * 5 * 4, gl.STREAM_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+
     gl.bindVertexArray(null);
 
     // Upload cached enemy & world prop meshes once
@@ -678,6 +784,12 @@ export class FpsWebGLRenderer {
       incendiary: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.incendiary.rgb)),
       cryo: this.uploadMesh(buildThrownWeaponMesh(ELEMENT_TABLE.cryo.rgb)),
     };
+
+    // V12.1 P1-2 First-Person Comic Mechanical Tactical Gloves (4 GPU meshes)
+    this.gunRightHandGpu = this.uploadMesh(buildGunRightHandMesh());
+    this.gunLeftHandGpu = this.uploadMesh(buildGunLeftHandMesh());
+    this.knifeHandClosedGpu = this.uploadMesh(buildKnifeRightHandMesh('closed'));
+    this.knifeHandOpenGpu = this.uploadMesh(buildKnifeRightHandMesh('open'));
 
     this.rebuildArena('mocha', 'plaza');
     gl.enable(gl.DEPTH_TEST);
@@ -801,6 +913,16 @@ export class FpsWebGLRenderer {
     this.sizeDirty = true;
   }
 
+  public setImpactFrameEnabled(enabled: boolean): void {
+    this.impactFrameEnabled = Boolean(enabled);
+  }
+
+  private resetSmearBuffer(): void {
+    this.smearHead = 0;
+    this.smearCount = 0;
+    this.smearSkin = null;
+  }
+
   public resize(): void {
     const rawDpr = window.devicePixelRatio || 1;
     const baseDpr = Math.min(rawDpr, 2.0);
@@ -892,6 +1014,8 @@ export class FpsWebGLRenderer {
     const gl = this.gl;
     const fc = this.frameFogColor;
     const fp = this.frameFogParams;
+    const gt = this.frameGradeTint;
+    const imp = this.frameImpactAlpha;
     const emScale = shared.envEmissive ? 0.68 : 1.0;
     const emPulse = shared.envEmissive ? 0.03 : 0.12;
 
@@ -908,6 +1032,7 @@ export class FpsWebGLRenderer {
       gl.uniform3f(this.outlineU.uFogColor, fc[0], fc[1], fc[2]);
       gl.uniform3f(this.outlineU.uFogParams, fp[0], fp[1], fp[2]);
       gl.uniform1f(this.outlineU.uFogScale, shared.fogScale);
+      gl.uniform1f(this.outlineU.uImpactFrame, imp);
       gl.bindVertexArray(gpu.vao);
       for (let i = 0; i < count; i++) {
         gl.uniformMatrix4fv(this.outlineU.uModel, false, items[i].model);
@@ -934,6 +1059,9 @@ export class FpsWebGLRenderer {
     gl.uniform3f(this.celU.uCamUp, this.frameCamUp[0], this.frameCamUp[1], this.frameCamUp[2]);
     gl.uniform1f(this.celU.uIsFloor, 0.0);
     gl.uniform2f(this.celU.uHatchOffset, this.frameHatchOffsetX, this.frameHatchOffsetY);
+    gl.uniform3f(this.celU.uGradeTint, gt[0], gt[1], gt[2]);
+    gl.uniform1f(this.celU.uImpactFrame, imp);
+    gl.uniform1f(this.celU.uImpactBlack, 0.0);
     gl.bindVertexArray(gpu.vao);
     for (let i = 0; i < count; i++) {
       const it = items[i];
@@ -991,12 +1119,15 @@ export class FpsWebGLRenderer {
     envEmissive?: boolean;
     isViewmodel?: boolean;
     isFloor?: boolean;
+    impactBlack?: boolean;
   }): void {
     const gl = this.gl;
     const fc = this.frameFogColor;
     const fp = this.frameFogParams;
+    const gt = this.frameGradeTint;
     const isVm = Boolean(opts.isViewmodel);
     const fogScale = isVm ? 0.0 : opts.fogScale;
+    const imp = isVm ? 0.0 : this.frameImpactAlpha;
     const emScale = opts.envEmissive ? 0.68 : 1.0;
     const emPulse = opts.envEmissive ? 0.03 : 0.12;
 
@@ -1015,11 +1146,12 @@ export class FpsWebGLRenderer {
       gl.uniform3f(this.outlineU.uFogColor, fc[0], fc[1], fc[2]);
       gl.uniform3f(this.outlineU.uFogParams, fp[0], fp[1], fp[2]);
       gl.uniform1f(this.outlineU.uFogScale, fogScale);
+      gl.uniform1f(this.outlineU.uImpactFrame, imp);
       gl.bindVertexArray(opts.gpu.vao);
       gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
     }
 
-    // Pass 2: 3-Band Cel Shading + Procedural Floor Grid + Camera-Stabilized Hatching + Fresnel Rim + Fog
+    // Pass 2: 3-Band Cel Shading + Procedural Floor Grid + Camera-Stabilized Hatching + Fresnel Rim + Fog + Grade/Impact
     gl.useProgram(this.celProg);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
@@ -1041,10 +1173,14 @@ export class FpsWebGLRenderer {
     if (isVm) {
       gl.uniform3f(this.celU.uCamUp, 0.0, 1.0, 0.0);
       gl.uniform2f(this.celU.uHatchOffset, 0.0, 0.0);
+      gl.uniform3f(this.celU.uGradeTint, 1.0, 1.0, 1.0);
     } else {
       gl.uniform3f(this.celU.uCamUp, this.frameCamUp[0], this.frameCamUp[1], this.frameCamUp[2]);
       gl.uniform2f(this.celU.uHatchOffset, this.frameHatchOffsetX, this.frameHatchOffsetY);
+      gl.uniform3f(this.celU.uGradeTint, gt[0], gt[1], gt[2]);
     }
+    gl.uniform1f(this.celU.uImpactFrame, imp);
+    gl.uniform1f(this.celU.uImpactBlack, !isVm && opts.impactBlack ? 1.0 : 0.0);
     gl.uniform1f(this.celU.uIsFloor, opts.isFloor ? 1.0 : 0.0);
     gl.bindVertexArray(opts.gpu.vao);
     gl.drawArrays(gl.TRIANGLES, 0, opts.gpu.vertexCount);
@@ -1284,6 +1420,35 @@ export class FpsWebGLRenderer {
       this.frameFogColor[1] = 0.19;
       this.frameFogColor[2] = 0.24;
     }
+
+    // V12.1 P2-3 Per-Mode Comic Color Grading Tint (applied to world geometry only; ViewModels stay [1,1,1])
+    if (state.arenaId === 'plaza') {
+      this.frameGradeTint[0] = 0.95;
+      this.frameGradeTint[1] = 0.99;
+      this.frameGradeTint[2] = 1.05;
+    } else if (state.arenaId === 'sky-islands') {
+      this.frameGradeTint[0] = 0.96;
+      this.frameGradeTint[1] = 0.95;
+      this.frameGradeTint[2] = 1.07;
+    } else if (state.arenaId === 'train-heist' || state.arenaId === 'train-orbital') {
+      this.frameGradeTint[0] = 1.06;
+      this.frameGradeTint[1] = 0.98;
+      this.frameGradeTint[2] = 0.90;
+    } else if (state.arenaId === 'citadel' || state.arenaId === 'train-foundry') {
+      this.frameGradeTint[0] = 1.06;
+      this.frameGradeTint[1] = 0.93;
+      this.frameGradeTint[2] = 0.92;
+    } else {
+      // speedrun-* crisp clean neutral
+      this.frameGradeTint[0] = 1.0;
+      this.frameGradeTint[1] = 1.01;
+      this.frameGradeTint[2] = 1.02;
+    }
+
+    // V12.1 P2-1 Kill Impact Frame (<= 16ms): strictly gated by user photosensitivity toggle & active playing phase
+    const rawImpact = state.impactFrameAlpha ?? 0;
+    this.frameImpactAlpha =
+      this.impactFrameEnabled && state.phase === 'playing' && rawImpact > 0.001 ? clamp01(rawImpact) : 0.0;
 
     // Ensure clean depth state before opaque world geometry (Early-Z Sky Dome runs after opaque pass!)
     gl.enable(gl.DEPTH_TEST);
@@ -2212,6 +2377,7 @@ export class FpsWebGLRenderer {
     }
 
     // 3D Cel-Shaded Enemies (strict uniform scale = 1 so normals & head spheres match 1:1)
+    let drewImpactVictim = false;
     for (const e of state.enemies) {
       if (e.dead) continue;
       let gpu = this.enemyGpus[e.kind];
@@ -2267,12 +2433,20 @@ export class FpsWebGLRenderer {
       } else if (e.cryoTimer > 0) {
         rimRgb = [0.04, 0.88, 0.92];
       }
+      if (state.arenaId === 'train-heist' || state.arenaId === 'train-orbital') {
+        rimRgb = TRAIN_ENEMY_RIM;
+      }
 
       const stunFlash = e.state === 'stunned' ? 0.16 + 0.14 * Math.sin(state.elapsed * 20) : 0;
       const archonOverdriveFlash =
         e.kind === 'archon' && e.phase2Triggered ? 0.12 + 0.12 * Math.sin(state.elapsed * 12) : 0;
       const elitePulseFlash = eliteMeta ? 0.08 + 0.08 * Math.sin(state.elapsed * 8.5 + e.id) : 0;
       const enemyOutlineScale = e.kind === 'boss' || e.kind === 'archon' ? 2.0 : eliteMeta ? 1.75 : 1.6;
+      const isImpactVictim =
+        this.frameImpactAlpha > 0.01 && state.impactVictimId !== null && e.id === state.impactVictimId;
+      if (isImpactVictim) {
+        drewImpactVictim = true;
+      }
       this.drawCelObject({
         gpu,
         model,
@@ -2292,7 +2466,39 @@ export class FpsWebGLRenderer {
         lightMode,
         elapsed: state.elapsed,
         fogScale: 0.35,
+        impactBlack: isImpactVictim,
       });
+    }
+
+    // V12.1 P2-1 Slain Kill Impact Victim Silhouette (enemies are spliced immediately on kill, so render frozen black silhouette from impactVictimPose!)
+    if (this.frameImpactAlpha > 0.01 && !drewImpactVictim && state.impactVictimPose) {
+      const p = state.impactVictimPose;
+      const victimGpu = this.enemyGpus[p.kind];
+      if (victimGpu) {
+        const victimModel = mat4SetTRSUniformInto(this.mWork, p.x, p.y, p.z, p.yaw, 0, 0, p.scale);
+        const victimOutlineScale = p.isBossOrArchon ? 2.0 : p.isElite ? 1.75 : 1.6;
+        this.drawCelObject({
+          gpu: victimGpu,
+          model: victimModel,
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: true,
+          outlineWidth: worldOutlineW * victimOutlineScale,
+          outlineDistFactor: 0.085,
+          outlineMinClamp: 0.5,
+          outlineMaxClamp: 3.1,
+          depthBias: 0.0022,
+          flashAmt: 0,
+          rimRgb: ZERO_VEC3,
+          lineStrength,
+          creaseAlpha,
+          lightMode,
+          elapsed: state.elapsed,
+          fogScale: 0.35,
+          impactBlack: true,
+        });
+      }
     }
 
     // Enemy 3D Energy Projectiles
@@ -2357,6 +2563,7 @@ export class FpsWebGLRenderer {
     gl.uniform1f(this.skyU.uTime, state.elapsed);
     gl.uniform1f(this.skyU.uTimeWarp, effTimeWarp);
     gl.uniform1f(this.skyU.uArenaMode, arenaSkyMode);
+    gl.uniform1f(this.skyU.uImpactFrame, this.frameImpactAlpha);
     gl.bindVertexArray(this.skyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -3747,6 +3954,7 @@ export class FpsWebGLRenderer {
       this.gunPoseVel.fill(0);
       this.lastGunPoseMode = 'idle';
       this.lastGunPoseElapsed = state.elapsed;
+      this.resetSmearBuffer();
     }
 
     if (state.phase !== 'title' && state.isKnifeActive) {
@@ -3765,13 +3973,13 @@ export class FpsWebGLRenderer {
       const bobX = Math.cos(vm.walkPhase) * 0.017 * vm.walkSpeedNorm;
       const bobY = Math.abs(Math.sin(vm.walkPhase)) * 0.018 * vm.walkSpeedNorm;
 
-      // Pure analytical knife pose evaluator (shared by solid main blade + 4-tap sub-frame motion-smear trail!)
+      // Pure analytical zero-GC knife pose evaluator (V12.1 Hero Frame hold + grounded hand coupling)
       const evalKnifePose = (drawP: number, inspectP: number, meleeP: number) => {
         const drawActive = drawP > 0;
         const effectiveSwapDip = drawActive ? 0 : vm.swapDip;
 
-        let tx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025;
-        let ty =
+        const baseTx = 0.245 + breathX + bobX + vm.swayX * 1.15 - vm.sprintAlpha * 0.025;
+        const baseTy =
           -0.205 +
           breathY -
           bobY +
@@ -3779,13 +3987,25 @@ export class FpsWebGLRenderer {
           effectiveSwapDip * 0.32 -
           vm.slideTilt * 0.05 -
           vm.crouchAlpha * 0.018;
-        let tz = -0.455 + vm.sprintAlpha * 0.02;
+        const baseTz = -0.455 + vm.sprintAlpha * 0.02;
+        const baseRotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16;
+        const baseRotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12;
+        const baseRotZ = 0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06;
 
-        let rotX = -0.14 - effectiveSwapDip * 0.95 - vm.sprintAlpha * 0.16;
-        let rotY = 0.28 + effectiveSwapDip * 1.6 + vm.sprintAlpha * 0.12;
-        let rotZ = 0.14 + vm.slideTilt * 0.26 + vm.sprintAlpha * 0.14 - vm.crouchAlpha * 0.06;
+        let tx = baseTx;
+        let ty = baseTy;
+        let tz = baseTz;
+        let rotX = baseRotX;
+        let rotY = baseRotY;
+        let rotZ = baseRotZ;
+        let spinRotX = 0;
+        let spinRotY = 0;
+        let spinRotZ = 0;
         let flashAmt = effectiveSwapDip * 0.22;
         let sheenRimBoost = 0;
+        let tossAlpha = 0;
+        let catchAlpha = 0;
+        let heroHold = 0;
 
         // V11.5.4 Cinema-Grade Airborne Toss-and-Catch Knife Draw (capped <=15deg/frame at 60Hz for buttery readability!)
         if (drawActive && meleeP <= 0) {
@@ -3799,10 +4019,14 @@ export class FpsWebGLRenderer {
             const airSpin = easeInOutRange(0.06, 0.76, p);
             const palmCatch = catchImpact(p, 0.74);
             const latchSnap = dampedCatch(p, 0.76);
+            tossAlpha = Math.max(tossAlpha, tossArc);
+            catchAlpha = Math.max(catchAlpha, palmCatch);
             tx += 0.055 * entryInv - 0.075 * tossArc + 0.016 * latchSnap;
             ty += -0.135 * entryInv + 0.16 * tossArc - 0.042 * palmCatch;
             tz += -0.042 * tossArc + 0.012 * palmCatch;
-            rotZ -= (1 - airSpin) * Math.PI * 2 - 0.22 * latchSnap;
+            const sZ = -(1 - airSpin) * Math.PI * 2;
+            rotZ += sZ + 0.22 * latchSnap;
+            spinRotZ += sZ;
             rotX += Math.sin(airSpin * Math.PI * 2) * 0.46 * tossArc - 0.2 * palmCatch;
             rotY += -0.44 * softInv + 0.38 * tossArc + 0.24 * latchSnap;
             flashAmt = Math.max(flashAmt, 0.2 * tossArc + 0.28 * palmCatch);
@@ -3813,10 +4037,14 @@ export class FpsWebGLRenderer {
             const ringSpin = easeInOutRange(0.05, 0.8, p);
             const spinBell = Math.sin(ringSpin * Math.PI);
             const palmCatch = catchImpact(p, 0.76);
+            tossAlpha = Math.max(tossAlpha, tossArc);
+            catchAlpha = Math.max(catchAlpha, palmCatch);
             tx += -0.095 * entryInv - 0.052 * tossArc - 0.022 * spinBell;
             ty += -0.13 * entryInv + 0.14 * tossArc + 0.024 * spinBell - 0.036 * palmCatch;
             tz += -0.034 * tossArc - 0.012 * spinBell;
-            rotX += (1 - ringSpin) * Math.PI * 2 - 0.16 * palmCatch;
+            const sX = (1 - ringSpin) * Math.PI * 2;
+            rotX += sX - 0.16 * palmCatch;
+            spinRotX += sX;
             rotY += -0.32 * softInv + 0.3 * tossArc - 0.22 * spinBell;
             rotZ += 0.36 * softInv + 0.28 * tossArc - 0.14 * spinBell;
             flashAmt = Math.max(flashAmt, 0.22 * tossArc + 0.18 * spinBell + 0.24 * palmCatch);
@@ -3827,10 +4055,14 @@ export class FpsWebGLRenderer {
             const tossArc = tossParabola(p, 0.16, 0.74);
             const bladeFlip = easeInOutRange(0.14, 0.78, p);
             const hiltCatch = catchImpact(p, 0.74);
+            tossAlpha = Math.max(tossAlpha, tossArc);
+            catchAlpha = Math.max(catchAlpha, hiltCatch);
             tx += -0.2 * (1 - unsheathe) - 0.068 * tossArc;
             ty += -0.11 * (1 - unsheathe) + 0.138 * tossArc - 0.042 * hiltCatch;
             tz += 0.02 * (1 - unsheathe) - 0.044 * tossArc;
-            rotZ += 1.38 * (1 - unsheathe) - (1 - bladeFlip) * Math.PI * 2;
+            const sZ = -(1 - bladeFlip) * Math.PI * 2;
+            rotZ += 1.38 * (1 - unsheathe) + sZ;
+            spinRotZ += sZ;
             rotY += -0.82 * (1 - unsheathe) + 0.36 * tossArc;
             rotX += 0.24 * (1 - unsheathe) + 0.32 * tossArc - 0.22 * hiltCatch;
             flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.28 * hiltCatch);
@@ -3840,10 +4072,14 @@ export class FpsWebGLRenderer {
             const tossArc = tossParabola(p, 0.05, 0.74);
             const hoverSpin = easeInOutRange(0.05, 0.78, p);
             const magCatch = catchImpact(p, 0.74);
+            tossAlpha = Math.max(tossAlpha, tossArc);
+            catchAlpha = Math.max(catchAlpha, magCatch);
             tx += -0.045 * entryInv - 0.04 * tossArc + Math.sin(hoverSpin * Math.PI * 2) * 0.022 * tossArc;
             ty += -0.13 * entryInv + 0.165 * tossArc - 0.04 * magCatch;
             tz += -0.036 * tossArc;
-            rotY -= (1 - hoverSpin) * Math.PI * 2;
+            const sY = -(1 - hoverSpin) * Math.PI * 2;
+            rotY += sY;
+            spinRotY += sY;
             rotX += 0.28 * tossArc - 0.18 * magCatch;
             rotZ += Math.sin(hoverSpin * Math.PI * 2) * 0.34 * tossArc;
             flashAmt = Math.max(flashAmt, 0.28 * tossArc + 0.34 * magCatch);
@@ -3853,10 +4089,14 @@ export class FpsWebGLRenderer {
             const tossArc = tossParabola(p, 0.06, 0.74);
             const airFlip = easeInOutRange(0.06, 0.76, p);
             const palmCatch = catchImpact(p, 0.74);
+            tossAlpha = Math.max(tossAlpha, tossArc);
+            catchAlpha = Math.max(catchAlpha, palmCatch);
             tx += -0.075 * entryInv - 0.068 * tossArc;
             ty += -0.14 * entryInv + 0.172 * tossArc - 0.046 * palmCatch;
             tz += -0.046 * tossArc + 0.014 * palmCatch;
-            rotX -= (1 - airFlip) * Math.PI * 2 + 0.24 * palmCatch;
+            const sX = -(1 - airFlip) * Math.PI * 2;
+            rotX += sX - 0.24 * palmCatch;
+            spinRotX += sX;
             rotY += 0.55 * tossArc - 0.18 * softInv;
             rotZ += Math.sin(airFlip * Math.PI * 2) * 0.36 * tossArc;
             flashAmt = Math.max(flashAmt, 0.24 * tossArc + 0.34 * palmCatch);
@@ -3866,10 +4106,14 @@ export class FpsWebGLRenderer {
             const tossArc = tossParabola(p, 0.06, 0.74);
             const wheelSpin = easeInOutRange(0.06, 0.78, p);
             const haftCatch = catchImpact(p, 0.74);
+            tossAlpha = Math.max(tossAlpha, tossArc);
+            catchAlpha = Math.max(catchAlpha, haftCatch);
             tx += 0.12 * entryInv - 0.082 * tossArc;
             ty += -0.145 * entryInv + 0.155 * tossArc - 0.046 * haftCatch;
             tz += -0.048 * tossArc;
-            rotX -= (1 - wheelSpin) * Math.PI * 2 + 0.22 * haftCatch;
+            const sX = -(1 - wheelSpin) * Math.PI * 2;
+            rotX += sX - 0.22 * haftCatch;
+            spinRotX += sX;
             rotZ += -0.78 * (1 - wheelSpin) + 0.34 * tossArc - 0.18 * haftCatch;
             rotY += 0.46 * softInv - 0.28 * tossArc;
             flashAmt = Math.max(flashAmt, 0.26 * tossArc + 0.32 * haftCatch);
@@ -3909,34 +4153,151 @@ export class FpsWebGLRenderer {
           }
         }
 
-        // V11.5.4 Silky Cinema-Rate Chainable F-Key / [3] Knife Inspect Routines (All 6 Skins, <=13deg/frame at 60Hz!)
+        // V12.1 P1-4 Hero Frame + Chainable F-Key / [3] Knife Inspect Routines (All 6 Skins!)
         if (inspectP > 0 && vm.inspectKind !== 'none' && vm.inspectKind !== 'weapon') {
           const p = clamp01(inspectP);
           const chain = vm.inspectChainCount ?? 0;
           const chainTier = chain === 0 ? 0 : chain % 2 === 1 ? 1 : 2;
           const env = inspectEnvelope(p, chain > 0 ? 0.09 : 0.14, 0.85);
-          const wristBreatheX = Math.sin(p * Math.PI * 4) * 0.008 * env;
-          const wristBreatheY = Math.cos(p * Math.PI * 3) * 0.007 * env;
+          const wristBreatheX = Math.sin(p * Math.PI * 4) * 0.006 * env;
+          const wristBreatheY = Math.cos(p * Math.PI * 3) * 0.005 * env;
 
-          if (state.knifeSkin === 'butterfly') {
-            if (chainTier === 0) {
-              const flipT = easeInOutRange(0.0, 0.56, p);
-              const admireT = smoothstep(0.52, 0.86, p);
-              tx += (-0.145 + Math.sin(admireT * Math.PI) * 0.025) * env + wristBreatheX;
-              ty += (0.092 + Math.sin(flipT * Math.PI) * 0.032) * env + wristBreatheY;
-              tz += 0.036 * env;
-              rotZ += flipT * Math.PI * 2 + Math.sin(flipT * Math.PI * 2) * 0.32;
-              rotX += Math.sin(flipT * Math.PI * 2) * 0.56 * env + Math.sin(admireT * Math.PI) * 0.18 * env;
-              rotY += (0.48 + Math.sin(admireT * Math.PI) * 0.42) * env;
-              flashAmt = Math.max(flashAmt, (0.08 + 0.16 * Math.sin(admireT * Math.PI)) * env);
-              sheenRimBoost = Math.max(sheenRimBoost, 0.28 * env);
-            } else if (chainTier === 1) {
+          if (chainTier === 0) {
+            // Smooth ~300ms Hero Frame hold plateau across p in [0.34, 0.58]
+            heroHold = smoothstep(0.24, 0.34, p) * (1 - smoothstep(0.58, 0.72, p));
+            const glintWave = Math.sin(clamp01((p - 0.34) / 0.24) * Math.PI) * heroHold;
+            const introSpin = easeInOutRange(0.0, 0.32, p);
+
+            let heroTx = 0.095;
+            let heroTy = -0.04;
+            let heroTz = -0.56;
+            let heroRotX = -0.5;
+            let heroRotY = 1.36;
+            let heroRotZ = 0.06;
+
+            if (state.knifeSkin === 'butterfly') {
+              // Quick crisp butterfly snap-flip -> Hero Frame broadside -> smooth lock return
+              const sZ = introSpin * Math.PI * 2;
+              rotZ += sZ;
+              spinRotZ += sZ;
+              rotX += Math.sin(introSpin * Math.PI * 2) * 0.36 * (1 - heroHold) * env;
+              tx += -0.11 * env + wristBreatheX;
+              ty += (0.075 + Math.sin(introSpin * Math.PI) * 0.025) * env + wristBreatheY;
+              heroTx = 0.102;
+              heroTy = -0.028;
+              heroTz = -0.57;
+              heroRotX = -0.54;
+              heroRotY = 1.36 + glintWave * 0.045;
+              heroRotZ = 0.06;
+              sheenRimBoost = Math.max(sheenRimBoost, (0.28 + 0.22 * glintWave) * env);
+              flashAmt = Math.max(flashAmt, (0.08 + 0.14 * glintWave) * env);
+            } else if (state.knifeSkin === 'karambit') {
+              // Silky ring-spin flourish -> Hero Frame crescent hook showcase
+              const sX = introSpin * Math.PI * 2;
+              rotX += sX;
+              spinRotX += sX;
+              tx += -0.115 * env + wristBreatheX;
+              ty += (0.082 + Math.sin(introSpin * Math.PI) * 0.018) * env + wristBreatheY;
+              heroTx = 0.116;
+              heroTy = 0.008;
+              heroTz = -0.50;
+              heroRotX = -0.26;
+              heroRotY = 1.38 + glintWave * 0.04;
+              heroRotZ = 0.05;
+              sheenRimBoost = Math.max(sheenRimBoost, (0.3 + 0.22 * glintWave) * env);
+              flashAmt = Math.max(flashAmt, (0.08 + 0.16 * glintWave) * env);
+            } else if (state.knifeSkin === 'katana') {
+              // Graceful diagonal iaido draw-pan -> broadside steel Hero Frame
+              const pan = smoothstep(0.08, 0.88, p);
+              tx += (-0.13 + Math.sin((pan - 0.5) * Math.PI) * 0.06) * env + wristBreatheX;
+              ty += (0.058 + Math.sin(pan * Math.PI) * 0.018) * env + wristBreatheY;
+              rotY += (-0.4 + pan * 0.9) * (1 - heroHold) * env;
+              rotX += -0.52 * (1 - heroHold) * env;
+              heroTx = 0.132;
+              heroTy = -0.032;
+              heroTz = -0.58;
+              heroRotX = -0.78;
+              heroRotY = 1.35 + glintWave * 0.05;
+              heroRotZ = 0.06;
+              sheenRimBoost = Math.max(sheenRimBoost, (0.32 + 0.24 * glintWave) * env);
+              flashAmt = Math.max(flashAmt, (0.08 + 0.18 * glintWave) * env);
+            } else if (state.knifeSkin === 'phase') {
+              // Weightless prism axial hover-spin -> crisp Hero Frame crystal showcase
+              const sY = introSpin * Math.PI * 2;
+              rotY += sY;
+              spinRotY += sY;
+              tx += -0.12 * env + wristBreatheX;
+              ty += (0.085 + Math.sin(p * Math.PI * 3) * 0.014) * env + wristBreatheY;
+              heroTx = 0.112;
+              heroTy = -0.052;
+              heroTz = -0.58;
+              heroRotX = -0.48;
+              heroRotY = 1.36 + glintWave * 0.05;
+              heroRotZ = 0.05;
+              sheenRimBoost = Math.max(sheenRimBoost, (0.36 + 0.26 * glintWave) * env);
+              flashAmt = Math.max(flashAmt, (0.12 + 0.18 * glintWave) * env);
+            } else if (state.knifeSkin === 'kunai') {
+              // Rapid shinobi ring-whip intro -> Hero Frame diamond blade hold (zero top-right tip clip!) -> neat exit flick
+              const sX = introSpin * Math.PI * 2;
+              const exitArc = tossParabola(p, 0.66, 0.94);
+              const exitCatch = catchImpact(p, 0.91);
+              tossAlpha = Math.max(tossAlpha, exitArc * 0.85);
+              catchAlpha = Math.max(catchAlpha, exitCatch * 0.8);
+              rotX += sX;
+              spinRotX += sX;
+              tx += -0.12 * env + wristBreatheX;
+              ty += (0.06 + exitArc * 0.075) * env + wristBreatheY;
+              tz += -0.028 * exitArc * env;
+              heroTx = 0.098;
+              heroTy = -0.042;
+              heroTz = -0.56;
+              heroRotX = -0.5;
+              heroRotY = 1.37 + glintWave * 0.045;
+              heroRotZ = 0.05;
+              sheenRimBoost = Math.max(sheenRimBoost, (0.32 + 0.24 * glintWave) * env);
+              flashAmt = Math.max(flashAmt, (0.1 + 0.18 * glintWave + 0.16 * exitArc) * env);
+            } else {
+              // Scythe: hooked crescent sweep -> deeper diagonal Hero Frame (zero crescent off-screen clip!)
+              const sX = introSpin * Math.PI * 2;
+              rotX += sX;
+              spinRotX += sX;
+              tx += -0.11 * env + wristBreatheX;
+              ty += (0.068 + Math.sin(introSpin * Math.PI) * 0.025) * env + wristBreatheY;
+              tz += -0.05 * env;
+              heroTx = 0.155;
+              heroTy = -0.012;
+              heroTz = -0.59;
+              heroRotX = -0.22;
+              heroRotY = 1.37 + glintWave * 0.045;
+              heroRotZ = 0.06;
+              sheenRimBoost = Math.max(sheenRimBoost, (0.34 + 0.24 * glintWave) * env);
+              flashAmt = Math.max(flashAmt, (0.1 + 0.18 * glintWave) * env);
+            }
+
+            if (heroHold > 1e-4) {
+              // Keep completed 2*PI intro spin cleanly represented in rot while blending smoothly into Hero Frame
+              const spinCarryX = Math.round(spinRotX / (Math.PI * 2)) * Math.PI * 2;
+              const spinCarryY = Math.round(spinRotY / (Math.PI * 2)) * Math.PI * 2;
+              const spinCarryZ = Math.round(spinRotZ / (Math.PI * 2)) * Math.PI * 2;
+              tx = lerp(tx, heroTx + breathX * 0.45, heroHold);
+              ty = lerp(ty, heroTy + breathY * 0.45, heroHold);
+              tz = lerp(tz, heroTz, heroHold);
+              rotX = lerp(rotX, heroRotX + spinCarryX, heroHold);
+              rotY = lerp(rotY, heroRotY + spinCarryY, heroHold);
+              rotZ = lerp(rotZ, heroRotZ + spinCarryZ, heroHold);
+            }
+          } else if (state.knifeSkin === 'butterfly') {
+            if (chainTier === 1) {
               const hop = tossParabola(p, 0.08, 0.8);
               const spin = easeInOutSine(p);
+              tossAlpha = Math.max(tossAlpha, hop);
+              catchAlpha = Math.max(catchAlpha, catchImpact(p, 0.8));
               tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.032) * env;
               ty += (0.075 + hop * 0.125) * env;
               tz += (0.02 - 0.035 * hop) * env;
-              rotZ += spin * Math.PI * 4;
+              const sZ = spin * Math.PI * 4;
+              rotZ += sZ;
+              spinRotZ += sZ;
               rotX += Math.sin(p * Math.PI * 3) * 0.62 * env;
               rotY += (0.52 + Math.sin(p * Math.PI * 2) * 0.44) * env;
               flashAmt = Math.max(flashAmt, (0.12 + 0.2 * hop) * env);
@@ -3946,30 +4307,23 @@ export class FpsWebGLRenderer {
               tx += (-0.145 + Math.sin(p * Math.PI * 3) * 0.048) * env;
               ty += (0.095 + Math.sin(p * Math.PI * 2) * 0.045) * env;
               tz += 0.032 * env;
-              rotZ += spin * Math.PI * 4;
+              const sZ = spin * Math.PI * 4;
+              rotZ += sZ;
+              spinRotZ += sZ;
               rotX += Math.sin(p * Math.PI * 4) * 0.64 * env;
               rotY += (0.42 + Math.cos(p * Math.PI * 3) * 0.52) * env;
               flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.56 * env);
             }
           } else if (state.knifeSkin === 'karambit') {
-            if (chainTier === 0) {
-              const spinT = easeInOutRange(0.0, 0.62, p);
-              const admireT = smoothstep(0.58, 0.9, p);
-              tx += -0.135 * env + wristBreatheX;
-              ty += (0.082 + Math.sin(spinT * Math.PI * 2) * 0.016) * env + wristBreatheY;
-              tz += 0.036 * env;
-              rotX += spinT * Math.PI * 2;
-              rotY += (0.34 + Math.sin(admireT * Math.PI) * 0.54) * env;
-              rotZ += (0.24 * Math.sin(spinT * Math.PI) - 0.28 * Math.sin(admireT * Math.PI)) * env;
-              flashAmt = Math.max(flashAmt, (0.08 + 0.18 * Math.sin(admireT * Math.PI)) * env);
-              sheenRimBoost = Math.max(sheenRimBoost, 0.3 * env);
-            } else if (chainTier === 1) {
+            if (chainTier === 1) {
               const spin = easeInOutSine(p);
               tx += -0.135 * env + Math.sin(p * Math.PI * 3) * 0.014 * env;
               ty += (0.088 + Math.sin(p * Math.PI * 4) * 0.016) * env;
               tz += 0.036 * env;
-              rotX += spin * Math.PI * 4;
+              const sX = spin * Math.PI * 4;
+              rotX += sX;
+              spinRotX += sX;
               rotY += (0.42 + Math.sin(p * Math.PI * 2) * 0.34) * env;
               rotZ += Math.sin(p * Math.PI * 3) * 0.26 * env;
               flashAmt = Math.max(flashAmt, (0.14 + 0.16 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
@@ -3980,30 +4334,24 @@ export class FpsWebGLRenderer {
               tx += (-0.14 + Math.sin(p * Math.PI * 2) * 0.025) * env;
               ty += (0.092 + Math.sin(p * Math.PI * 3) * 0.024) * env;
               tz += 0.036 * env;
-              rotX += -backSpin * Math.PI * 2 + fwdSpin * Math.PI * 2;
+              const sX = -backSpin * Math.PI * 2 + fwdSpin * Math.PI * 2;
+              rotX += sX;
+              spinRotX += sX;
               rotY += (0.48 + Math.sin(p * Math.PI * 3) * 0.42) * env;
               rotZ += Math.sin(p * Math.PI * 2) * 0.36 * env;
               flashAmt = Math.max(flashAmt, (0.16 + 0.2 * Math.sin(smoothstep(0.36, 0.62, p) * Math.PI)) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.58 * env);
             }
           } else if (state.knifeSkin === 'katana') {
-            if (chainTier === 0) {
-              const pan = smoothstep(0.12, 0.84, p);
-              tx += (-0.175 + Math.sin((pan - 0.5) * Math.PI) * 0.095) * env + wristBreatheX;
-              ty += (0.062 + Math.sin(pan * Math.PI) * 0.02) * env + wristBreatheY;
-              tz += 0.036 * env;
-              rotZ += 1.22 * env;
-              rotY += (-0.68 + pan * 1.42) * env;
-              rotX += Math.sin(pan * Math.PI * 2) * 0.24 * env;
-              flashAmt = Math.max(flashAmt, (0.08 + 0.22 * Math.sin(pan * Math.PI * 2) * Math.sin(pan * Math.PI)) * env);
-              sheenRimBoost = Math.max(sheenRimBoost, 0.32 * env);
-            } else if (chainTier === 1) {
+            if (chainTier === 1) {
               const twirl = easeInOutRange(0.0, 0.58, p);
               const hold = smoothstep(0.54, 0.88, p);
               tx += (-0.15 + Math.sin(hold * Math.PI) * 0.05) * env;
               ty += (0.078 + Math.sin(twirl * Math.PI) * 0.042) * env;
-              tz += 0.03 * env;
-              rotZ += twirl * Math.PI * 2 + 1.02 * Math.sin(hold * Math.PI) * env;
+              tz += -0.02 * env;
+              const sZ = twirl * Math.PI * 2;
+              rotZ += sZ + 1.02 * Math.sin(hold * Math.PI) * env;
+              spinRotZ += sZ;
               rotY += (-0.42 + Math.sin(p * Math.PI * 2) * 0.72) * env;
               rotX += Math.sin(twirl * Math.PI * 2) * 0.42 * env;
               flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.sin(twirl * Math.PI)) * env);
@@ -4012,114 +4360,98 @@ export class FpsWebGLRenderer {
               const spin = easeInOutSine(p);
               tx += (-0.155 + Math.sin(p * Math.PI * 2) * 0.06) * env;
               ty += (0.085 + Math.cos(p * Math.PI * 4) * 0.024) * env;
-              tz += 0.028 * env;
-              rotZ += spin * Math.PI * 4 + 0.55 * env;
+              tz += -0.02 * env;
+              const sZ = spin * Math.PI * 4;
+              rotZ += sZ + 0.55 * env;
+              spinRotZ += sZ;
               rotY += Math.sin(p * Math.PI * 3) * 0.62 * env;
               rotX += Math.sin(p * Math.PI * 3) * 0.48 * env;
               flashAmt = Math.max(flashAmt, (0.16 + 0.22 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.6 * env);
             }
           } else if (state.knifeSkin === 'phase') {
-            if (chainTier === 0) {
-              const spin = easeInOutSine(p);
-              tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.022) * env + wristBreatheX;
-              ty += (0.112 + Math.sin(p * Math.PI * 4) * 0.024) * env + wristBreatheY;
-              tz += 0.034 * env;
-              rotY += spin * Math.PI * 2;
-              rotZ += Math.sin(p * Math.PI * 2) * 0.36 * env;
-              rotX += Math.sin(p * Math.PI * 3) * 0.26 * env;
-              flashAmt = Math.max(flashAmt, (0.14 + 0.22 * Math.abs(Math.sin(p * Math.PI * 3))) * env);
-              sheenRimBoost = Math.max(sheenRimBoost, 0.36 * env);
-            } else if (chainTier === 1) {
+            if (chainTier === 1) {
               const doubleHop = Math.abs(Math.sin(p * Math.PI * 2));
               const spin = easeInOutSine(p);
+              tossAlpha = Math.max(tossAlpha, doubleHop);
               tx += (-0.15 + Math.sin(p * Math.PI * 2) * 0.035) * env;
               ty += (0.088 + doubleHop * 0.095) * env;
               tz += (0.02 - 0.025 * doubleHop) * env;
-              rotY += spin * Math.PI * 4;
+              const sY = spin * Math.PI * 4;
+              rotY += sY;
+              spinRotY += sY;
               rotZ += Math.sin(p * Math.PI * 4) * 0.32 * env;
               rotX += Math.sin(p * Math.PI * 4) * 0.36 * env;
               flashAmt = Math.max(flashAmt, (0.18 + 0.24 * doubleHop) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.52 * env);
             } else {
               const spin = easeInOutSine(p);
+              tossAlpha = Math.max(tossAlpha, env * 0.72);
               tx += (-0.145 + Math.cos(p * Math.PI * 3) * 0.042) * env;
               ty += (0.115 + Math.sin(p * Math.PI * 3) * 0.042) * env;
               tz += 0.028 * env;
-              rotY += spin * Math.PI * 4;
-              rotX += spin * Math.PI * 2;
+              const sY = spin * Math.PI * 4;
+              const sX = spin * Math.PI * 2;
+              rotY += sY;
+              rotX += sX;
+              spinRotY += sY;
+              spinRotX += sX;
               rotZ += Math.sin(p * Math.PI * 3) * 0.48 * env;
               flashAmt = Math.max(flashAmt, (0.2 + 0.24 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
             }
           } else if (state.knifeSkin === 'kunai') {
-            if (chainTier === 0) {
-              const whipT = easeInOutRange(0.0, 0.5, p);
-              const tossArc = tossParabola(p, 0.42, 0.88);
-              const tossSpin = easeInOutRange(0.42, 0.88, p);
-              tx += (-0.14 + Math.sin(tossSpin * Math.PI) * 0.025) * env + wristBreatheX;
-              ty += (0.072 + tossArc * 0.115) * env + wristBreatheY;
-              tz += (0.024 - 0.032 * tossArc) * env;
-              rotX += whipT * Math.PI * 2;
-              rotY += tossSpin * Math.PI * 2 + 0.32 * env;
-              rotZ += (Math.sin(whipT * Math.PI * 2) * 0.3 + Math.sin(tossSpin * Math.PI) * 0.26) * env;
-              flashAmt = Math.max(flashAmt, (0.1 + 0.22 * tossArc) * env);
-              sheenRimBoost = Math.max(sheenRimBoost, (0.3 + 0.28 * tossArc) * env);
-            } else if (chainTier === 1) {
-              // Silky continuous 720deg tail-ring whirl (10.2deg/frame — zero wagon-wheel strobing!)
+            if (chainTier === 1) {
               const spin = easeInOutSine(p);
               tx += -0.14 * env + Math.sin(p * Math.PI * 3) * 0.016 * env;
-              ty += (0.09 + Math.sin(p * Math.PI * 4) * 0.016) * env;
-              tz += 0.036 * env;
-              rotX += spin * Math.PI * 4;
+              ty += (0.072 + Math.sin(p * Math.PI * 4) * 0.016) * env;
+              tz += -0.02 * env;
+              const sX = spin * Math.PI * 4;
+              rotX += sX;
+              spinRotX += sX;
               rotY += (0.38 + Math.sin(p * Math.PI * 2) * 0.36) * env;
               rotZ += Math.sin(p * Math.PI * 3) * 0.26 * env;
               flashAmt = Math.max(flashAmt, (0.16 + 0.18 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.54 * env);
             } else {
-              // High shinobi aero-toss cyclone (silky 720deg flip + buoyant apex hang!)
               const hop = tossParabola(p, 0.08, 0.86);
               const spin = easeInOutSine(p);
+              tossAlpha = Math.max(tossAlpha, hop);
+              catchAlpha = Math.max(catchAlpha, catchImpact(p, 0.86));
               tx += (-0.145 + Math.sin(p * Math.PI * 3) * 0.036) * env;
-              ty += (0.078 + hop * 0.13) * env;
-              tz += (0.02 - 0.038 * hop) * env;
-              rotX += spin * Math.PI * 4;
+              ty += (0.056 + hop * 0.115) * env;
+              tz += (-0.015 - 0.04 * hop) * env;
+              const sX = spin * Math.PI * 4;
+              rotX += sX;
+              spinRotX += sX;
               rotY += Math.sin(p * Math.PI * 2) * 0.72 * env;
               rotZ += Math.sin(p * Math.PI * 3) * 0.42 * env;
               flashAmt = Math.max(flashAmt, (0.18 + 0.24 * hop) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
             }
           } else {
-            // Scythe: hooked crescent spin + glowing blood-moon edge showcase
-            if (chainTier === 0) {
-              const hookSpin = easeInOutRange(0.0, 0.48, p);
-              const admire = smoothstep(0.44, 0.88, p);
-              tx += (-0.155 + Math.sin(admire * Math.PI) * 0.04) * env + wristBreatheX;
-              ty += (0.072 + Math.sin(hookSpin * Math.PI) * 0.035) * env + wristBreatheY;
-              tz += 0.024 * env;
-              rotX += hookSpin * Math.PI * 2;
-              rotZ += (0.62 * Math.sin(admire * Math.PI) + Math.sin(hookSpin * Math.PI) * 0.45) * env;
-              rotY += (-0.42 + admire * 1.15) * env;
-              flashAmt = Math.max(flashAmt, (0.1 + 0.2 * Math.sin(admire * Math.PI)) * env);
-              sheenRimBoost = Math.max(sheenRimBoost, 0.34 * env);
-            } else if (chainTier === 1) {
+            if (chainTier === 1) {
               const spin = easeInOutSine(p);
-              tx += (-0.145 + Math.sin(p * Math.PI * 2) * 0.072) * env;
-              ty += (0.078 + Math.sin(p * Math.PI * 4) * 0.032) * env;
-              tz += 0.02 * env;
-              rotX += spin * Math.PI * 4;
-              rotZ += Math.sin(p * Math.PI * 2) * 0.68 * env;
+              tx += (-0.145 + Math.sin(p * Math.PI * 2) * 0.068) * env;
+              ty += (0.068 + Math.sin(p * Math.PI * 4) * 0.028) * env;
+              tz += -0.045 * env;
+              const sX = spin * Math.PI * 4;
+              rotX += sX;
+              spinRotX += sX;
+              rotZ += Math.sin(p * Math.PI * 2) * 0.62 * env;
               rotY += (0.32 + Math.cos(p * Math.PI * 2) * 0.48) * env;
               flashAmt = Math.max(flashAmt, (0.14 + 0.2 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.52 * env);
             } else {
               const rev = easeInOutRange(0.0, 0.42, p);
               const fwd = easeInOutRange(0.44, 0.98, p);
-              tx += (-0.15 + Math.sin(p * Math.PI * 3) * 0.06) * env;
-              ty += (0.085 + Math.sin(p * Math.PI * 2) * 0.042) * env;
-              tz += 0.018 * env;
-              rotX += -rev * Math.PI * 2 + fwd * Math.PI * 2;
-              rotZ += Math.sin(p * Math.PI * 3) * 0.72 * env;
+              tx += (-0.15 + Math.sin(p * Math.PI * 3) * 0.056) * env;
+              ty += (0.072 + Math.sin(p * Math.PI * 2) * 0.036) * env;
+              tz += -0.048 * env;
+              const sX = -rev * Math.PI * 2 + fwd * Math.PI * 2;
+              rotX += sX;
+              spinRotX += sX;
+              rotZ += Math.sin(p * Math.PI * 3) * 0.68 * env;
               rotY += (-0.25 + Math.sin(p * Math.PI * 2) * 0.65) * env;
               flashAmt = Math.max(flashAmt, (0.18 + 0.24 * Math.abs(Math.sin(p * Math.PI * 4))) * env);
               sheenRimBoost = Math.max(sheenRimBoost, 0.64 * env);
@@ -4129,23 +4461,43 @@ export class FpsWebGLRenderer {
 
         // Guard near-plane clearance so dramatic spins never clip z = -0.03
         tz = Math.min(tz, -0.34);
-        return { tx, ty, tz, rotX, rotY, rotZ, flashAmt, sheenRimBoost };
+
+        // C-infinity continuous grounded wrist angles (strip full 2*PI/4*PI finger-spins so forearm never helicopters!)
+        const out = this.knifePoseOut;
+        out.tx = tx;
+        out.ty = ty;
+        out.tz = tz;
+        out.rotX = rotX;
+        out.rotY = rotY;
+        out.rotZ = rotZ;
+        out.baseTx = baseTx;
+        out.baseTy = baseTy;
+        out.baseTz = baseTz;
+        out.baseRotX = baseRotX;
+        out.baseRotY = baseRotY;
+        out.baseRotZ = baseRotZ;
+        out.handRotX = rotX - spinRotX + Math.sin(spinRotX) * 0.22;
+        out.handRotY = rotY - spinRotY + Math.sin(spinRotY) * 0.24;
+        out.handRotZ = rotZ - spinRotZ + Math.sin(spinRotZ) * 0.22;
+        out.flashAmt = flashAmt;
+        out.sheenRimBoost = sheenRimBoost;
+        out.tossAlpha = tossAlpha;
+        out.catchAlpha = catchAlpha;
+        out.heroHold = heroHold;
+        return out;
       };
 
-      const buildKnifeMatrixInto = (
-        out: Mat4,
-        pose: {
-          tx: number;
-          ty: number;
-          tz: number;
-          rotX: number;
-          rotY: number;
-          rotZ: number;
-        }
-      ) => mat4SetTRSUniformInto(out, pose.tx, pose.ty, pose.tz, pose.rotY, pose.rotX, pose.rotZ, knifeScale);
-
       const curPose = evalKnifePose(vm.knifeDrawProgress, vm.inspectProgress, vm.meleeSwingProgress);
-      const km = buildKnifeMatrixInto(this.mVmModel, curPose);
+      const km = mat4SetTRSUniformInto(
+        this.mVmModel,
+        curPose.tx,
+        curPose.ty,
+        curPose.tz,
+        curPose.rotY,
+        curPose.rotX,
+        curPose.rotZ,
+        knifeScale
+      );
       const skinMeta = KNIFE_SKIN_MAP[state.knifeSkin];
       const riftA = Math.max(0, Math.min(1, state.riftStormAlpha));
       const knifeFlash = Math.min(
@@ -4174,14 +4526,15 @@ export class FpsWebGLRenderer {
             ]
           : baseKnifeRim;
       const knifeGpu = this.knifeGpus[state.knifeSkin];
+      const vmOutlineW = state.linework === 'comic' ? 0.0044 : 0.0022;
       this.drawCelObject({
         gpu: knifeGpu,
         model: km,
         viewProj: vmProj,
-        cameraPos: [0, 0, 0],
+        cameraPos: ZERO_VEC3,
         inkRgb,
         outline: true,
-        outlineWidth: state.linework === 'comic' ? 0.0044 : 0.0022,
+        outlineWidth: vmOutlineW,
         outlineDistFactor: 1.0,
         outlineMinClamp: 0.72,
         outlineMaxClamp: 1.2,
@@ -4196,95 +4549,262 @@ export class FpsWebGLRenderer {
         isViewmodel: true,
       });
 
-      // V11.5.4 4-Tap Sub-Frame 3D Motion-Smear Afterimage Trail (bridges 60Hz shutter gap for 240Hz-silky spins!)
-      const sameSkin = this.lastKnifeTrailSkin === state.knifeSkin;
-      const dpDraw =
-        sameSkin && vm.knifeDrawProgress > this.lastKnifeTrailDrawP
-          ? Math.min(0.055, vm.knifeDrawProgress - this.lastKnifeTrailDrawP)
-          : vm.knifeDrawProgress > 0.02
-            ? 0.022
-            : 0;
-      const dpInspect =
-        sameSkin && vm.inspectProgress > this.lastKnifeTrailInspectP
-          ? Math.min(0.04, vm.inspectProgress - this.lastKnifeTrailInspectP)
-          : vm.inspectProgress > 0.02
-            ? 0.009
-            : 0;
-      const dpMelee =
-        sameSkin && vm.meleeSwingProgress > this.lastKnifeTrailMeleeP
-          ? Math.min(0.085, vm.meleeSwingProgress - this.lastKnifeTrailMeleeP)
-          : vm.meleeSwingProgress > 0.02
-            ? 0.05
-            : 0;
+      // V12.1 P1-2 Grounded First-Person Mechanical Tactical Glove for Melee Knife
+      // Switches to 'open' catch palm posed below blade during tossParabola (toss > 0.08),
+      // snaps back to 'closed' grip with tactile palm recoil dip on catchImpact!
+      const isAirborneToss = curPose.tossAlpha > 0.08;
+      const knifeHandGpu = isAirborneToss ? this.knifeHandOpenGpu : this.knifeHandClosedGpu;
+      let handTx: number;
+      let handTy: number;
+      let handTz: number;
+      let handRx: number;
+      let handRy: number;
+      let handRz: number;
+      if (isAirborneToss) {
+        handTx = lerp(curPose.tx, curPose.baseTx - 0.032, 0.55);
+        handTy = curPose.baseTy - 0.042 - curPose.tossAlpha * 0.024;
+        handTz = Math.min(-0.42, curPose.baseTz + 0.015);
+        handRy = curPose.baseRotY - 0.16 * curPose.tossAlpha;
+        handRx = curPose.baseRotX - 0.1 * curPose.tossAlpha;
+        handRz = curPose.baseRotZ + 0.14 * curPose.tossAlpha;
+      } else {
+        const catchDip = curPose.catchAlpha;
+        handTx = curPose.tx;
+        handTy = curPose.ty - catchDip * 0.024;
+        handTz = curPose.tz;
+        handRx = curPose.handRotX - catchDip * 0.14;
+        handRy = curPose.handRotY;
+        handRz = curPose.handRotZ;
+      }
+      mat4SetTRSUniformInto(
+        this.mHandLocal,
+        handTx,
+        handTy,
+        handTz,
+        handRy,
+        handRx,
+        handRz,
+        knifeScale
+      );
+      this.drawCelObject({
+        gpu: knifeHandGpu,
+        model: this.mHandLocal,
+        viewProj: vmProj,
+        cameraPos: ZERO_VEC3,
+        inkRgb,
+        outline: true,
+        outlineWidth: vmOutlineW,
+        outlineDistFactor: 1.0,
+        outlineMinClamp: 0.72,
+        outlineMaxClamp: 1.2,
+        depthBias: 0.0007,
+        flashAmt: curPose.catchAlpha * 0.16,
+        rimRgb: knifeRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+        fogScale: 0.0,
+        isViewmodel: true,
+      });
 
-      if (allowKnifeSmear && state.phase === 'playing' && (dpDraw > 0 || dpInspect > 0 || dpMelee > 0)) {
-        const refPose = evalKnifePose(
-          vm.knifeDrawProgress > 0 ? Math.max(0.001, vm.knifeDrawProgress - dpDraw) : 0,
-          vm.inspectProgress > 0 ? Math.max(0.001, vm.inspectProgress - dpInspect) : 0,
-          vm.meleeSwingProgress > 0 ? Math.max(0.001, vm.meleeSwingProgress - dpMelee) : 0
-        );
-        const rotDelta = Math.hypot(
-          curPose.rotX - refPose.rotX,
-          curPose.rotY - refPose.rotY,
-          curPose.rotZ - refPose.rotZ
-        );
-        const posDelta = Math.hypot(
-          curPose.tx - refPose.tx,
-          curPose.ty - refPose.ty,
-          curPose.tz - refPose.tz
-        );
-        const smearStrength = smoothstep(0.055, 0.24, rotDelta + posDelta * 3.0);
-        if (smearStrength > 0.04) {
-          gl.enable(gl.DEPTH_TEST);
-          gl.depthMask(false);
-          gl.enable(gl.CULL_FACE);
-          gl.cullFace(gl.BACK);
-          gl.enable(gl.BLEND);
-          if (lightMode > 0.5) {
-            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // V12.1 P1-3 Hard-Cut 2-Band Comic Smear Blade Ribbon (zero-GC 8-sample ring buffer + outer tip ink contour)
+      const knifeAnimActive =
+        vm.meleeSwingProgress > 0 ||
+        vm.knifeDrawProgress > 0 ||
+        (vm.inspectProgress > 0 && vm.inspectKind !== 'none' && vm.inspectKind !== 'weapon');
+      const smearDt = this.smearLastElapsed >= 0 ? state.elapsed - this.smearLastElapsed : 0.016;
+      this.smearLastElapsed = state.elapsed;
+
+      if (!allowKnifeSmear || state.phase !== 'playing' || !knifeAnimActive) {
+        this.resetSmearBuffer();
+      } else {
+        const ep = KNIFE_BLADE_ENDPOINTS[state.knifeSkin];
+        transformPointInto(km, ep.root, this.smearCurRoot, 0);
+        transformPointInto(km, ep.tip, this.smearCurTip, 0);
+
+        const needReset =
+          this.smearSkin !== state.knifeSkin ||
+          this.smearCount === 0 ||
+          smearDt <= 0 ||
+          smearDt > 0.12;
+
+        if (needReset) {
+          this.smearSkin = state.knifeSkin;
+          this.smearHead = 0;
+          this.smearCount = 1;
+          this.smearRoots[0] = this.smearCurRoot[0];
+          this.smearRoots[1] = this.smearCurRoot[1];
+          this.smearRoots[2] = this.smearCurRoot[2];
+          this.smearTips[0] = this.smearCurTip[0];
+          this.smearTips[1] = this.smearCurTip[1];
+          this.smearTips[2] = this.smearCurTip[2];
+        } else {
+          const prevOff = this.smearHead * 3;
+          const dx = this.smearCurTip[0] - this.smearTips[prevOff];
+          const dy = this.smearCurTip[1] - this.smearTips[prevOff + 1];
+          const dz = this.smearCurTip[2] - this.smearTips[prevOff + 2];
+          const stepDist = Math.hypot(dx, dy, dz);
+          const tipVel = stepDist / Math.max(0.004, smearDt);
+
+          if (stepDist > 0.52) {
+            // Teleport / abrupt chain restart guard: flush stale tail to prevent cross-screen streaks
+            this.smearHead = 0;
+            this.smearCount = 1;
+            this.smearRoots[0] = this.smearCurRoot[0];
+            this.smearRoots[1] = this.smearCurRoot[1];
+            this.smearRoots[2] = this.smearCurRoot[2];
+            this.smearTips[0] = this.smearCurTip[0];
+            this.smearTips[1] = this.smearCurTip[1];
+            this.smearTips[2] = this.smearCurTip[2];
+          } else if (tipVel < 0.72 || curPose.heroHold > 0.78) {
+            // Blade slowed into Hero Frame hold or settle: rapidly dissolve tail and reset when idle
+            if (tipVel < 0.32 || this.smearCount <= 2) {
+              this.smearCount = 0;
+            } else {
+              this.smearCount -= 2;
+            }
           } else {
-            gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+            // Subdivide wide angular/spatial steps with 1 zero-GC arc midpoint so fast spins stay curved
+            if (stepDist > 0.11) {
+              const prevRx = this.smearRoots[prevOff];
+              const prevRy = this.smearRoots[prevOff + 1];
+              const prevRz = this.smearRoots[prevOff + 2];
+              const prevTx = this.smearTips[prevOff];
+              const prevTy = this.smearTips[prevOff + 1];
+              const prevTz = this.smearTips[prevOff + 2];
+              const midRx = (prevRx + this.smearCurRoot[0]) * 0.5;
+              const midRy = (prevRy + this.smearCurRoot[1]) * 0.5;
+              const midRz = (prevRz + this.smearCurRoot[2]) * 0.5;
+              let midDx = (prevTx + this.smearCurTip[0]) * 0.5 - midRx;
+              let midDy = (prevTy + this.smearCurTip[1]) * 0.5 - midRy;
+              let midDz = (prevTz + this.smearCurTip[2]) * 0.5 - midRz;
+              const curBladeLen = Math.hypot(
+                this.smearCurTip[0] - this.smearCurRoot[0],
+                this.smearCurTip[1] - this.smearCurRoot[1],
+                this.smearCurTip[2] - this.smearCurRoot[2]
+              );
+              const midLen = Math.hypot(midDx, midDy, midDz);
+              if (midLen > 0.01 && curBladeLen > 0.01) {
+                const scaleOut = curBladeLen / midLen;
+                midDx *= scaleOut;
+                midDy *= scaleOut;
+                midDz *= scaleOut;
+              }
+              this.smearHead = (this.smearHead + 1) % SMEAR_MAX_SAMPLES;
+              const mo = this.smearHead * 3;
+              this.smearRoots[mo] = midRx;
+              this.smearRoots[mo + 1] = midRy;
+              this.smearRoots[mo + 2] = midRz;
+              this.smearTips[mo] = midRx + midDx;
+              this.smearTips[mo + 1] = midRy + midDy;
+              this.smearTips[mo + 2] = midRz + midDz;
+              if (this.smearCount < SMEAR_MAX_SAMPLES) {
+                this.smearCount++;
+              }
+            }
+            this.smearHead = (this.smearHead + 1) % SMEAR_MAX_SAMPLES;
+            const o = this.smearHead * 3;
+            this.smearRoots[o] = this.smearCurRoot[0];
+            this.smearRoots[o + 1] = this.smearCurRoot[1];
+            this.smearRoots[o + 2] = this.smearCurRoot[2];
+            this.smearTips[o] = this.smearCurTip[0];
+            this.smearTips[o + 1] = this.smearCurTip[1];
+            this.smearTips[o + 2] = this.smearCurTip[2];
+            if (this.smearCount < SMEAR_MAX_SAMPLES) {
+              this.smearCount++;
+            }
           }
-          gl.useProgram(this.creaseProg);
-          gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
-          gl.uniform1f(this.creaseU.uDepthBias, -0.0004);
-          gl.uniform3fv(this.creaseU.uInkColor, knifeRim);
-          gl.uniform3f(this.creaseU.uFogColor, this.frameFogColor[0], this.frameFogColor[1], this.frameFogColor[2]);
-          gl.uniform3f(this.creaseU.uFogParams, this.frameFogParams[0], this.frameFogParams[1], this.frameFogParams[2]);
-          gl.uniform1f(this.creaseU.uFogScale, 0.0);
-          gl.bindVertexArray(knifeGpu.vao);
+        }
 
-          const tapFracs = [0.28, 0.58, 0.9, 1.24];
-          const tapWeights = [0.24, 0.16, 0.1, 0.05];
-          const themeScale = lightMode > 0.5 ? 0.72 : 1.0;
-          for (let i = 0; i < tapFracs.length; i++) {
-            const f = tapFracs[i];
-            const tDraw = vm.knifeDrawProgress > 0 ? Math.max(0.001, vm.knifeDrawProgress - dpDraw * f) : 0;
-            const tInsp = vm.inspectProgress > 0 ? Math.max(0.001, vm.inspectProgress - dpInspect * f) : 0;
-            const tMelee = vm.meleeSwingProgress > 0 ? Math.max(0.001, vm.meleeSwingProgress - dpMelee * f) : 0;
-            const ghostPose = evalKnifePose(tDraw, tInsp, tMelee);
-            const ghostModel = buildKnifeMatrixInto(this.mWork, ghostPose);
-            gl.uniformMatrix4fv(this.creaseU.uModel, false, ghostModel);
-            gl.uniform1f(this.creaseU.uAlpha, tapWeights[i] * smearStrength * themeScale);
-            gl.drawArrays(gl.TRIANGLES, 0, knifeGpu.vertexCount);
+        if (this.smearCount >= 2) {
+          const cnt = this.smearCount;
+          const denom = Math.max(1, cnt - 1);
+          const sv = this.smearStripVerts;
+          const tv = this.smearTipLineVerts;
+          let arcLen = 0;
+          let prevTx = 0;
+          let prevTy = 0;
+          let prevTz = 0;
+          let sPtr = 0;
+          let tPtr = 0;
+
+          for (let i = 0; i < cnt; i++) {
+            const idx = (this.smearHead - i + SMEAR_MAX_SAMPLES) % SMEAR_MAX_SAMPLES;
+            const o = idx * 3;
+            const age = i / denom;
+            const rx = this.smearRoots[o];
+            const ry = this.smearRoots[o + 1];
+            const rz = this.smearRoots[o + 2];
+            const txp = this.smearTips[o];
+            const typ = this.smearTips[o + 1];
+            const tzp = this.smearTips[o + 2];
+            if (i > 0) {
+              arcLen += Math.hypot(txp - prevTx, typ - prevTy, tzp - prevTz);
+            }
+            prevTx = txp;
+            prevTy = typ;
+            prevTz = tzp;
+
+            // Root vertex (vUv.x = 0)
+            sv[sPtr++] = rx;
+            sv[sPtr++] = ry;
+            sv[sPtr++] = rz;
+            sv[sPtr++] = 0.0;
+            sv[sPtr++] = age;
+            // Tip vertex (vUv.x = 1)
+            sv[sPtr++] = txp;
+            sv[sPtr++] = typ;
+            sv[sPtr++] = tzp;
+            sv[sPtr++] = 1.0;
+            sv[sPtr++] = age;
+            // Outer tip ink contour vertex
+            tv[tPtr++] = txp;
+            tv[tPtr++] = typ;
+            tv[tPtr++] = tzp;
           }
 
-          gl.bindVertexArray(null);
-          gl.disable(gl.BLEND);
-          gl.disable(gl.CULL_FACE);
-          gl.depthMask(true);
+          const smearIntensity =
+            smoothstep(0.045, 0.22, arcLen) * (vm.meleeSwingProgress > 0 ? 1.0 : 0.74);
+          if (smearIntensity > 0.04) {
+            gl.enable(gl.DEPTH_TEST);
+            gl.depthMask(false);
+            gl.disable(gl.CULL_FACE);
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+            // Single TRIANGLE_STRIP pass for hard-cut 2-band comic smear ribbon
+            gl.useProgram(this.smearProg);
+            gl.uniformMatrix4fv(this.smearU.uViewProj, false, vmProj);
+            gl.uniform3f(this.smearU.uColor, knifeRim[0], knifeRim[1], knifeRim[2]);
+            gl.uniform1f(this.smearU.uIntensity, smearIntensity);
+            gl.bindVertexArray(this.smearVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.smearBuf);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, sv.subarray(0, cnt * 10));
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, cnt * 2);
+
+            // Outer blade-tip comic ink edge contour (#090B12) via creaseProg (uFogScale = 0.0)
+            gl.useProgram(this.creaseProg);
+            gl.uniformMatrix4fv(this.creaseU.uModel, false, identity);
+            gl.uniformMatrix4fv(this.creaseU.uViewProj, false, vmProj);
+            gl.uniform1f(this.creaseU.uDepthBias, -0.0005);
+            gl.uniform3f(this.creaseU.uInkColor, 0.035, 0.043, 0.071);
+            gl.uniform1f(this.creaseU.uAlpha, Math.min(0.92, 0.86 * smearIntensity));
+            gl.uniform3f(this.creaseU.uFogColor, this.frameFogColor[0], this.frameFogColor[1], this.frameFogColor[2]);
+            gl.uniform3f(this.creaseU.uFogParams, this.frameFogParams[0], this.frameFogParams[1], this.frameFogParams[2]);
+            gl.uniform1f(this.creaseU.uFogScale, 0.0);
+            gl.bindVertexArray(this.lineVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
+            this.drawStreamLineVerts(gl.LINE_STRIP, tv, cnt);
+
+            gl.bindVertexArray(null);
+            gl.disable(gl.BLEND);
+            gl.depthMask(true);
+          }
         }
       }
-
-      this.lastKnifeTrailSkin = state.knifeSkin;
-      this.lastKnifeTrailDrawP = vm.knifeDrawProgress;
-      this.lastKnifeTrailInspectP = vm.inspectProgress;
-      this.lastKnifeTrailMeleeP = vm.meleeSwingProgress;
     } else if (this.weaponGpu && state.activeWeapon && state.phase !== 'title' && !hideScopedTube) {
-      this.lastKnifeTrailSkin = null;
-      this.lastKnifeTrailDrawP = 0;
-      this.lastKnifeTrailInspectP = 0;
-      this.lastKnifeTrailMeleeP = 0;
+      this.resetSmearBuffer();
       const activeGun = state.activeWeapon;
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const vm = state.viewModel;
@@ -4473,6 +4993,8 @@ export class FpsWebGLRenderer {
       let inspPitch = 0;
       let inspRoll = 0;
       let inspFlash = 0;
+      let sidearmSpinPitch = 0;
+      let sidearmSpinBell = 0;
       if (vm.inspectProgress > 0 && vm.inspectKind === 'weapon') {
         const p = clamp01(vm.inspectProgress);
         const chain = vm.inspectChainCount ?? 0;
@@ -4493,7 +5015,9 @@ export class FpsWebGLRenderer {
           inspTy = (0.072 + 0.028 * spinActiveBell + 0.012 * Math.sin(profileT * Math.PI * 2)) * env;
           inspTz = (0.036 - 0.014 * spinActiveBell) * env;
           // Trigger-guard backward barrel spin (+2*PI * spinRevs lands exact 0 mod 2*PI!)
-          inspPitch = spinEased * Math.PI * 2 * spinRevs + 0.16 * profileBell * env;
+          sidearmSpinPitch = spinEased * Math.PI * 2 * spinRevs;
+          sidearmSpinBell = spinActiveBell * env;
+          inspPitch = sidearmSpinPitch + 0.16 * profileBell * env;
           // Crisp side-profile tilt admiring fluted cylinder, left elemental core & neon under-barrel laser rail
           inspYaw = (0.82 * Math.sin(profileT * Math.PI) - 0.32 * smoothstep(0.66, 0.92, p) * profileBell) * env;
           inspRoll =
@@ -4587,14 +5111,15 @@ export class FpsWebGLRenderer {
         vmRim = [lerp(vmRim[0], 1.0, rh * 0.7), lerp(vmRim[1], 0.42, rh * 0.7), lerp(vmRim[2], 0.08, rh * 0.7)];
       }
 
+      const gunOutlineW = state.linework === 'comic' ? lerp(0.0048, 0.0028, ads) : 0.0024;
       this.drawCelObject({
         gpu: this.weaponGpu,
         model: vmModel,
         viewProj: vmProj,
-        cameraPos: [0, 0, 0],
+        cameraPos: ZERO_VEC3,
         inkRgb,
         outline: true,
-        outlineWidth: state.linework === 'comic' ? lerp(0.0048, 0.0028, ads) : 0.0024,
+        outlineWidth: gunOutlineW,
         outlineDistFactor: 1.0,
         outlineMinClamp: 0.72,
         outlineMaxClamp: 1.2,
@@ -4608,6 +5133,104 @@ export class FpsWebGLRenderer {
             (state.ripperHeat > 0.75 ? (state.ripperHeat - 0.75) * 0.65 : 0) +
             (state.orderCharge > 0.85 ? 0.14 : 0)
         ),
+        rimRgb: vmRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+        fogScale: 0.0,
+        isViewmodel: true,
+      });
+
+      // V12.1 P1-2 First-Person Comic Mechanical Tactical Gloves for Guns (moves naturally with 6-DOF spring/recoil/reload!)
+      // During sidearm revolver 360deg/720deg spin inspect, keep wrist grounded so forearm doesn't helicopter!
+      let handBaseModel = vmModel;
+      if (sidearmSpinBell > 0.005) {
+        const handPitch = pitchKick - sidearmSpinPitch + Math.sin(sidearmSpinPitch) * 0.16;
+        mat4SetTRSUniformInto(this.mTmp, tx, ty, tz, hipYawCant, handPitch, rollTilt, vmScale);
+        mat4MulInto(this.mTmp, this.mTmp, this.rotYHalfPiMat);
+        handBaseModel = this.mTmp;
+      }
+
+      // Right hand anchored directly onto pistol grip & trigger
+      mat4SetTRSUniformInto(
+        this.mHandLocal,
+        isSidearm ? -0.28 : -0.34,
+        isSidearm ? -0.29 : -0.33,
+        0.0,
+        0,
+        0,
+        0,
+        isSidearm ? 0.96 : 1.0
+      );
+      mat4MulInto(this.mWork, handBaseModel, this.mHandLocal);
+      this.drawCelObject({
+        gpu: this.gunRightHandGpu,
+        model: this.mWork,
+        viewProj: vmProj,
+        cameraPos: ZERO_VEC3,
+        inkRgb,
+        outline: true,
+        outlineWidth: gunOutlineW,
+        outlineDistFactor: 1.0,
+        outlineMinClamp: 0.72,
+        outlineMaxClamp: 1.2,
+        depthBias: 0.0007,
+        flashAmt: vm.muzzleFlash * 0.14,
+        rimRgb: vmRim,
+        lineStrength,
+        creaseAlpha,
+        lightMode,
+        elapsed: state.elapsed,
+        fogScale: 0.0,
+        isViewmodel: true,
+      });
+
+      // Left hand cradling rifle forend (or compact low support grip under sidearm — zero ADS sight obstruction!)
+      if (isSidearm) {
+        mat4SetTRSUniformInto(
+          this.mHandLocal,
+          -0.26 - reloadCurve * 0.14,
+          -0.44 - ads * 0.04 - reloadCurve * 0.36 - sidearmSpinBell * 0.28,
+          -0.09,
+          0.14,
+          0,
+          -0.12,
+          0.88
+        );
+      } else {
+        const forendX =
+          activeGun.barrel === 'scatter'
+            ? 0.96
+            : activeGun.barrel === 'twin'
+              ? 0.88
+              : 0.92;
+        const forendY = activeGun.barrel === 'scatter' ? -0.16 : activeGun.barrel === 'twin' ? -0.1 : -0.095;
+        mat4SetTRSUniformInto(
+          this.mHandLocal,
+          forendX - reloadCurve * 0.62,
+          forendY - reloadCurve * 0.34,
+          -0.02 - reloadCurve * 0.06,
+          0,
+          0,
+          reloadCurve * 0.24,
+          1.0
+        );
+      }
+      mat4MulInto(this.mWork, handBaseModel, this.mHandLocal);
+      this.drawCelObject({
+        gpu: this.gunLeftHandGpu,
+        model: this.mWork,
+        viewProj: vmProj,
+        cameraPos: ZERO_VEC3,
+        inkRgb,
+        outline: true,
+        outlineWidth: gunOutlineW,
+        outlineDistFactor: 1.0,
+        outlineMinClamp: 0.72,
+        outlineMaxClamp: 1.2,
+        depthBias: 0.0007,
+        flashAmt: vm.muzzleFlash * 0.12,
         rimRgb: vmRim,
         lineStrength,
         creaseAlpha,
@@ -4780,6 +5403,10 @@ export class FpsWebGLRenderer {
     Object.values(this.lootPickupGpus).forEach((m) => this.disposeMesh(m));
     Object.values(this.knifeGpus).forEach((m) => this.disposeMesh(m));
     Object.values(this.thrownWeaponGpus).forEach((m) => this.disposeMesh(m));
+    this.disposeMesh(this.gunRightHandGpu);
+    this.disposeMesh(this.gunLeftHandGpu);
+    this.disposeMesh(this.knifeHandClosedGpu);
+    this.disposeMesh(this.knifeHandOpenGpu);
 
     gl.deleteVertexArray(this.skyVao);
     gl.deleteVertexArray(this.beamVao);
@@ -4792,6 +5419,8 @@ export class FpsWebGLRenderer {
     gl.deleteBuffer(this.lineBuf);
     gl.deleteVertexArray(this.shadowVao);
     gl.deleteBuffer(this.shadowBuf);
+    gl.deleteVertexArray(this.smearVao);
+    gl.deleteBuffer(this.smearBuf);
 
     gl.deleteProgram(this.skyProg);
     gl.deleteProgram(this.outlineProg);
@@ -4801,5 +5430,6 @@ export class FpsWebGLRenderer {
     gl.deleteProgram(this.shieldWallProg);
     gl.deleteProgram(this.particleProg);
     gl.deleteProgram(this.shadowProg);
+    gl.deleteProgram(this.smearProg);
   }
 }

@@ -27,6 +27,7 @@ const TOUCH_MODE_STORAGE_KEY = 'kairos-fps-touch-mode-v1';
 const GRAPHICS_PRESET_STORAGE_KEY = 'kairos-fps-gfx-preset-v1';
 const RESOLUTION_SCALE_STORAGE_KEY = 'kairos-fps-res-scale-v1';
 const MSAA_STORAGE_KEY = 'kairos-fps-msaa-v1';
+const IMPACT_FRAME_STORAGE_KEY = 'kairos-fps-impact-frame-v1';
 const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v3';
 const SHOW_FPS_STORAGE_KEY = 'kairos-fps-show-fps-v1';
 
@@ -66,6 +67,26 @@ function saveMsaaOn(enabled: boolean): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(MSAA_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadImpactFrameOn(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(IMPACT_FRAME_STORAGE_KEY);
+    if (raw === '0') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+function saveImpactFrameOn(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(IMPACT_FRAME_STORAGE_KEY, enabled ? '1' : '0');
   } catch {
     // ignore storage errors
   }
@@ -182,6 +203,7 @@ export function App() {
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPresetId>(loadGraphicsPreset);
   const [resolutionScale, setResolutionScale] = useState<ResolutionScaleOption>(loadResolutionScale);
   const [msaaOn, setMsaaOn] = useState<boolean>(loadMsaaOn);
+  const [impactFrameOn, setImpactFrameOn] = useState<boolean>(loadImpactFrameOn);
   const [fpsLimit, setFpsLimit] = useState<FpsLimitOption>(loadFpsLimit);
   const [showFps, setShowFps] = useState<boolean>(loadShowFps);
   const [touchModePref, setTouchModePref] = useState<TouchModePref>(loadTouchModePref);
@@ -203,6 +225,8 @@ export function App() {
   graphicsPresetRef.current = graphicsPreset;
   const resolutionScaleRef = useRef(resolutionScale);
   resolutionScaleRef.current = resolutionScale;
+  const impactFrameOnRef = useRef(impactFrameOn);
+  impactFrameOnRef.current = impactFrameOn;
   const fpsLimitRef = useRef(fpsLimit);
   fpsLimitRef.current = fpsLimit;
   const landscapeActiveRef = useRef(landscapeActive);
@@ -279,6 +303,7 @@ export function App() {
       renderer = new FpsWebGLRenderer(glCanvas, { antialias: msaaOn });
       renderer.setGraphicsPreset(graphicsPresetRef.current);
       renderer.setResolutionScale(resolutionScaleRef.current);
+      renderer.setImpactFrameEnabled(impactFrameOnRef.current);
       rendererRef.current = renderer;
     } catch (err) {
       setGlError(err instanceof Error ? err.message : 'WebGL2 初始化失败');
@@ -376,6 +401,10 @@ export function App() {
   }, [resolutionScale]);
 
   useEffect(() => {
+    rendererRef.current?.setImpactFrameEnabled(impactFrameOn);
+  }, [impactFrameOn]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     const syncOrientation = () => {
       const portrait = window.innerHeight > window.innerWidth;
@@ -432,6 +461,13 @@ export function App() {
     setMsaaOn((prev) => {
       const next = !prev;
       saveMsaaOn(next);
+      return next;
+    });
+  };
+  const toggleImpactFrame = () => {
+    setImpactFrameOn((prev) => {
+      const next = !prev;
+      saveImpactFrameOn(next);
       return next;
     });
   };
@@ -666,11 +702,13 @@ export function App() {
           graphicsPreset={graphicsPreset}
           resolutionScale={resolutionScale}
           msaaOn={msaaOn}
+          impactFrameOn={impactFrameOn}
           fpsLimit={fpsLimit}
           showFps={showFps}
           onChangeGraphicsPreset={handleSelectGraphicsPreset}
           onChangeResolutionScale={handleSelectResolutionScale}
           onToggleMsaa={toggleMsaa}
+          onToggleImpactFrame={toggleImpactFrame}
           onChangeFpsLimit={handleSelectFpsLimit}
           onToggleShowFps={toggleShowFps}
           touchActive={touchActive}
@@ -776,11 +814,13 @@ export function App() {
           graphicsPreset={graphicsPreset}
           resolutionScale={resolutionScale}
           msaaOn={msaaOn}
+          impactFrameOn={impactFrameOn}
           fpsLimit={fpsLimit}
           showFps={showFps}
           onChangeGraphicsPreset={handleSelectGraphicsPreset}
           onChangeResolutionScale={handleSelectResolutionScale}
           onToggleMsaa={toggleMsaa}
+          onToggleImpactFrame={toggleImpactFrame}
           onChangeFpsLimit={handleSelectFpsLimit}
           onToggleShowFps={toggleShowFps}
           landscapeActive={landscapeActive}

@@ -1170,14 +1170,21 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 4. V11.1 Clean Projected Damage Numbers (capped at 14, no subText/Σ box clutter around crosshair!)
+  // 4. V11.1 Clean Projected Damage Numbers + V12.1 3D Comic Onomatopoeia ('sfx')
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   const placedDmg: Array<{ x: number; y: number }> = [];
-  const recentTexts =
+  const baseRecent =
     state.floatingTexts.length > 14 ? state.floatingTexts.slice(state.floatingTexts.length - 14) : state.floatingTexts;
+  const recentTexts = baseRecent.slice();
+  if (state.floatingTexts.length > 14) {
+    for (let i = 0; i < state.floatingTexts.length - 14; i++) {
+      const older = state.floatingTexts[i];
+      if (older.kind === 'sfx') recentTexts.push(older);
+    }
+  }
   for (const ft of recentTexts) {
     const proj = projectToScreen(viewProj, [ft.x, ft.y, ft.z], cssW, cssH);
     if (!proj.visible || proj.depth <= 0.25) continue;
@@ -1185,6 +1192,60 @@ export function renderOverlay2D(
     let drawX = proj.x;
     let drawY = proj.y;
     const isDamage = ft.kind === 'damage';
+    const isSfx = ft.kind === 'sfx';
+
+    if (isSfx) {
+      // Reticle-clearance push-out: keep comic onomatopoeia clear of the center aiming crosshair
+      const rdx = drawX - cx;
+      const rdy = drawY - cy;
+      const rDist = Math.hypot(rdx, rdy);
+      const minReticleClear = 56;
+      if (rDist < minReticleClear) {
+        if (rDist < 1) {
+          drawX = cx + 46;
+          drawY = cy - 34;
+        } else {
+          drawX = cx + (rdx / rDist) * minReticleClear;
+          drawY = cy + (rdy / rDist) * minReticleClear;
+        }
+      }
+      for (let tries = 0; tries < 4; tries++) {
+        let collided = false;
+        for (const p of placedDmg) {
+          if (Math.abs(drawX - p.x) < 42 && Math.abs(drawY - p.y) < 28) {
+            drawY -= 26;
+            drawX += (placedDmg.length % 2 === 0 ? 1 : -1) * 18;
+            collided = true;
+            break;
+          }
+        }
+        if (!collided) break;
+      }
+      placedDmg.push({ x: drawX, y: drawY });
+
+      const lifeRatio = clamp(ft.life / Math.max(0.01, ft.maxLife), 0, 1);
+      const elapsedFrac = 1 - lifeRatio;
+      const sfxScale =
+        elapsedFrac < 0.34
+          ? lerp(1.0, 1.28, Math.sin((elapsedFrac / 0.34) * Math.PI * 0.5))
+          : lerp(1.28, 1.08, (elapsedFrac - 0.34) / 0.66);
+      const fontSize = Math.max(20, Math.round(ft.size * sfxScale));
+      const fadeAlpha = lifeRatio < 0.28 ? clamp(lifeRatio / 0.28, 0, 1) : 1;
+
+      setFont(`900 ${fontSize}px ${FONT_FAMILY}`);
+      ctx.save();
+      ctx.globalAlpha = fadeAlpha * 0.98;
+      ctx.translate(drawX, drawY);
+      ctx.rotate((-8 * Math.PI) / 180);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = '#0B0E18';
+      ctx.strokeText(ft.text, 0, 0);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, 0, 0);
+      ctx.restore();
+      continue;
+    }
 
     if (isDamage) {
       for (let tries = 0; tries < 4; tries++) {

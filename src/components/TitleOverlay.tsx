@@ -71,11 +71,13 @@ interface TitleOverlayProps {
   graphicsPreset: GraphicsPresetId;
   resolutionScale: ResolutionScaleOption;
   msaaOn: boolean;
+  impactFrameOn: boolean;
   fpsLimit: FpsLimitOption;
   showFps: boolean;
   onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
   onChangeResolutionScale: (scale: ResolutionScaleOption) => void;
   onToggleMsaa: () => void;
+  onToggleImpactFrame: () => void;
   onChangeFpsLimit: (limit: FpsLimitOption) => void;
   onToggleShowFps: () => void;
   touchActive?: boolean;
@@ -190,11 +192,13 @@ export function TitleOverlay({
   graphicsPreset,
   resolutionScale,
   msaaOn,
+  impactFrameOn,
   fpsLimit,
   showFps,
   onChangeGraphicsPreset,
   onChangeResolutionScale,
   onToggleMsaa,
+  onToggleImpactFrame,
   onChangeFpsLimit,
   onToggleShowFps,
   touchActive = false,
@@ -702,6 +706,34 @@ export function TitleOverlay({
                         >
                           <span>实时帧率：{showFps ? '开' : '关'}</span>
                         </button>
+                      </div>
+
+                      <div className="perf-impact-row">
+                        <span className="perf-row-label">击杀冲击帧（防光敏可关）</span>
+                        <div className="perf-pill-row is-impact bl-tabular" role="group" aria-label="击杀冲击帧开关">
+                          <button
+                            type="button"
+                            className={`perf-pill ${impactFrameOn ? 'is-selected' : ''}`}
+                            aria-pressed={impactFrameOn}
+                            title="爆头击杀、背刺处决或刀弹反时触发 16ms 漫画黑白冲击帧"
+                            onClick={() => {
+                              if (!impactFrameOn) onToggleImpactFrame();
+                            }}
+                          >
+                            开启 · 16ms
+                          </button>
+                          <button
+                            type="button"
+                            className={`perf-pill ${!impactFrameOn ? 'is-selected' : ''}`}
+                            aria-pressed={!impactFrameOn}
+                            title="关闭击杀黑白闪帧（防光敏安全模式）"
+                            onClick={() => {
+                              if (impactFrameOn) onToggleImpactFrame();
+                            }}
+                          >
+                            已关闭
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>

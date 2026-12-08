@@ -21,6 +21,11 @@ import {
   buildVaultCoinMesh,
   buildVaultPortalMesh,
 } from '../engine/enemyGeometry';
+import {
+  buildGunLeftHandMesh,
+  buildGunRightHandMesh,
+  buildKnifeRightHandMesh,
+} from '../engine/handGeometry';
 import { buildKnifeMesh, KNIFE_SKINS } from '../engine/knifeGeometry';
 import { buildThrownWeaponMesh, buildWeaponMesh } from '../engine/weaponGeometry';
 import {
@@ -40,6 +45,7 @@ import {
   createWeapon,
   DEFAULT_CROSSHAIR_PREFS,
   ELEMENT_TABLE,
+  MANUFACTURER_STYLES,
   NAMED_LEGENDARIES,
   RARITY_TABLE,
   STYLE_RANK_META,
@@ -5300,6 +5306,237 @@ export function runHeadlessVerification(): VerificationReport {
 
     setActiveArena('plaza');
     passed.push('45. V11.5 Loadout 1/2-Knife-Sidearm, 6 Knife Skins, 3-1 Quick-Twitch & Chain-Inspect Verification');
+  }
+
+  // 46. V12.1 Wave B: First-Person Hands, Dual-Layer Recoil, 16ms Impact Frame, Comic Onomatopoeia & Maliwan 2+1 Palette
+  {
+    // 46a. All 4 First-Person Comic Mechanical Glove meshes have positive signed volume & crisp creases
+    const handMeshes = [
+      { name: 'gun-right', mesh: buildGunRightHandMesh() },
+      { name: 'gun-left', mesh: buildGunLeftHandMesh() },
+      { name: 'knife-closed', mesh: buildKnifeRightHandMesh('closed') },
+      { name: 'knife-open', mesh: buildKnifeRightHandMesh('open') },
+    ];
+    for (const h of handMeshes) {
+      const vol = computeSignedVolume(h.mesh);
+      assert(
+        h.mesh.vertexCount > 0 && h.mesh.creaseVertexCount > 0 && Number.isFinite(vol) && vol > 0,
+        `46a hand mesh ${h.name} invalid: verts=${h.mesh.vertexCount}, creases=${h.mesh.creaseVertexCount}, vol=${vol}`
+      );
+    }
+
+    // 46b. Dual-Layer Snappy Recoil (Fast Kick k=900,c=42 + Sustained Climb k=135,c=18) snaps, recovers, stays bounded & clears on swap/reset
+    const wbEng = new FpsGameEngine(() => {});
+    wbEng.setStartArena('plaza');
+    wbEng.setRhythmMode(false);
+    wbEng.setBulletTimeMode(false);
+    wbEng.startNewRun('vex');
+    wbEng.enemies = [wbEng.spawnEnemy('raider', [18, 0, -24])];
+    wbEng.spawnQueue = [];
+    const recoilGun = createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'maliwan', archetype: 'carbine', element: 'shock' });
+    recoilGun.spreadRad = 0;
+    recoilGun.adsSpreadMult = 0;
+    recoilGun.recoilKick = 1.0;
+    recoilGun.critChance = -1;
+    wbEng.weapons[0] = recoilGun;
+    wbEng.switchSlot(0);
+    for (let i = 0; i < 6; i++) wbEng.step(0.05);
+    wbEng.fireActiveWeapon();
+    wbEng.step(0.016);
+    const rSnap = wbEng.getRenderState().viewModel.recoilPos;
+    assert(
+      Number.isFinite(rSnap) && rSnap > 0.02 && rSnap <= 0.55,
+      `46b dual-layer recoil did not snap cleanly on fire: rSnap=${rSnap}`
+    );
+    // Step through micro-hitstop + normal recovery at coarse 50ms steps (tests unconditional substep stability!)
+    (wbEng as unknown as { hitstopTimer: number }).hitstopTimer = 0.03;
+    for (let i = 0; i < 16; i++) {
+      wbEng.step(0.05);
+      const rp = wbEng.getRenderState().viewModel.recoilPos;
+      assert(Number.isFinite(rp) && rp >= -0.06 && rp <= 0.55, `46b recoil out of bounds or NaN: ${rp}`);
+    }
+    const rSettled = wbEng.getRenderState().viewModel.recoilPos;
+    assert(Math.abs(rSettled) < 0.015, `46b dual-layer recoil did not recover near 0: ${rSettled}`);
+    // Weapon swap clears fast/slow recoil immediately
+    wbEng.fireActiveWeapon();
+    wbEng.step(0.016);
+    assert(wbEng.getRenderState().viewModel.recoilPos > 0.02, '46b pre-swap recoil setup failed');
+    wbEng.switchSlot(1);
+    const wbPriv = wbEng as unknown as {
+      vmRecoilFast: number;
+      vmRecoilFastVel: number;
+      vmRecoilSlow: number;
+      vmRecoilSlowVel: number;
+    };
+    assert(
+      wbEng.getRenderState().viewModel.recoilPos === 0 &&
+        wbPriv.vmRecoilFast === 0 &&
+        wbPriv.vmRecoilFastVel === 0 &&
+        wbPriv.vmRecoilSlow === 0 &&
+        wbPriv.vmRecoilSlowVel === 0,
+      '46b switchSlot did not clear dual-layer recoil state cleanly'
+    );
+
+    // 46c. 16ms Impact Frame: triggers on headshot kill, melee heavy/backstab kill, parry; decays in real dt (>0.02s -> 0); zeroes immediately on pause
+    wbEng.switchSlot(0);
+    for (let i = 0; i < 6; i++) wbEng.step(0.05);
+    wbEng.floatingTexts = [];
+    const hsVictim = wbEng.spawnEnemy('raider', [0, 0, 8]);
+    hsVictim.flesh = 10;
+    wbEng.damageEnemy(hsVictim, 500, 'kinetic', true, 2.0, true, false, undefined, false, false, {
+      killSource: 'gun',
+      weaponArchetype: 'carbine',
+    });
+    const rsHsImpact = wbEng.getRenderState();
+    assert(
+      rsHsImpact.impactFrameAlpha > 0.9 &&
+        rsHsImpact.impactVictimId === hsVictim.id &&
+        rsHsImpact.impactVictimPose?.id === hsVictim.id &&
+        rsHsImpact.impactVictimPose?.kind === hsVictim.kind &&
+        rsHsImpact.impactVictimPose?.scale === 1.0 &&
+        !rsHsImpact.impactVictimPose?.isElite &&
+        !rsHsImpact.impactVictimPose?.isBossOrArchon,
+      `46c headshot kill did not trigger 16ms impact frame + pose snapshot: alpha=${rsHsImpact.impactFrameAlpha}, victim=${rsHsImpact.impactVictimId}/${hsVictim.id}, pose=${JSON.stringify(rsHsImpact.impactVictimPose)}`
+    );
+    assert(
+      wbEng.floatingTexts.some((ft) => ft.kind === 'sfx' && ft.text === '砰!' && ft.color === '#FFE14D'),
+      `46d headshot kill did not emit '砰!' (#FFE14D) comic sfx`
+    );
+    // Must decay in real dt even while hitstopTimer > 0!
+    assert((wbEng as unknown as { hitstopTimer: number }).hitstopTimer > 0, '46c expected active hitstop after headshot kill');
+    wbEng.step(0.024);
+    const rsAfterDecay = wbEng.getRenderState();
+    assert(
+      rsAfterDecay.impactFrameAlpha === 0 &&
+        rsAfterDecay.impactVictimId === null &&
+        rsAfterDecay.impactVictimPose === null,
+      `46c impact frame stalled on hitstop or failed >20ms decay: alpha=${rsAfterDecay.impactFrameAlpha}, victim=${rsAfterDecay.impactVictimId}, pose=${JSON.stringify(rsAfterDecay.impactVictimPose)}`
+    );
+    // Advance past 0.14s sfx cooldown, then melee heavy+backstab kill -> triggers impact frame & pose snapshot & emits '嚓!' (#FF4D6D); pause zeroes impact frame immediately
+    for (let i = 0; i < 4; i++) wbEng.step(0.05);
+    const meleeVictim = wbEng.spawnEnemy('raider', [0, 0, 7]);
+    meleeVictim.flesh = 10;
+    meleeVictim.eliteAffix = 'berserk';
+    wbEng.damageEnemy(meleeVictim, 500, 'kinetic', true, 2.0, false, false, undefined, false, true, {
+      killSource: 'melee',
+      isHeavyMelee: true,
+    });
+    const rsMeleeImpact = wbEng.getRenderState();
+    assert(
+      rsMeleeImpact.impactFrameAlpha > 0.9 &&
+        rsMeleeImpact.impactVictimId === meleeVictim.id &&
+        rsMeleeImpact.impactVictimPose?.id === meleeVictim.id &&
+        rsMeleeImpact.impactVictimPose?.kind === 'raider' &&
+        rsMeleeImpact.impactVictimPose?.isElite &&
+        Math.abs((rsMeleeImpact.impactVictimPose?.scale ?? 0) - 1.12) < 1e-4,
+      `46c melee backstab/heavy kill did not trigger impact frame + elite pose: ${JSON.stringify(rsMeleeImpact.impactVictimPose)}`
+    );
+    assert(
+      wbEng.floatingTexts.some((ft) => ft.kind === 'sfx' && ft.text === '嚓!' && ft.color === '#FF4D6D'),
+      `46d melee kill did not emit '嚓!' (#FF4D6D) comic sfx`
+    );
+    wbEng.setPaused(true);
+    const rsPausedImpact = wbEng.getRenderState();
+    assert(
+      rsPausedImpact.impactFrameAlpha === 0 &&
+        rsPausedImpact.impactVictimId === null &&
+        rsPausedImpact.impactVictimPose === null,
+      `46c pause failed to immediately zero impact frame: alpha=${rsPausedImpact.impactFrameAlpha}, victim=${rsPausedImpact.impactVictimId}`
+    );
+    wbEng.setPaused(false);
+    // Projectile parry triggers impact frame with impactVictimId === null & impactVictimPose === null & emits '叮!'
+    for (let i = 0; i < 10; i++) wbEng.step(0.05);
+    wbEng.switchSlot(3);
+    for (let i = 0; i < 6; i++) wbEng.step(0.05);
+    wbEng.floatingTexts = [];
+    wbEng.yaw = 0;
+    wbEng.pitch = 0;
+    wbEng.enemyProjectiles.push({
+      id: 9461,
+      x: wbEng.playerX,
+      y: wbEng.playerY + wbEng.eyeHeight,
+      z: wbEng.playerZ - 2.0,
+      vx: 0,
+      vy: 0,
+      vz: 20,
+      radius: 0.25,
+      damage: 20,
+      rgb: [1, 0.2, 0.2],
+      life: 2.0,
+      maxLife: 2.0,
+    });
+    assert(wbEng.triggerMeleeAttack(false), '46c knife parry swing failed');
+    const rsParryImpact = wbEng.getRenderState();
+    assert(
+      rsParryImpact.impactFrameAlpha > 0.9 &&
+        rsParryImpact.impactVictimId === null &&
+        rsParryImpact.impactVictimPose === null,
+      `46c parry impact frame mismatch: alpha=${rsParryImpact.impactFrameAlpha}, victim=${rsParryImpact.impactVictimId}, pose=${JSON.stringify(rsParryImpact.impactVictimPose)}`
+    );
+    const parrySfx = wbEng.floatingTexts.filter((ft) => ft.kind === 'sfx');
+    assert(
+      parrySfx.length === 1 && parrySfx[0].text === '叮!' && Math.abs(parrySfx[0].maxLife - 0.35) < 1e-4,
+      `46d parry '叮!' sfx missing or wrong maxLife: count=${parrySfx.length}, text=${parrySfx[0]?.text}`
+    );
+
+    // 46d. Comic onomatopoeia rate-limiting (>= 0.14s cooldown, max 2 concurrent) across break/kill events
+    // Immediate second trigger within 0.00s MUST be suppressed by 0.14s cooldown!
+    const breakTarget = wbEng.spawnEnemy('trooper', [0, 0, 6]);
+    breakTarget.shield = 10;
+    breakTarget.flesh = 5000;
+    wbEng.damageEnemy(breakTarget, 100, 'shock', false, 1.0, false);
+    assert(
+      wbEng.floatingTexts.filter((ft) => ft.kind === 'sfx').length === 1,
+      `46d rate-limit failed: allowed second sfx within 0.14s cooldown`
+    );
+    // Advance 0.16s (past 0.14s cooldown, but < 0.35s life so 1st sfx still active!) -> 2nd sfx ('碎!') spawns
+    (wbEng as unknown as { hitstopTimer: number }).hitstopTimer = 0;
+    for (let i = 0; i < 4; i++) wbEng.step(0.04);
+    breakTarget.shield = 10;
+    wbEng.damageEnemy(breakTarget, 100, 'shock', false, 1.0, false);
+    let activeSfx = wbEng.floatingTexts.filter((ft) => ft.kind === 'sfx');
+    assert(
+      activeSfx.length === 2 && activeSfx[1].text === '碎!',
+      `46d second sfx '碎!' did not spawn after cooldown: len=${activeSfx.length}, texts=${activeSfx.map((s) => s.text).join(',')}`
+    );
+    // Advance another 0.15s (total ~0.31s < 0.35s, so 2 sfx STILL active!) -> 3rd trigger MUST be capped at max 2 concurrent!
+    for (let i = 0; i < 3; i++) wbEng.step(0.05);
+    const boomVictim = wbEng.spawnEnemy('raider', [0, 0, 6]);
+    boomVictim.flesh = 10;
+    wbEng.damageEnemy(boomVictim, 200, 'incendiary', false, 1.0, false, false, undefined, false, false, {
+      killSource: 'grenade',
+    });
+    activeSfx = wbEng.floatingTexts.filter((ft) => ft.kind === 'sfx');
+    assert(activeSfx.length <= 2, `46d max 2 concurrent sfx cap exceeded: ${activeSfx.length}`);
+    // Advance past 0.35s -> old sfx expires -> explosive '轰!' spawns cleanly
+    for (let i = 0; i < 6; i++) wbEng.step(0.05);
+    const boomVictim2 = wbEng.spawnEnemy('raider', [0, 0, 6]);
+    boomVictim2.flesh = 10;
+    wbEng.damageEnemy(boomVictim2, 200, 'incendiary', false, 1.0, false, false, undefined, false, false, {
+      killSource: 'grenade',
+    });
+    activeSfx = wbEng.floatingTexts.filter((ft) => ft.kind === 'sfx');
+    assert(
+      activeSfx.some((s) => s.text === '轰!' && s.color === '#FF7A2F'),
+      `46d explosive kill '轰!' did not spawn cleanly: texts=${activeSfx.map((s) => s.text).join(',')}`
+    );
+
+    // 46e. Maliwan 2+1 Palette Restraint (#3B2A5C violet + #FF4FA3 magenta) & positive signed volumes
+    const malStyle = MANUFACTURER_STYLES.maliwan;
+    assert(
+      malStyle.accentHex === '#FF4FA3' &&
+        Math.abs(malStyle.bodyColor[0] - 0.23) < 1e-3 &&
+        Math.abs(malStyle.trimColor[0] - 1.0) < 1e-3,
+      `46e Maliwan 2+1 palette mismatch: ${JSON.stringify(malStyle)}`
+    );
+    for (const arch of ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'sidearm'] as const) {
+      const mw = createWeapon({ wave: 2, rarity: 'epic', manufacturer: 'maliwan', archetype: arch, element: 'cryo' });
+      const mb = buildWeaponMesh(mw);
+      assert(computeSignedVolume(mb.mesh) > 0, `46e Maliwan ${arch} weapon signed volume <= 0`);
+    }
+
+    setActiveArena('plaza');
+    passed.push('46. V12.1 Wave B (First-Person Hands, Dual-Layer Recoil, 16ms Impact Frame, Comic SFX & Maliwan 2+1 Palette)');
   }
 
   return { passed };

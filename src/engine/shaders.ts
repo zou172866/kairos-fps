@@ -40,6 +40,7 @@ uniform float uLineworkStrength;
 uniform float uTime;
 uniform float uTimeWarp;
 uniform float uArenaMode;
+uniform float uImpactFrame;
 
 out vec4 fragColor;
 
@@ -173,6 +174,10 @@ void main() {
     col = mix(col, pulseViolet, ringB * 0.26 * tw * mix(1.0, 0.6, uLightMode));
   }
 
+  if (uImpactFrame > 0.01) {
+    col = mix(col, vec3(0.95, 0.933, 0.902), clamp(uImpactFrame, 0.0, 1.0));
+  }
+
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;
@@ -189,6 +194,7 @@ uniform float uOutlineWidth;
 uniform float uOutlineDistFactor;
 uniform float uOutlineMinClamp;
 uniform float uOutlineMaxClamp;
+uniform float uImpactFrame;
 
 out float vDist;
 
@@ -198,7 +204,8 @@ void main() {
   vec4 clipPos = uViewProj * worldPos;
 
   float distScale = clamp(clipPos.w * uOutlineDistFactor, uOutlineMinClamp, uOutlineMaxClamp);
-  vec4 extrudedWorld = vec4(worldPos.xyz + worldSmoothN * uOutlineWidth * distScale, 1.0);
+  float widthBoost = 1.0 + 0.5 * clamp(uImpactFrame, 0.0, 1.0);
+  vec4 extrudedWorld = vec4(worldPos.xyz + worldSmoothN * uOutlineWidth * widthBoost * distScale, 1.0);
   gl_Position = uViewProj * extrudedWorld;
   vDist = gl_Position.w;
 }
@@ -213,12 +220,14 @@ uniform vec3 uInkColor;
 uniform vec3 uFogColor;
 uniform vec3 uFogParams;
 uniform float uFogScale;
+uniform float uImpactFrame;
 
 out vec4 fragColor;
 
 void main() {
   float fogF = smoothstep(uFogParams.x, uFogParams.y, vDist) * uFogParams.z * uFogScale;
   vec3 col = mix(uInkColor, uFogColor, min(0.85, fogF * 1.15));
+  col = mix(col, vec3(0.015, 0.015, 0.025), clamp(uImpactFrame, 0.0, 1.0));
   fragColor = vec4(col, 1.0);
 }
 `;
@@ -277,6 +286,9 @@ uniform float uViewmodel;
 uniform vec3 uCamUp;
 uniform float uIsFloor;
 uniform vec2 uHatchOffset;
+uniform vec3 uGradeTint;
+uniform float uImpactFrame;
+uniform float uImpactBlack;
 
 out vec4 fragColor;
 
@@ -302,6 +314,11 @@ void main() {
     float pulse = 1.0 - uEmissiveCtrl.y * 0.5 + uEmissiveCtrl.y * sin(uPulseTime * 3.8 + vWorldPos.x * 2.0 + vWorldPos.z * 2.0);
     vec3 glow = vColor * (uEmissiveCtrl.x * pulse) + vec3(0.16) * uFlashAmount;
     glow = mix(glow, uFogColor, fogF * 0.45);
+    glow *= uGradeTint;
+    if (uImpactFrame > 0.01 && uViewmodel < 0.5) {
+      vec3 impCol = uImpactBlack > 0.5 ? vec3(0.03, 0.03, 0.05) : vec3(0.95, 0.933, 0.902);
+      glow = mix(glow, impCol, clamp(uImpactFrame, 0.0, 1.0));
+    }
     fragColor = vec4(clamp(glow, 0.0, 1.0), 1.0);
     return;
   }
@@ -366,6 +383,15 @@ void main() {
 
   // Atmospheric distance fog
   baseCol = mix(baseCol, uFogColor, fogF);
+
+  // Per-mode subtle comic color grading (always 1.0 on ViewModel)
+  baseCol *= uGradeTint;
+
+  // Kill Impact Frame (<= 16ms): world flashes paper-white #F2EEE6, victim snaps silhouette-black; ViewModel excluded
+  if (uImpactFrame > 0.01 && uViewmodel < 0.5) {
+    vec3 impCol = uImpactBlack > 0.5 ? vec3(0.03, 0.03, 0.05) : vec3(0.95, 0.933, 0.902);
+    baseCol = mix(baseCol, impCol, clamp(uImpactFrame, 0.0, 1.0));
+  }
 
   fragColor = vec4(clamp(baseCol, 0.0, 1.0), 1.0);
 }
@@ -617,6 +643,43 @@ void main() {
 }
 `;
 
+export const SMEAR_VERT = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec2 aUv;
+
+uniform mat4 uViewProj;
+
+out vec2 vUv;
+
+void main() {
+  vUv = aUv;
+  gl_Position = uViewProj * vec4(aPosition, 1.0);
+}
+`;
+
+export const SMEAR_FRAG = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+
+uniform vec3 uColor;
+uniform float uIntensity;
+
+out vec4 fragColor;
+
+void main() {
+  // Hard-cut 2-band comic smear ribbon (vUv.x: 0=root -> 1=tip; vUv.y: 0=newest -> 1=oldest)
+  float coreBand = smoothstep(0.52, 0.56, vUv.x);
+  float tailFade = 1.0 - smoothstep(0.70, 1.0, vUv.y);
+  float alpha = mix(0.36, 0.86, coreBand) * tailFade * uIntensity;
+  if (alpha < 0.05) discard;
+  vec3 col = mix(uColor, mix(uColor, vec3(1.0), 0.40), coreBand);
+  fragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.95));
+}
+`;
+
 /** Exported shader list for automated static smoothstep(lo < hi) audit */
 export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SKY_VERT', source: SKY_VERT },
@@ -635,4 +698,6 @@ export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SHIELD_WALL_FRAG', source: SHIELD_WALL_FRAG },
   { name: 'SHADOW_VERT', source: SHADOW_VERT },
   { name: 'SHADOW_FRAG', source: SHADOW_FRAG },
+  { name: 'SMEAR_VERT', source: SMEAR_VERT },
+  { name: 'SMEAR_FRAG', source: SMEAR_FRAG },
 ];

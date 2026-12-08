@@ -1282,7 +1282,7 @@ export interface FloatingText3D {
   maxLife: number;
   isCrit: boolean;
   isHeadshot: boolean;
-  kind?: 'damage' | 'status' | 'callout';
+  kind?: 'damage' | 'status' | 'callout' | 'sfx';
   hitLayer?: 'shield' | 'armor' | 'flesh';
   effTag?: 'super' | 'resist' | 'normal';
   pelletCount?: number;
@@ -1340,6 +1340,18 @@ export interface ViewModelAnimState {
   weaponTwitchProgress: number;
   /** 0..1 smooth one-way upward gun pullout curve on normal weapon switch */
   weaponDrawProgress: number;
+}
+
+export interface ImpactVictimPose {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  isBossOrArchon: boolean;
+  isElite: boolean;
 }
 
 export interface RenderFrameState {
@@ -1462,6 +1474,10 @@ export interface RenderFrameState {
   trainEscapeActive: boolean;
   trainEscapeTimer: number;
   trainVaultUnlocked: boolean;
+  // V12.1 Wave B: 16ms Kill/Parry Impact Frame state
+  impactFrameAlpha: number;
+  impactVictimId: number | null;
+  impactVictimPose?: ImpactVictimPose | null;
 }
 
 export interface InspectBannerInfo {

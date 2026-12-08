@@ -144,6 +144,7 @@ import {
   type HudSnapshot,
   type HunterClassDef,
   type HunterId,
+  type ImpactVictimPose,
   type InspectBannerInfo,
   type JumpPad3D,
   type KeyAction,
@@ -209,6 +210,7 @@ const GRAVITY = -24.5;
 const JUMP_SPEED = 9.4;
 const BASE_FOV_DEG = 76;
 const SLIDE_DURATION = 0.48;
+const IMPACT_FRAME_DURATION = 0.016;
 const VALID_KNIFE_SKINS: readonly KnifeSkinId[] = ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe'];
 
 type KillSource = 'gun' | 'melee' | 'tediore' | 'grenade' | 'skill' | 'reaction' | 'dot' | 'coin' | 'parry';
@@ -218,7 +220,10 @@ interface DamageOpts {
   suppressReaction?: boolean;
   killSource?: KillSource;
   weaponLegendaryId?: LegendaryEffectId;
+  weaponArchetype?: ArchetypeId;
   isExecute?: boolean;
+  isHeavyMelee?: boolean;
+  isExplosive?: boolean;
 }
 
 interface KillContext {
@@ -226,7 +231,10 @@ interface KillContext {
   isBackstab?: boolean;
   killSource?: KillSource;
   weaponLegendaryId?: LegendaryEffectId;
+  weaponArchetype?: ArchetypeId;
   isExecute?: boolean;
+  isHeavyMelee?: boolean;
+  isExplosive?: boolean;
 }
 
 const SALVAGE_SHARDS_BY_RARITY: Record<RarityId, number> = {
@@ -459,9 +467,12 @@ export class FpsGameEngine {
   private meleeSwingHeavy = false;
   private elementSwitchTimer = 0;
 
-  // ViewModel spring physics
+  // ViewModel spring physics (V12.1 Dual-Layer Snappy Recoil: Fast Kick + Sustained Climb)
   private vmRecoilPos = 0;
-  private vmRecoilVel = 0;
+  private vmRecoilFast = 0;
+  private vmRecoilFastVel = 0;
+  private vmRecoilSlow = 0;
+  private vmRecoilSlowVel = 0;
   private vmRecoilPitch = 0;
   private vmRecoilRoll = 0;
   private vmMuzzleFlash = 0;
@@ -708,6 +719,10 @@ export class FpsGameEngine {
   private bossInvulnTextCooldown = 0;
   private shakeMag = 0;
   private hitstopTimer = 0;
+  private impactFrameTimer = 0;
+  private impactVictimId: number | null = null;
+  private impactVictimPose: ImpactVictimPose | null = null;
+  private sfxOnomatopoeiaCooldown = 0;
   private camPunchPitch = 0;
   private camPunchPitchVel = 0;
   private camPunchRoll = 0;
@@ -974,6 +989,11 @@ export class FpsGameEngine {
     this.waveFfylCount = 0;
     this.eliteQuota = 0;
     this.playerCryoSlowTimer = 0;
+    this.resetViewModelRecoil();
+    this.impactFrameTimer = 0;
+    this.impactVictimId = null;
+    this.impactVictimPose = null;
+    this.sfxOnomatopoeiaCooldown = 0;
     this.camPunchPitch = 0;
     this.camPunchPitchVel = 0;
     this.camPunchRoll = 0;
@@ -1791,6 +1811,10 @@ export class FpsGameEngine {
     this.killFlashTimer = 0;
     this.slideSpeedLines = 0;
     this.hitstopTimer = 0;
+    this.impactFrameTimer = 0;
+    this.impactVictimId = null;
+    this.impactVictimPose = null;
+    this.resetViewModelRecoil();
     this.knifeHolsterGraceTimer = 0;
     this.knifeDrawTimer = 0;
     this.weaponTwitchTimer = 0;
@@ -4169,6 +4193,11 @@ export class FpsGameEngine {
     this.bhopGraceTimer = 0;
     this.reactionFlashTimer = 0;
     this.hitstopTimer = 0;
+    this.impactFrameTimer = 0;
+    this.impactVictimId = null;
+    this.impactVictimPose = null;
+    this.sfxOnomatopoeiaCooldown = 0;
+    this.resetViewModelRecoil();
     this.shakeMag = 0;
 
     this.wave = startWave;
@@ -4383,6 +4412,7 @@ export class FpsGameEngine {
     this.activeReload.attempted = false;
     this.activeReload.perfectBuffShots = 0;
     this.orderCharge = 0;
+    this.resetViewModelRecoil();
     this.cancelInspect();
     this.meleeSwingTimer = 0;
 
@@ -6416,6 +6446,7 @@ export class FpsGameEngine {
     }
     if (parriedCount > 0) {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+      this.triggerImpactFrame(null);
       this.parryFlashTimer = 0.28;
       this.sound.playParryClang();
       this.shakeMag = Math.max(this.shakeMag, 1.0);
@@ -6433,6 +6464,7 @@ export class FpsGameEngine {
       this.spawnRing(px, py, pz, [1.0, 0.85, 0.16], 3.8);
       this.spawnBurst(px, py, pz, [1.0, 0.85, 0.16], 24);
       this.pushText(px, py + 0.35, pz, '⚡ 弹反 PARRY!!', '#FFB900', 25, true, true, undefined, 'callout');
+      this.emitComicSfx(px, py + 0.62, pz, '叮!', '#FFF3A1');
       this.addStylePoints('parry', '极光弹反!', 45, '#FFB900');
       this.emitHud();
     }
@@ -6582,7 +6614,7 @@ export class FpsGameEngine {
         impactPos,
         false,
         isBackstab,
-        { isMeleeOrRailCrit: true, killSource: 'melee', isExecute }
+        { isMeleeOrRailCrit: true, killSource: 'melee', isExecute, isHeavyMelee: heavy }
       );
       anyHit = true;
       anyEnemyHit = true;
@@ -6636,6 +6668,9 @@ export class FpsGameEngine {
       }
       if (isBackstab) {
         this.pushText(e.x, e.y + e.headOffsetY + 0.9, e.z, '背刺暴击! BACKSTAB!', '#FFB900', 18, true, false, undefined, 'callout');
+        if (!res.killed) {
+          this.emitComicSfx(e.x, e.y + e.headOffsetY + 0.55, e.z, '嚓!', '#FF4D6D');
+        }
         this.addStylePoints('backstab', '幽影背刺!', 26, '#E298A7');
         if (res.killed && this.mods.backstabResetsSlide) {
           this.dashCooldown = 0;
@@ -6676,6 +6711,7 @@ export class FpsGameEngine {
           const res = this.damageEnemy(e, Math.round(baseDmg * 0.75), meleeElem, false, 1.4, false, true, undefined, false, false, {
             isMeleeOrRailCrit: true,
             killSource: 'melee',
+            isHeavyMelee: true,
           });
           anyHit = true;
           anyEnemyHit = true;
@@ -7016,8 +7052,10 @@ export class FpsGameEngine {
     this.fireTimer =
       1 / Math.max(0.8, w.fireRate * this.mods.fireRateMult * buffRof * ripperRof * daedalusRof * styleRof * adrenalineRof);
 
-    // Tactile ViewModel spring kick + V8 Auto-Recovering Spring Camera Punch & FOV Kick
-    this.vmRecoilVel += 5.5 + w.recoilKick * 4.2;
+    // Tactile Dual-Layer ViewModel spring kick (65% Fast Kick + 35% Sustained Climb) + V8 Camera Punch
+    const recoilKickVel = 5.5 + w.recoilKick * 4.2;
+    this.vmRecoilFastVel += recoilKickVel * 0.65;
+    this.vmRecoilSlowVel += recoilKickVel * 0.35;
     this.vmRecoilPitch = clamp(this.vmRecoilPitch + 0.42 * w.recoilKick, 0, 1.3);
     this.vmRecoilRoll = (Math.random() - 0.5) * 0.85 * w.recoilKick;
     this.vmMuzzleFlash = 1.0;
@@ -7408,6 +7446,7 @@ export class FpsGameEngine {
               isMeleeOrRailCrit: w.archetype === 'rail' && isCrit,
               killSource: 'gun',
               weaponLegendaryId: w.legendaryId,
+              weaponArchetype: w.archetype,
             }
           );
 
@@ -7662,6 +7701,9 @@ export class FpsGameEngine {
         false
       );
       this.recordTargetDamageAccum(agg.enemy, agg.totalDealt, agg.layer, agg.isCrit, agg.isHeadshot);
+      if ((w.archetype === 'scatter' || w.archetype === 'rail') && agg.isCrit && !agg.enemy.dead) {
+        this.emitComicSfx(agg.impactPos[0], agg.impactPos[1] + 0.48, agg.impactPos[2], '砰!', '#FFE14D');
+      }
     }
 
     if (anyHeadshot) {
@@ -8198,10 +8240,21 @@ export class FpsGameEngine {
     const killed = e.dead || (e.flesh <= 0 && e.armor <= 0 && e.shield <= 0);
 
     const isBgDot = opts?.killSource === 'dot';
+    const hasPriorityKillSfx =
+      killed &&
+      (isHeadshot ||
+        opts?.killSource === 'melee' ||
+        opts?.killSource === 'grenade' ||
+        opts?.killSource === 'tediore' ||
+        opts?.isExplosive ||
+        opts?.weaponLegendaryId === 'norfleet');
     if (brokeShield) {
       if (!isBgDot) {
         this.hitMarkerBreak = 'shield';
         if (!isHeadshot && !suppressHitAudio) this.hitMarkerHeadshot = false;
+        if (!hasPriorityKillSfx) {
+          this.emitComicSfx(e.x, e.y + e.headOffsetY + 0.65, e.z, '碎!', '#52E5FF');
+        }
       }
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.018);
       this.sound.playLayerBreak('shield');
@@ -8225,6 +8278,9 @@ export class FpsGameEngine {
       if (!isBgDot) {
         this.hitMarkerBreak = 'armor';
         if (!isHeadshot && !suppressHitAudio) this.hitMarkerHeadshot = false;
+        if (!hasPriorityKillSfx) {
+          this.emitComicSfx(e.x, e.y + e.headOffsetY + 0.65, e.z, '碎!', '#52E5FF');
+        }
       }
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.018);
       this.sound.playLayerBreak('armor');
@@ -8249,7 +8305,10 @@ export class FpsGameEngine {
         isBackstab,
         killSource: opts?.killSource ?? 'gun',
         weaponLegendaryId: opts?.weaponLegendaryId,
+        weaponArchetype: opts?.weaponArchetype,
         isExecute: opts?.isExecute,
+        isHeavyMelee: opts?.isHeavyMelee,
+        isExplosive: opts?.isExplosive,
       });
     } else if (!killed && !suppressHitAudio) {
       if (isHeadshot) this.sound.playHeadshotDing();
@@ -8543,6 +8602,25 @@ export class FpsGameEngine {
     this.hitMarkerHeadshot = Boolean(ctx.isHeadshot);
     this.hitMarkerTimer = Math.max(this.hitMarkerTimer, 0.22);
     this.hitMarkerMaxTimer = Math.max(this.hitMarkerMaxTimer, this.hitMarkerTimer);
+
+    // V12.1 16ms Kill Impact Frame (Headshot Kill or Melee Backstab/Heavy Kill)
+    if (ctx.isHeadshot || (ctx.killSource === 'melee' && (ctx.isBackstab || ctx.isHeavyMelee))) {
+      this.triggerImpactFrame(e.id, e);
+    }
+
+    // V12.1 3D Comic Onomatopoeia (rate-limited >= 0.14s, max 2 concurrent)
+    if (
+      ctx.killSource === 'grenade' ||
+      ctx.killSource === 'tediore' ||
+      ctx.isExplosive ||
+      ctx.weaponLegendaryId === 'norfleet'
+    ) {
+      this.emitComicSfx(e.x, e.y + e.headOffsetY + 0.55, e.z, '轰!', '#FF7A2F');
+    } else if (ctx.killSource === 'melee') {
+      this.emitComicSfx(e.x, e.y + e.headOffsetY + 0.55, e.z, '嚓!', '#FF4D6D');
+    } else if (ctx.isHeadshot || ctx.weaponArchetype === 'scatter' || ctx.weaponArchetype === 'rail') {
+      this.emitComicSfx(e.x, e.y + e.headOffsetY + 0.55, e.z, '砰!', '#FFE14D');
+    }
 
     if (this.combo >= 2) {
       this.sound.playKillStreak(this.combo);
@@ -9971,6 +10049,11 @@ export class FpsGameEngine {
     this.lowGravPulseCooldown = 14;
     this.lowGravPulseAlpha = 0;
     this.playerCryoSlowTimer = 0;
+    this.resetViewModelRecoil();
+    this.impactFrameTimer = 0;
+    this.impactVictimId = null;
+    this.impactVictimPose = null;
+    this.sfxOnomatopoeiaCooldown = 0;
     this.camPunchPitch = 0;
     this.camPunchPitchVel = 0;
     this.camPunchRoll = 0;
@@ -10719,7 +10802,7 @@ export class FpsGameEngine {
     isCrit: boolean,
     isHeadshot: boolean,
     subText?: string,
-    kind: 'damage' | 'status' | 'callout' = 'callout'
+    kind: 'damage' | 'status' | 'callout' | 'sfx' = 'callout'
   ): void {
     if (this.floatingTexts.length > 52) this.floatingTexts.shift();
     this.floatingTexts.push({
@@ -10741,11 +10824,106 @@ export class FpsGameEngine {
     });
   }
 
+  private resetViewModelRecoil(): void {
+    this.vmRecoilPos = 0;
+    this.vmRecoilFast = 0;
+    this.vmRecoilFastVel = 0;
+    this.vmRecoilSlow = 0;
+    this.vmRecoilSlowVel = 0;
+    this.vmRecoilPitch = 0;
+    this.vmRecoilRoll = 0;
+  }
+
+  private stepDualRecoilSprings(dt: number): void {
+    // Sub-step <= 8ms so stiff Fast Kick (k=900, c=42, omega=30, zeta=0.70) remains unconditionally stable across 20Hz..300Hz.
+    const subSteps = Math.max(1, Math.ceil(dt / 0.008));
+    const h = dt / subSteps;
+    for (let i = 0; i < subSteps; i++) {
+      const fastForce = -900 * this.vmRecoilFast - 42 * this.vmRecoilFastVel;
+      this.vmRecoilFastVel += fastForce * h;
+      this.vmRecoilFast = clamp(this.vmRecoilFast + this.vmRecoilFastVel * h, -0.06, 0.45);
+
+      const slowForce = -135 * this.vmRecoilSlow - 18 * this.vmRecoilSlowVel;
+      this.vmRecoilSlowVel += slowForce * h;
+      this.vmRecoilSlow = clamp(this.vmRecoilSlow + this.vmRecoilSlowVel * h, -0.06, 0.45);
+    }
+    this.vmRecoilPos = clamp(this.vmRecoilFast + this.vmRecoilSlow, -0.06, 0.55);
+  }
+
+  private triggerImpactFrame(victimId: number | null, victim?: EnemyEntity): void {
+    if (this.phase !== 'playing') return;
+    this.impactFrameTimer = IMPACT_FRAME_DURATION;
+    this.impactVictimId = victimId;
+    if (victim && victimId !== null) {
+      const bob =
+        victim.kind === 'drone'
+          ? Math.sin(this.elapsed * 6.5 + victim.bobPhase) * 0.12
+          : victim.kind === 'goblin'
+            ? Math.abs(Math.sin(this.elapsed * 11.5 + victim.bobPhase)) * 0.08
+            : victim.kind === 'weaver'
+              ? Math.sin(this.elapsed * 3.8 + victim.bobPhase) * 0.14
+              : victim.kind === 'archon'
+                ? Math.sin(this.elapsed * 2.6 + victim.bobPhase) * 0.22
+                : 0;
+      this.impactVictimPose = {
+        id: victim.id,
+        kind: victim.kind,
+        x: victim.x,
+        y: victim.y + bob,
+        z: victim.z,
+        yaw: victim.yaw,
+        scale: victim.eliteAffix ? 1.12 : 1.0,
+        isBossOrArchon: victim.kind === 'boss' || victim.kind === 'archon',
+        isElite: Boolean(victim.eliteAffix),
+      };
+    } else {
+      this.impactVictimPose = null;
+    }
+  }
+
+  private emitComicSfx(
+    x: number,
+    y: number,
+    z: number,
+    text: '砰!' | '嚓!' | '碎!' | '叮!' | '轰!',
+    color: string
+  ): boolean {
+    if (this.phase !== 'playing') return false;
+    if (this.sfxOnomatopoeiaCooldown > 0) return false;
+    let activeSfx = 0;
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      if (this.floatingTexts[i].kind === 'sfx') activeSfx += 1;
+    }
+    if (activeSfx >= 2) return false;
+    this.sfxOnomatopoeiaCooldown = 0.14;
+    if (this.floatingTexts.length > 52) this.floatingTexts.shift();
+    this.floatingTexts.push({
+      x,
+      y,
+      z,
+      vx: (Math.random() - 0.5) * 0.6,
+      vy: 1.45,
+      vz: (Math.random() - 0.5) * 0.6,
+      text,
+      color,
+      size: 28,
+      life: 0.35,
+      maxLife: 0.35,
+      isCrit: true,
+      isHeadshot: false,
+      kind: 'sfx',
+    });
+    return true;
+  }
+
   public step(rawDt: number): void {
     const dt = clamp(rawDt, 0.0001, 0.05);
     this.elapsed += dt;
 
     if (this.phase === 'title') {
+      this.impactFrameTimer = 0;
+      this.impactVictimId = null;
+      this.impactVictimPose = null;
       this.advanceDynamicMusic(dt);
       const a = this.elapsed * 0.24;
       if (this.arenaId === 'sky-islands') {
@@ -10803,7 +10981,10 @@ export class FpsGameEngine {
     }
 
     if (this.phase !== 'playing') {
-      // V11 Zero-Shake Safeguard: never leave transient shake/camera punch frozen on Victory/Pause/GameOver/Upgrade/Inventory!
+      // V11 Zero-Shake Safeguard + V12.1 Impact Frame zeroing on Victory/Pause/GameOver/Upgrade/Inventory!
+      this.impactFrameTimer = 0;
+      this.impactVictimId = null;
+      this.impactVictimPose = null;
       this.shakeMag = 0;
       this.camPunchPitch = 0;
       this.camPunchPitchVel = 0;
@@ -10882,6 +11063,18 @@ export class FpsGameEngine {
     // V11.3.1 Global 8-Track Dynamic Soundtrack (runs at real wall-clock dt across hitstop & bullet time!)
     this.advanceDynamicMusic(dt);
 
+    // V12.1 Real-dt Impact Frame (<= 16ms, never stalls on hitstop) & Comic Onomatopoeia rate-limit decay
+    if (this.impactFrameTimer > 0) {
+      this.impactFrameTimer = Math.max(0, this.impactFrameTimer - dt);
+      if (this.impactFrameTimer === 0) {
+        this.impactVictimId = null;
+        this.impactVictimPose = null;
+      }
+    }
+    if (this.sfxOnomatopoeiaCooldown > 0) {
+      this.sfxOnomatopoeiaCooldown = Math.max(0, this.sfxOnomatopoeiaCooldown - dt);
+    }
+
     // V10.1 Impact-Only Hitstop: briefly freeze combat/world simulation for tactile crunch while
     // keeping player locomotion, jump pads, ADS/FOV & camera smoothing 100% full-framerate silky!
     if (this.hitstopTimer > 0) {
@@ -10909,9 +11102,7 @@ export class FpsGameEngine {
       this.shakeMag = Math.max(0, this.shakeMag - dt * 4.5);
       this.slideSpeedLines = Math.max(0, this.slideSpeedLines - dt * 3.2);
       this.stepQuickSwitchAndDrawTimers(dt);
-      const hitstopRecoilForce = -135 * this.vmRecoilPos - 16 * this.vmRecoilVel;
-      this.vmRecoilVel += hitstopRecoilForce * dt;
-      this.vmRecoilPos = clamp(this.vmRecoilPos + this.vmRecoilVel * dt, -0.06, 0.55);
+      this.stepDualRecoilSprings(dt);
 
       const hsWantAds =
         !this.isKnifeActive() && this.adsHeld && !this.reloading && this.swapTimer <= 0 && this.inspectTimer <= 0;
@@ -11172,10 +11363,8 @@ export class FpsGameEngine {
     this.vmSwayX = lerp(this.vmSwayX, 0, dampAlpha(10, dt));
     this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(10, dt));
 
-    // Spring-damper ViewModel recoil
-    const recoilForce = -135 * this.vmRecoilPos - 16 * this.vmRecoilVel;
-    this.vmRecoilVel += recoilForce * dt;
-    this.vmRecoilPos = clamp(this.vmRecoilPos + this.vmRecoilVel * dt, -0.06, 0.55);
+    // V12.1 Dual-layer snappy ViewModel recoil (Fast Kick + Sustained Climb)
+    this.stepDualRecoilSprings(dt);
 
     // Weapon swap dip & midpoint switch (handles both 0.24s primary and 0.14s fast sidearm draw!)
     if (this.swapTimer > 0) {
@@ -12014,6 +12203,7 @@ export class FpsGameEngine {
         const res = this.damageEnemy(e, orb.damage * falloff, orb.element, false, 1.5, false, true, undefined, false, false, {
           killSource: 'gun',
           weaponLegendaryId: 'norfleet',
+          isExplosive: true,
         });
         if (!res.killed && !e.dead) {
           this.applyEnemyHitImpact(e, e.x - orb.x, e.z - orb.z, 1.5, false);
@@ -12414,6 +12604,7 @@ export class FpsGameEngine {
       if (Math.hypot(e.x - mm.x, e.y + e.bodyHeight * 0.5 - mm.y, e.z - mm.z) <= blastRad + e.bodyRadius) {
         const res = this.damageEnemy(e, mm.damage, mm.element, false, 1.4, false, true, undefined, false, false, {
           killSource: 'gun',
+          isExplosive: true,
         });
         anyHit = true;
         anyLayer = res.layer;
@@ -14350,6 +14541,9 @@ export class FpsGameEngine {
       trainEscapeActive: this.trainEscapeActive,
       trainEscapeTimer: this.trainEscapeTimer,
       trainVaultUnlocked: this.trainVaultUnlocked,
+      impactFrameAlpha: this.phase === 'playing' ? clamp(this.impactFrameTimer / IMPACT_FRAME_DURATION, 0, 1) : 0,
+      impactVictimId: this.phase === 'playing' && this.impactFrameTimer > 0 ? this.impactVictimId : null,
+      impactVictimPose: this.phase === 'playing' && this.impactFrameTimer > 0 ? this.impactVictimPose : null,
     };
   }
 

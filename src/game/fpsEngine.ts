@@ -10698,7 +10698,7 @@ export class FpsGameEngine {
   }
 
   public step(rawDt: number): void {
-    const dt = clamp(rawDt, 0.0004, 0.05);
+    const dt = clamp(rawDt, 0.0001, 0.05);
     this.elapsed += dt;
 
     if (this.phase === 'title') {

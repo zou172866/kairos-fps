@@ -23,7 +23,7 @@ export type TouchModePref = 'auto' | 'on' | 'off';
 
 const TOUCH_MODE_STORAGE_KEY = 'kairos-fps-touch-mode-v1';
 const GRAPHICS_PRESET_STORAGE_KEY = 'kairos-fps-gfx-preset-v1';
-const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v1';
+const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v2';
 const SHOW_FPS_STORAGE_KEY = 'kairos-fps-show-fps-v1';
 
 function loadGraphicsPreset(): GraphicsPresetId {
@@ -47,16 +47,19 @@ function saveGraphicsPreset(preset: GraphicsPresetId): void {
 }
 
 function loadFpsLimit(): FpsLimitOption {
-  if (typeof window === 'undefined') return 0;
+  if (typeof window === 'undefined') return 300;
   try {
-    const raw = Number(window.localStorage.getItem(FPS_LIMIT_STORAGE_KEY));
-    if (FPS_LIMIT_OPTIONS.includes(raw as FpsLimitOption)) {
-      return raw as FpsLimitOption;
+    const rawStr = window.localStorage.getItem(FPS_LIMIT_STORAGE_KEY);
+    if (rawStr !== null && rawStr.trim() !== '') {
+      const raw = Number(rawStr);
+      if (FPS_LIMIT_OPTIONS.includes(raw as FpsLimitOption)) {
+        return raw as FpsLimitOption;
+      }
     }
   } catch {
     // ignore storage errors
   }
-  return 0;
+  return 300;
 }
 
 function saveFpsLimit(limit: FpsLimitOption): void {
@@ -238,7 +241,8 @@ export function App() {
       const limit = fpsLimitRef.current;
       if (limit > 0) {
         const minFrameMs = 1000 / limit;
-        if (now - frameGateTime < minFrameMs - 0.35) {
+        const tolMs = Math.min(0.22, minFrameMs * 0.04);
+        if (now - frameGateTime < minFrameMs - tolMs) {
           return;
         }
         frameGateTime = now - frameGateTime > minFrameMs * 2 ? now : frameGateTime + minFrameMs;
@@ -246,7 +250,7 @@ export function App() {
         frameGateTime = now;
       }
 
-      const dt = Math.min(0.05, Math.max(0.0004, (now - lastRenderTime) / 1000));
+      const dt = Math.min(0.05, Math.max(0.0001, (now - lastRenderTime) / 1000));
       lastRenderTime = now;
 
       const tStart = performance.now();

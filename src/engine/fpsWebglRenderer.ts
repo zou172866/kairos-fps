@@ -710,10 +710,8 @@ export class FpsWebGLRenderer {
 
   public resize(): void {
     const rawDpr = window.devicePixelRatio || 1;
-    const dpr =
-      this.graphicsPreset === 'ultra'
-        ? Math.min(rawDpr, Math.max(this.cachedCssW, this.cachedCssH) >= 2000 ? 1.5 : 2.0)
-        : Math.min(rawDpr, 1.0);
+    // Keep 1:1 native physical sharpness on 1080p/2K/Retina screens for ultra/balanced/esports; only potato downscales to 720p!
+    const dpr = this.graphicsPreset === 'potato' ? Math.min(rawDpr, 1.0) : Math.min(rawDpr, 2.0);
     if (!this.sizeDirty && dpr === this.lastDpr) {
       return;
     }
@@ -724,11 +722,9 @@ export class FpsWebGLRenderer {
     const maxPixels =
       this.graphicsPreset === 'ultra'
         ? 0
-        : this.graphicsPreset === 'balanced'
-          ? 1920 * 1080
-          : this.graphicsPreset === 'esports'
-            ? 1600 * 900
-            : 1280 * 720;
+        : this.graphicsPreset === 'potato'
+          ? 1280 * 720
+          : 2560 * 1440;
     if (maxPixels > 0 && w * h > maxPixels) {
       const scale = Math.sqrt(maxPixels / (w * h));
       w = Math.max(1, Math.round(w * scale));

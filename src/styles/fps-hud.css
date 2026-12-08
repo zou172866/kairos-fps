@@ -5069,8 +5069,8 @@
 .perf-settings-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 9px 11px;
+  gap: 9px;
+  padding: 10px 11px;
   background: var(--bl-inset);
   border: 2px solid var(--bl-ink);
   border-left: 5px solid var(--bl-echo);
@@ -5091,10 +5091,19 @@
   color: var(--bl-echo);
 }
 
+.perf-card-summary {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--bl-text-muted);
+  padding: 1px 6px;
+  background: var(--bl-panel);
+  border: 1px solid var(--bl-ink);
+}
+
 .perf-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .perf-row-label {
@@ -5109,25 +5118,50 @@
   gap: 5px;
 }
 
+.perf-pill-row.is-scale {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .perf-pill-row.is-fps {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.perf-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.perf-toggle-btn {
+  flex: 1 1 160px;
+  justify-content: center;
 }
 
 @media (max-width: 560px) {
-  .perf-pill-row {
+  .perf-pill-row,
+  .perf-pill-row.is-scale {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .perf-pill-row.is-fps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .perf-toggle-btn {
+    flex: 1 1 100%;
   }
 }
 
-.bl-scope[data-bl-rotate="cw"] .perf-pill-row {
+.bl-scope[data-bl-rotate="cw"] .perf-pill-row,
+.bl-scope[data-bl-rotate="cw"] .perf-pill-row.is-scale {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .bl-scope[data-bl-rotate="cw"] .perf-pill-row.is-fps {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.bl-scope[data-bl-rotate="cw"] .perf-toggle-btn {
+  flex: 1 1 160px;
 }
 
 .perf-pill {
@@ -5141,6 +5175,7 @@
   box-shadow: 1.5px 1.5px 0 var(--bl-shadow-color);
   cursor: pointer;
   text-align: center;
+  white-space: nowrap;
   transition: background-color 80ms ease, color 80ms ease;
 }
 

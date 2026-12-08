@@ -12,10 +12,12 @@ import { renderOverlay2D } from './game/overlay2d';
 import {
   FPS_LIMIT_OPTIONS,
   GRAPHICS_PRESETS,
+  RESOLUTION_SCALE_OPTIONS,
   type FpsLimitOption,
   type GraphicsPresetId,
   type HudSnapshot,
   type LineworkMode,
+  type ResolutionScaleOption,
   type ThemeMode,
 } from './game/types';
 
@@ -23,8 +25,51 @@ export type TouchModePref = 'auto' | 'on' | 'off';
 
 const TOUCH_MODE_STORAGE_KEY = 'kairos-fps-touch-mode-v1';
 const GRAPHICS_PRESET_STORAGE_KEY = 'kairos-fps-gfx-preset-v1';
+const RESOLUTION_SCALE_STORAGE_KEY = 'kairos-fps-res-scale-v1';
+const MSAA_STORAGE_KEY = 'kairos-fps-msaa-v1';
 const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v3';
 const SHOW_FPS_STORAGE_KEY = 'kairos-fps-show-fps-v1';
+
+function loadResolutionScale(): ResolutionScaleOption {
+  if (typeof window === 'undefined') return 0.75;
+  try {
+    const raw = Number(window.localStorage.getItem(RESOLUTION_SCALE_STORAGE_KEY));
+    if (RESOLUTION_SCALE_OPTIONS.includes(raw as ResolutionScaleOption)) {
+      return raw as ResolutionScaleOption;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 0.75;
+}
+
+function saveResolutionScale(scale: ResolutionScaleOption): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RESOLUTION_SCALE_STORAGE_KEY, String(scale));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadMsaaOn(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(MSAA_STORAGE_KEY) === '1';
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
+
+function saveMsaaOn(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MSAA_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadGraphicsPreset(): GraphicsPresetId {
   if (typeof window === 'undefined') return 'balanced';
@@ -135,6 +180,8 @@ export function App() {
   const [scanOn, setScanOn] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPresetId>(loadGraphicsPreset);
+  const [resolutionScale, setResolutionScale] = useState<ResolutionScaleOption>(loadResolutionScale);
+  const [msaaOn, setMsaaOn] = useState<boolean>(loadMsaaOn);
   const [fpsLimit, setFpsLimit] = useState<FpsLimitOption>(loadFpsLimit);
   const [showFps, setShowFps] = useState<boolean>(loadShowFps);
   const [touchModePref, setTouchModePref] = useState<TouchModePref>(loadTouchModePref);
@@ -154,6 +201,8 @@ export function App() {
   touchActiveRef.current = touchActive;
   const graphicsPresetRef = useRef(graphicsPreset);
   graphicsPresetRef.current = graphicsPreset;
+  const resolutionScaleRef = useRef(resolutionScale);
+  resolutionScaleRef.current = resolutionScale;
   const fpsLimitRef = useRef(fpsLimit);
   fpsLimitRef.current = fpsLimit;
   const landscapeActiveRef = useRef(landscapeActive);
@@ -162,32 +211,14 @@ export function App() {
   virtualRotateCwRef.current = virtualRotateCw;
   const landscapeReqSeqRef = useRef(0);
 
+  // Lifecycle Effect #1 (mount/unmount ONLY): persistent FpsGameEngine, Web Audio unlock & touch detect.
+  // Keeping engine out of the WebGL2 MSAA effect guarantees 100% zero-run-loss MSAA hot-swapping!
   useEffect(() => {
-    const glCanvas = glCanvasRef.current;
-    const hudCanvas = hudCanvasRef.current;
-    if (!glCanvas || !hudCanvas) return;
-
     const engine = new FpsGameEngine((snap) => {
       setHud(snap);
     });
     engine.setTouchMode(touchActiveRef.current);
     engineRef.current = engine;
-
-    let renderer: FpsWebGLRenderer | null = null;
-    try {
-      renderer = new FpsWebGLRenderer(glCanvas);
-      renderer.setGraphicsPreset(graphicsPresetRef.current);
-      rendererRef.current = renderer;
-    } catch (err) {
-      setGlError(err instanceof Error ? err.message : 'WebGL2 初始化失败');
-      return () => {
-        engine.sound.dispose();
-        engineRef.current = null;
-        rendererRef.current = null;
-      };
-    }
-
-    const detachDom = engine.attachDom(glCanvas);
 
     // Unlock Web Audio cleanly on first activating user gesture (incl. iOS Safari touchstart)
     const detachAudioUnlock = () => {
@@ -226,6 +257,38 @@ export function App() {
     };
     window.addEventListener('pointerdown', handleTouchDetect, { capture: true, passive: true });
 
+    return () => {
+      detachAudioUnlock();
+      window.removeEventListener('pointerdown', handleTouchDetect, true);
+      engine.sound.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Lifecycle Effect #2 ([msaaOn]): seamlessly hot-swaps WebGL2 context (fresh keyed canvas) & RAF loop
+  // while preserving active engine state (wave, score, weapons, player position) 100% intact.
+  useEffect(() => {
+    const glCanvas = glCanvasRef.current;
+    const hudCanvas = hudCanvasRef.current;
+    const engine = engineRef.current;
+    if (!glCanvas || !hudCanvas || !engine) return;
+
+    let renderer: FpsWebGLRenderer | null = null;
+    try {
+      setGlError(null);
+      renderer = new FpsWebGLRenderer(glCanvas, { antialias: msaaOn });
+      renderer.setGraphicsPreset(graphicsPresetRef.current);
+      renderer.setResolutionScale(resolutionScaleRef.current);
+      rendererRef.current = renderer;
+    } catch (err) {
+      setGlError(err instanceof Error ? err.message : 'WebGL2 初始化失败');
+      return () => {
+        rendererRef.current = null;
+      };
+    }
+
+    const detachDom = engine.attachDom(glCanvas);
+
     // Single synchronized requestAnimationFrame loop with precision FPS cap & zero-React telemetry:
     // engine.step(dt) -> WebGL2 render -> 2D comic overlay projection using exact viewProj!
     let rafId = 0;
@@ -258,7 +321,7 @@ export function App() {
       engine.step(dt);
       const frame = engine.getRenderState();
       const viewProj = renderer!.render(frame);
-      renderOverlay2D(hudCanvas, frame, viewProj, graphicsPresetRef.current);
+      renderOverlay2D(hudCanvas, frame, viewProj, graphicsPresetRef.current, resolutionScaleRef.current);
       const tEnd = performance.now();
 
       fpsFrameCount += 1;
@@ -284,15 +347,11 @@ export function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
-      detachAudioUnlock();
-      window.removeEventListener('pointerdown', handleTouchDetect, true);
       detachDom();
-      engine.sound.dispose();
       renderer?.destroy();
       rendererRef.current = null;
-      engineRef.current = null;
     };
-  }, []);
+  }, [msaaOn]);
 
   useEffect(() => {
     engineRef.current?.setStyle(theme, linework);
@@ -311,6 +370,10 @@ export function App() {
   useEffect(() => {
     rendererRef.current?.setGraphicsPreset(graphicsPreset);
   }, [graphicsPreset]);
+
+  useEffect(() => {
+    rendererRef.current?.setResolutionScale(resolutionScale);
+  }, [resolutionScale]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -360,6 +423,17 @@ export function App() {
   const handleSelectGraphicsPreset = (preset: GraphicsPresetId) => {
     setGraphicsPreset(preset);
     saveGraphicsPreset(preset);
+  };
+  const handleSelectResolutionScale = (scale: ResolutionScaleOption) => {
+    setResolutionScale(scale);
+    saveResolutionScale(scale);
+  };
+  const toggleMsaa = () => {
+    setMsaaOn((prev) => {
+      const next = !prev;
+      saveMsaaOn(next);
+      return next;
+    });
   };
   const cycleGraphicsPreset = () => {
     setGraphicsPreset((prev) => {
@@ -490,7 +564,11 @@ export function App() {
       data-bl-touch={touchActive ? 'on' : 'off'}
       data-bl-rotate={rotatedLandscape ? 'cw' : 'off'}
     >
-      <canvas ref={glCanvasRef} className="fps-canvas-3d" />
+      <canvas
+        key={msaaOn ? 'gl-msaa-on' : 'gl-msaa-off'}
+        ref={glCanvasRef}
+        className="fps-canvas-3d"
+      />
       <canvas ref={hudCanvasRef} className="fps-canvas-2d" aria-hidden="true" />
       <div className="fps-scanlines" aria-hidden="true" />
 
@@ -500,11 +578,13 @@ export function App() {
           className="fps-telemetry-pill bl-tabular"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={cycleGraphicsPreset}
-          title={`当前画质：${activePresetMeta.label}（${activePresetMeta.desc}）· 帧率上限：${fpsLimit === 0 ? '不限' : `${fpsLimit} FPS`} · 点击快速切换画质档位`}
-          aria-label={`实时帧率与画质档位：${activePresetMeta.label}，点击切换画质`}
+          title={`当前画质：${activePresetMeta.label}（${activePresetMeta.desc}）· 渲染分辨率：${Math.round(resolutionScale * 100)}% · MSAA：${msaaOn ? '开' : '关'} · 帧率上限：${fpsLimit === 0 ? '不限' : `${fpsLimit} FPS`} · 点击快速切换画质档位`}
+          aria-label={`实时帧率与画质档位：${activePresetMeta.label} ${Math.round(resolutionScale * 100)}%，点击切换画质`}
         >
           <span ref={fpsPillTextRef}>-- FPS · 0.0ms</span>
-          <span className="fps-preset-tag">{activePresetMeta.shortLabel}</span>
+          <span className="fps-preset-tag">
+            {activePresetMeta.shortLabel} {Math.round(resolutionScale * 100)}%
+          </span>
         </button>
       )}
 
@@ -584,9 +664,13 @@ export function App() {
           onToggleLinework={toggleLinework}
           onToggleSound={toggleSound}
           graphicsPreset={graphicsPreset}
+          resolutionScale={resolutionScale}
+          msaaOn={msaaOn}
           fpsLimit={fpsLimit}
           showFps={showFps}
           onChangeGraphicsPreset={handleSelectGraphicsPreset}
+          onChangeResolutionScale={handleSelectResolutionScale}
+          onToggleMsaa={toggleMsaa}
           onChangeFpsLimit={handleSelectFpsLimit}
           onToggleShowFps={toggleShowFps}
           touchActive={touchActive}
@@ -690,9 +774,13 @@ export function App() {
           touchModePref={touchModePref}
           onCycleTouchMode={cycleTouchMode}
           graphicsPreset={graphicsPreset}
+          resolutionScale={resolutionScale}
+          msaaOn={msaaOn}
           fpsLimit={fpsLimit}
           showFps={showFps}
           onChangeGraphicsPreset={handleSelectGraphicsPreset}
+          onChangeResolutionScale={handleSelectResolutionScale}
+          onToggleMsaa={toggleMsaa}
           onChangeFpsLimit={handleSelectFpsLimit}
           onToggleShowFps={toggleShowFps}
           landscapeActive={landscapeActive}

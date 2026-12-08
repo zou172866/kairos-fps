@@ -10,7 +10,7 @@ import {
   STYLE_RANK_META,
 } from './lootGenerator';
 import { hasLineOfSight } from './physics3d';
-import type { EnemyKind, GraphicsPresetId, RenderFrameState } from './types';
+import type { EnemyKind, GraphicsPresetId, RenderFrameState, ResolutionScaleOption } from './types';
 
 const FONT_FAMILY = "'Source Han Sans CN', sans-serif";
 
@@ -147,13 +147,14 @@ export function renderOverlay2D(
   canvas: HTMLCanvasElement,
   state: RenderFrameState,
   viewProj: Mat4,
-  graphicsPreset: GraphicsPresetId = 'balanced'
+  graphicsPreset: GraphicsPresetId = 'balanced',
+  resolutionScale: ResolutionScaleOption = 0.75
 ): void {
   const surface = getCachedOverlaySurface(canvas);
   const ctx = surface.ctx;
   if (!ctx) return;
 
-  const maxDpr = graphicsPreset === 'ultra' ? 1.5 : 1.0;
+  const maxDpr = resolutionScale >= 1.0 ? 1.5 : resolutionScale >= 0.85 ? 1.25 : 1.0;
   const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   const cssW = surface.cssW;
   const cssH = surface.cssH;

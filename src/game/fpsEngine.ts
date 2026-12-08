@@ -729,6 +729,8 @@ export class FpsGameEngine {
   private hudEmitAccum = 0;
   private hudDirty = false;
   private hudFlushAccum = 0;
+  private pendingMouseDx = 0;
+  private pendingMouseDy = 0;
   private controlPrefsSnapDirty = true;
   private controlPrefsSnapCache: ControlPrefs | null = null;
   private leaderboardSnapDirty = true;
@@ -1795,6 +1797,8 @@ export class FpsGameEngine {
     this.weaponDrawTimer = 0;
     this.quickSwitchStreak = 0;
     this.quickSwitchStreakTimer = 0;
+    this.pendingMouseDx = 0;
+    this.pendingMouseDy = 0;
   }
 
   /** V11 Mid-Run Build Draft for Sky Islands & Train Heist (decoupled from Classic Arena startWave!) */
@@ -3482,15 +3486,48 @@ export class FpsGameEngine {
     if (this.touchModeActive) return;
     if (!this.canvas || typeof document === 'undefined') return;
     if (document.pointerLockElement === this.canvas) return;
+    const targetCanvas = this.canvas;
+    const lockFn = (
+      targetCanvas as HTMLCanvasElement & {
+        requestPointerLock?: (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+      }
+    ).requestPointerLock;
+    if (typeof lockFn !== 'function') return;
+    const fallbackLock = () => {
+      try {
+        Promise.resolve(lockFn.call(targetCanvas)).catch(() => {
+          // Gracefully ignore browser Esc cooldown rejection
+        });
+      } catch {
+        // Ignore pointer lock rejection
+      }
+    };
     try {
-      Promise.resolve(
-        (this.canvas.requestPointerLock as (() => Promise<void> | void) | undefined)?.()
-      ).catch(() => {
-        // Gracefully ignore browser Esc cooldown rejection
-      });
+      const res = lockFn.call(targetCanvas, { unadjustedMovement: true });
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        (res as Promise<void>).catch(() => {
+          if (this.canvas === targetCanvas && document.pointerLockElement !== targetCanvas) {
+            fallbackLock();
+          }
+        });
+      }
     } catch {
-      // Ignore pointer lock rejection
+      fallbackLock();
     }
+  }
+
+  private consumePendingMouseLook(): void {
+    if (this.pendingMouseDx === 0 && this.pendingMouseDy === 0) return;
+    const dx = clamp(this.pendingMouseDx, -180, 180);
+    const dy = clamp(this.pendingMouseDy, -180, 180);
+    this.pendingMouseDx = 0;
+    this.pendingMouseDy = 0;
+    const adsSensMult = lerp(1.0, 0.62, this.adsAlpha);
+    this.yaw += dx * this.sensitivity * adsSensMult;
+    this.pitch = clamp(this.pitch - dy * this.sensitivity * adsSensMult, -1.43, 1.43);
+    this.bulletTimeLookDelta += Math.abs(dx) + Math.abs(dy);
+    this.vmSwayX = clamp(this.vmSwayX - dx * 0.00028, -0.028, 0.028);
+    this.vmSwayY = clamp(this.vmSwayY + dy * 0.00024, -0.022, 0.022);
   }
 
   public releasePointerLock(): void {
@@ -3718,13 +3755,8 @@ export class FpsGameEngine {
       if (Math.abs(e.movementX) > 260 || Math.abs(e.movementY) > 260) return;
       const dx = clamp(e.movementX, -90, 90);
       const dy = clamp(e.movementY, -90, 90);
-      const adsSensMult = lerp(1.0, 0.62, this.adsAlpha);
-      this.yaw += dx * this.sensitivity * adsSensMult;
-      this.pitch = clamp(this.pitch - dy * this.sensitivity * adsSensMult, -1.43, 1.43);
-      this.bulletTimeLookDelta += Math.abs(dx) + Math.abs(dy);
-
-      this.vmSwayX = clamp(this.vmSwayX - dx * 0.00028, -0.028, 0.028);
-      this.vmSwayY = clamp(this.vmSwayY + dy * 0.00024, -0.022, 0.022);
+      this.pendingMouseDx += dx;
+      this.pendingMouseDy += dy;
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -3837,6 +3869,10 @@ export class FpsGameEngine {
       const nowLocked = document.pointerLockElement === canvas;
       const wasLocked = this.pointerLocked;
       this.pointerLocked = nowLocked;
+      if (!nowLocked) {
+        this.pendingMouseDx = 0;
+        this.pendingMouseDy = 0;
+      }
       if (wasLocked && !nowLocked && this.phase === 'playing') {
         this.setPaused(true);
         return;
@@ -3846,6 +3882,8 @@ export class FpsGameEngine {
 
     const onBlur = () => {
       this.keys.clear();
+      this.pendingMouseDx = 0;
+      this.pendingMouseDy = 0;
       this.fireHeld = false;
       this.clearTriggerFlow();
       this.adsHeld = false;
@@ -3877,12 +3915,16 @@ export class FpsGameEngine {
       window.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       window.removeEventListener('blur', onBlur);
+      this.pendingMouseDx = 0;
+      this.pendingMouseDy = 0;
       this.releasePointerLock();
       this.canvas = null;
     };
   }
 
   public startNewRun(hunterId?: HunterId): void {
+    this.pendingMouseDx = 0;
+    this.pendingMouseDy = 0;
     if (hunterId) this.hunterId = hunterId;
     const def = this.getHunterDef();
 
@@ -4272,6 +4314,8 @@ export class FpsGameEngine {
   }
 
   public returnToTitle(): void {
+    this.pendingMouseDx = 0;
+    this.pendingMouseDy = 0;
     this.clearCameraFeedback();
     this.campaignPendingAdvance = null;
     this.phase = 'title';
@@ -10770,6 +10814,9 @@ export class FpsGameEngine {
       this.advanceDynamicMusic(dt);
       return;
     }
+
+    // V11.7 rAF-aligned raw mouse look accumulation (consumed once per rendered frame BEFORE hitstop & physics!)
+    this.consumePendingMouseLook();
 
     this.runElapsedSec += dt;
     if (this.campaignActive) {

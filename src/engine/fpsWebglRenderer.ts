@@ -16,6 +16,7 @@ import type {
   ModeObjectiveNode3D,
   RarityId,
   RenderFrameState,
+  ResolutionScaleOption,
   ThemeMode,
 } from '../game/types';
 import { buildArenaMeshes } from './arenaGeometry';
@@ -47,15 +48,15 @@ import {
   cameraRight,
   cameraUp,
   lerp,
+  mat4Copy,
   mat4Identity,
-  mat4LookAt,
-  mat4Multiply,
-  mat4Perspective,
-  mat4RotateX,
+  mat4LookAtInto,
+  mat4MulInto,
+  mat4PerspectiveInto,
   mat4RotateY,
-  mat4RotateZ,
-  mat4Scale,
-  mat4Translate,
+  mat4SetScaleInto,
+  mat4SetTranslateInto,
+  mat4SetTRSUniformInto,
   transformPoint,
   type Mat4,
   type Vec3,
@@ -346,17 +347,35 @@ export class FpsWebGLRenderer {
   private lastDpr = 1;
   private effectiveDpr = 1;
   private graphicsPreset: GraphicsPresetId = 'balanced';
+  private resolutionScale: ResolutionScaleOption = 0.75;
+  private lastResScale: ResolutionScaleOption = 0.75;
   private sizeDirty = true;
   private resizeObserver: ResizeObserver | null = null;
   private onWindowResize: (() => void) | null = null;
 
+  // V11.7 Zero-GC Matrix Scratch Pool (eliminates per-frame Float32Array allocations across all 3D passes!)
+  private identityMat: Mat4 = mat4Identity();
+  private rotYHalfPiMat: Mat4 = mat4RotateY(Math.PI / 2);
+  private mProj: Mat4 = new Float32Array(16);
+  private mView: Mat4 = new Float32Array(16);
+  private mViewProj: Mat4 = new Float32Array(16);
+  private mWork: Mat4 = new Float32Array(16);
+  private mTmp: Mat4 = new Float32Array(16);
+  private mVmProj: Mat4 = new Float32Array(16);
+  private mVmModel: Mat4 = new Float32Array(16);
+  private batchMatPool: Mat4[] = [];
+  private batchItemsPool: Array<{ model: Mat4; flashAmt: number; rimRgb?: Vec3 }> = [];
+
   public lastViewProj: Mat4 = mat4Identity();
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, opts?: { antialias?: boolean }) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', {
-      antialias: true,
+      antialias: opts?.antialias ?? false,
       alpha: false,
+      depth: true,
+      stencil: false,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
     if (!gl) {
@@ -702,44 +721,54 @@ export class FpsWebGLRenderer {
   public setGraphicsPreset(preset: GraphicsPresetId): void {
     if (this.graphicsPreset === preset) return;
     this.graphicsPreset = preset;
+  }
+
+  public setResolutionScale(scale: ResolutionScaleOption): void {
+    if (this.resolutionScale === scale) return;
+    this.resolutionScale = scale;
     this.sizeDirty = true;
   }
 
   public resize(): void {
     const rawDpr = window.devicePixelRatio || 1;
-    // Prioritize silky high FPS: balanced hits clean 1080p, esports 900p, potato 720p, ultra full native!
-    const dpr =
-      this.graphicsPreset === 'ultra'
-        ? Math.min(rawDpr, 2.0)
-        : this.graphicsPreset === 'potato'
-          ? Math.min(rawDpr, 1.0)
-          : Math.min(rawDpr, 1.25);
-    if (!this.sizeDirty && dpr === this.lastDpr) {
+    const baseDpr = Math.min(rawDpr, 2.0);
+    const effScale = this.resolutionScale;
+    if (!this.sizeDirty && baseDpr === this.lastDpr && effScale === this.lastResScale) {
       return;
     }
-    this.lastDpr = dpr;
+    this.lastDpr = baseDpr;
+    this.lastResScale = effScale;
     this.sizeDirty = false;
-    let w = Math.max(1, Math.round(this.cachedCssW * dpr));
-    let h = Math.max(1, Math.round(this.cachedCssH * dpr));
-    const maxPixels =
-      this.graphicsPreset === 'ultra'
-        ? 0
-        : this.graphicsPreset === 'balanced'
-          ? 1920 * 1080
-          : this.graphicsPreset === 'esports'
-            ? 1600 * 900
-            : 1280 * 720;
-    if (maxPixels > 0 && w * h > maxPixels) {
-      const scale = Math.sqrt(maxPixels / (w * h));
-      w = Math.max(1, Math.round(w * scale));
-      h = Math.max(1, Math.round(h * scale));
-    }
+    const w = Math.max(1, Math.round(this.cachedCssW * baseDpr * effScale));
+    const h = Math.max(1, Math.round(this.cachedCssH * baseDpr * effScale));
     this.effectiveDpr = w / Math.max(1, this.cachedCssW);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
     }
     this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  private acquireBatchMat(idx: number): Mat4 {
+    while (this.batchMatPool.length <= idx) {
+      this.batchMatPool.push(new Float32Array(16));
+    }
+    return this.batchMatPool[idx];
+  }
+
+  private acquireBatchItem(
+    idx: number,
+    flashAmt: number,
+    rimRgb?: Vec3
+  ): { model: Mat4; flashAmt: number; rimRgb?: Vec3 } {
+    while (this.batchItemsPool.length <= idx) {
+      this.batchItemsPool.push({ model: this.acquireBatchMat(this.batchItemsPool.length), flashAmt: 0 });
+    }
+    const it = this.batchItemsPool[idx];
+    it.model = this.acquireBatchMat(idx);
+    it.flashAmt = flashAmt;
+    it.rimRgb = rimRgb;
+    return it;
   }
 
   private resetLineStream(): void {
@@ -782,9 +811,10 @@ export class FpsWebGLRenderer {
       creaseAlpha: number;
       lightMode: number;
       elapsed: number;
-    }
+    },
+    count = items.length
   ): void {
-    if (items.length === 0) return;
+    if (count === 0) return;
     const gl = this.gl;
 
     if (shared.outline) {
@@ -798,7 +828,7 @@ export class FpsWebGLRenderer {
       gl.uniform1f(this.outlineU.uOutlineMaxClamp, shared.outlineMaxClamp);
       gl.uniform3fv(this.outlineU.uInkColor, shared.inkRgb);
       gl.bindVertexArray(gpu.vao);
-      for (let i = 0; i < items.length; i++) {
+      for (let i = 0; i < count; i++) {
         gl.uniformMatrix4fv(this.outlineU.uModel, false, items[i].model);
         gl.drawArrays(gl.TRIANGLES, 0, gpu.vertexCount);
       }
@@ -816,7 +846,7 @@ export class FpsWebGLRenderer {
     gl.uniform1f(this.celU.uPulseTime, shared.elapsed);
     gl.uniform1f(this.celU.uLightMode, shared.lightMode);
     gl.bindVertexArray(gpu.vao);
-    for (let i = 0; i < items.length; i++) {
+    for (let i = 0; i < count; i++) {
       const it = items[i];
       gl.uniformMatrix4fv(this.celU.uModel, false, it.model);
       gl.uniform1f(this.celU.uFlashAmount, it.flashAmt);
@@ -836,7 +866,7 @@ export class FpsWebGLRenderer {
       gl.uniform3fv(this.creaseU.uInkColor, shared.inkRgb);
       gl.uniform1f(this.creaseU.uAlpha, shared.creaseAlpha);
       gl.bindVertexArray(gpu.creaseVao);
-      for (let i = 0; i < items.length; i++) {
+      for (let i = 0; i < count; i++) {
         gl.uniformMatrix4fv(this.creaseU.uModel, false, items[i].model);
         gl.drawArrays(gl.LINES, 0, gpu.creaseVertexCount);
       }
@@ -958,7 +988,7 @@ export class FpsWebGLRenderer {
     const aspect = this.canvas.width / Math.max(this.canvas.height, 1);
     const effFovDeg = Math.max(34, Math.min(112, state.fovDeg + state.fovKick));
     const fovRad = (effFovDeg * Math.PI) / 180;
-    const proj = mat4Perspective(fovRad, aspect, 0.14, 240);
+    mat4PerspectiveInto(this.mProj, fovRad, aspect, 0.14, 240);
 
     // Apply micro screen shake & spring-damped camera punch strictly during active 'playing' phase (V11 Zero-Shake Guard!)
     const isPlaying = state.phase === 'playing';
@@ -993,9 +1023,10 @@ export class FpsWebGLRenderer {
     }
 
     const lookTarget: Vec3 = [eye[0] + fwd[0], eye[1] + fwd[1], eye[2] + fwd[2]];
-    const view = mat4LookAt(eye, lookTarget, up);
-    const viewProj = mat4Multiply(proj, view);
-    this.lastViewProj = viewProj;
+    mat4LookAtInto(this.mView, eye, lookTarget, up);
+    mat4MulInto(this.mViewProj, this.mProj, this.mView);
+    mat4Copy(this.lastViewProj, this.mViewProj);
+    const viewProj = this.mViewProj;
 
     // Ensure clean depth state before opaque world geometry (Early-Z Sky Dome runs after opaque pass!)
     gl.enable(gl.DEPTH_TEST);
@@ -1010,7 +1041,7 @@ export class FpsWebGLRenderer {
     const propCreaseAlpha = preset === 'potato' ? 0 : creaseAlpha;
     const allowKnifeSmear = preset !== 'potato';
 
-    const identity = mat4Identity();
+    const identity = this.identityMat;
     const arenaRim: Vec3 =
       state.arenaId === 'citadel'
         ? state.theme === 'light'
@@ -1081,84 +1112,98 @@ export class FpsWebGLRenderer {
       });
     }
 
-    // Supply Crates (batched across 3 passes)
+    // Supply Crates (batched across 3 passes, zero-GC pool)
     if (state.crates.length > 0) {
-      const crateBatch: Array<{ model: Mat4; flashAmt: number }> = [];
+      let crateCount = 0;
       for (const c of state.crates) {
         if (c.hp <= 0) continue;
-        crateBatch.push({ model: mat4Translate(c.x, c.y, c.z), flashAmt: c.flash });
+        const it = this.acquireBatchItem(crateCount++, c.flash);
+        mat4SetTranslateInto(it.model, c.x, c.y, c.z);
       }
-      this.drawCelBatch(this.crateGpu, crateBatch, {
-        viewProj,
-        cameraPos: eye,
-        inkRgb,
-        outline: propOutline,
-        outlineWidth: worldOutlineW,
-        outlineDistFactor: 0.08,
-        outlineMinClamp: 0.45,
-        outlineMaxClamp: 2.4,
-        depthBias: 0.002,
-        rimRgb: [0.0, 0.82, 1.0],
-        lineStrength,
-        creaseAlpha: propCreaseAlpha,
-        lightMode,
-        elapsed: state.elapsed,
-      });
+      this.drawCelBatch(
+        this.crateGpu,
+        this.batchItemsPool,
+        {
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: propOutline,
+          outlineWidth: worldOutlineW,
+          outlineDistFactor: 0.08,
+          outlineMinClamp: 0.45,
+          outlineMaxClamp: 2.4,
+          depthBias: 0.002,
+          rimRgb: [0.0, 0.82, 1.0],
+          lineStrength,
+          creaseAlpha: propCreaseAlpha,
+          lightMode,
+          elapsed: state.elapsed,
+        },
+        crateCount
+      );
     }
 
-    // Grav-Lift Jump Pads (batched across 3 passes — cuts 27+ redundant shader switches on Sky Islands!)
+    // Grav-Lift Jump Pads (batched across 3 passes, zero-GC pool)
     if (state.jumpPads.length > 0) {
-      const jpBatch = state.jumpPads.map((jp) => ({
-        model: mat4Translate(jp.x, jp.y, jp.z),
-        flashAmt: Math.min(0.85, jp.pulse * 0.7),
-      }));
-      this.drawCelBatch(this.jumpPadGpu, jpBatch, {
-        viewProj,
-        cameraPos: eye,
-        inkRgb,
-        outline: propOutline,
-        outlineWidth: worldOutlineW * 0.9,
-        outlineDistFactor: 0.08,
-        outlineMinClamp: 0.45,
-        outlineMaxClamp: 2.3,
-        depthBias: 0.002,
-        rimRgb: [0.0, 0.88, 1.0],
-        lineStrength,
-        creaseAlpha: propCreaseAlpha,
-        lightMode,
-        elapsed: state.elapsed,
-      });
+      const jpCount = state.jumpPads.length;
+      for (let i = 0; i < jpCount; i++) {
+        const jp = state.jumpPads[i];
+        const it = this.acquireBatchItem(i, Math.min(0.85, jp.pulse * 0.7));
+        mat4SetTranslateInto(it.model, jp.x, jp.y, jp.z);
+      }
+      this.drawCelBatch(
+        this.jumpPadGpu,
+        this.batchItemsPool,
+        {
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: propOutline,
+          outlineWidth: worldOutlineW * 0.9,
+          outlineDistFactor: 0.08,
+          outlineMinClamp: 0.45,
+          outlineMaxClamp: 2.3,
+          depthBias: 0.002,
+          rimRgb: [0.0, 0.88, 1.0],
+          lineStrength,
+          creaseAlpha: propCreaseAlpha,
+          lightMode,
+          elapsed: state.elapsed,
+        },
+        jpCount
+      );
     }
 
-    // BL4 Grapple Anchor Target Beacons (batched across 3 passes — cuts 39+ redundant shader switches on Sky Islands!)
+    // BL4 Grapple Anchor Target Beacons (batched across 3 passes, zero-GC pool)
     if (state.grappleAnchors.length > 0) {
-      const anchorBatch: Array<{ model: Mat4; flashAmt: number }> = [];
-      for (let aIdx = 0; aIdx < state.grappleAnchors.length; aIdx++) {
+      const anchorCount = state.grappleAnchors.length;
+      for (let aIdx = 0; aIdx < anchorCount; aIdx++) {
         const anc = state.grappleAnchors[aIdx];
         const hover = Math.sin(state.elapsed * 2.6 + aIdx * 1.1) * 0.14;
-        let model = mat4Translate(anc.x, anc.y + hover, anc.z);
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 1.15 + aIdx * 0.7));
-        anchorBatch.push({
-          model,
-          flashAmt: 0.12 + 0.12 * Math.sin(state.elapsed * 5.0 + aIdx),
-        });
+        const it = this.acquireBatchItem(aIdx, 0.12 + 0.12 * Math.sin(state.elapsed * 5.0 + aIdx));
+        mat4SetTRSUniformInto(it.model, anc.x, anc.y + hover, anc.z, state.elapsed * 1.15 + aIdx * 0.7, 0, 0, 1);
       }
-      this.drawCelBatch(this.grappleAnchorGpu, anchorBatch, {
-        viewProj,
-        cameraPos: eye,
-        inkRgb,
-        outline: propOutline,
-        outlineWidth: worldOutlineW * 0.95,
-        outlineDistFactor: 0.08,
-        outlineMinClamp: 0.45,
-        outlineMaxClamp: 2.6,
-        depthBias: 0.002,
-        rimRgb: [0.0, 0.92, 1.0],
-        lineStrength,
-        creaseAlpha: propCreaseAlpha,
-        lightMode,
-        elapsed: state.elapsed,
-      });
+      this.drawCelBatch(
+        this.grappleAnchorGpu,
+        this.batchItemsPool,
+        {
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: propOutline,
+          outlineWidth: worldOutlineW * 0.95,
+          outlineDistFactor: 0.08,
+          outlineMinClamp: 0.45,
+          outlineMaxClamp: 2.6,
+          depthBias: 0.002,
+          rimRgb: [0.0, 0.92, 1.0],
+          lineStrength,
+          creaseAlpha: propCreaseAlpha,
+          lightMode,
+          elapsed: state.elapsed,
+        },
+        anchorCount
+      );
     }
 
     // Vault Portal Gate (Stage 1 -> Stage 2 warp gate when active)
@@ -1166,7 +1211,7 @@ export class FpsWebGLRenderer {
       const vp = state.vaultPortal;
       this.drawCelObject({
         gpu: this.vaultPortalGpu,
-        model: mat4Translate(vp.x, vp.y, vp.z),
+        model: mat4SetTranslateInto(this.mWork, vp.x, vp.y, vp.z),
         viewProj,
         cameraPos: eye,
         inkRgb,
@@ -1193,8 +1238,7 @@ export class FpsWebGLRenderer {
       const jx = isSpin ? Math.sin(state.elapsed * 64) * 0.045 : 0;
       const jz = isSpin ? Math.cos(state.elapsed * 72) * 0.045 : 0;
       const jy = isSpin ? Math.abs(Math.sin(state.elapsed * 36)) * 0.04 : 0;
-      let model = mat4Translate(sm.x + jx, sm.y + jy, sm.z + jz);
-      model = mat4Multiply(model, mat4RotateY(slotYaw));
+      const model = mat4SetTRSUniformInto(this.mWork, sm.x + jx, sm.y + jy, sm.z + jz, slotYaw, 0, 0, 1);
       const flashAmt = isSpin
         ? 0.25 + 0.35 * Math.abs(Math.sin(state.elapsed * 26))
         : sm.lastOutcomeTimer > 0
@@ -1225,8 +1269,7 @@ export class FpsWebGLRenderer {
     if (state.upgradeStation.y > -50) {
       const us = state.upgradeStation;
       const forgeYaw = Math.atan2(-us.x, -us.z);
-      let model = mat4Translate(us.x, us.y, us.z);
-      model = mat4Multiply(model, mat4RotateY(forgeYaw));
+      const model = mat4SetTRSUniformInto(this.mWork, us.x, us.y, us.z, forgeYaw, 0, 0, 1);
       this.drawCelObject({
         gpu: this.upgradeStationGpu,
         model,
@@ -1264,13 +1307,22 @@ export class FpsWebGLRenderer {
           : 0;
       const popScale = 1.0 + Math.min(0.12, node.flash * 0.08);
 
-      let model = mat4Translate(node.x + jitterX, node.y + hoverY, node.z);
-      if (node.kind === 'sky-core') {
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.85 + node.x * 0.1));
-      } else if (node.kind === 'extract-pod') {
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.32));
-      }
-      model = mat4Multiply(model, mat4Scale(popScale, popScale, popScale));
+      const nodeYaw =
+        node.kind === 'sky-core'
+          ? state.elapsed * 0.85 + node.x * 0.1
+          : node.kind === 'extract-pod'
+            ? state.elapsed * 0.32
+            : 0;
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        node.x + jitterX,
+        node.y + hoverY,
+        node.z,
+        nodeYaw,
+        0,
+        0,
+        popScale
+      );
 
       const finishUnlocked = node.kind === 'finish-gate' && state.speedrunTargetsLeft === 0;
       const nodeRim: Vec3 =
@@ -1326,9 +1378,16 @@ export class FpsWebGLRenderer {
       const eScale = lg.beamOn ? 0.82 : 0.48;
       const eFlash = lg.beamOn ? 0.58 + 0.26 * Math.sin(state.elapsed * 32) : 0.12 + 0.1 * Math.sin(state.elapsed * 8);
       for (const ex of [lg.minX, lg.maxX]) {
-        let model = mat4Translate(ex, midY, lg.z);
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * (lg.beamOn ? 5.5 : 1.5)));
-        model = mat4Multiply(model, mat4Scale(eScale, eScale, eScale));
+        const model = mat4SetTRSUniformInto(
+          this.mWork,
+          ex,
+          midY,
+          lg.z,
+          state.elapsed * (lg.beamOn ? 5.5 : 1.5),
+          0,
+          0,
+          eScale
+        );
         this.drawCelObject({
           gpu: this.projRedGpu,
           model,
@@ -1357,44 +1416,46 @@ export class FpsWebGLRenderer {
       const zSpan = 220; // wraps cleanly across [-160, +60]
       const isOrbital = state.arenaId === 'train-orbital';
       const isFoundry = state.arenaId === 'train-foundry';
-      const spireBatch: Array<{ model: Mat4; flashAmt: number }> = [];
-      for (let i = 0; i < 24; i++) {
+      const spireCount = 24;
+      for (let i = 0; i < spireCount; i++) {
         const side = i % 2 === 0 ? -1 : 1;
         const hashA = ((i * 37 + 13) % 100) / 100;
         const hashB = ((i * 53 + 7) % 100) / 100;
         const xPos = side * ((isOrbital ? 22 : 18) + hashA * 30);
-        const baseZ = (i / 24) * zSpan;
+        const baseZ = (i / spireCount) * zSpan;
         const zWrapped = zMin + ((((baseZ + state.trainScrollDist) % zSpan) + zSpan) % zSpan);
         const s = 0.85 + hashB * 0.92;
         const yawR = side < 0 ? 0.18 + hashA * 0.5 : Math.PI - 0.18 - hashA * 0.5;
-        let model = mat4Translate(xPos, isOrbital ? -16.5 : -14.5, zWrapped);
-        model = mat4Multiply(model, mat4RotateY(yawR));
-        model = mat4Multiply(model, mat4Scale(s, s, s));
-        spireBatch.push({ model, flashAmt: 0 });
+        const it = this.acquireBatchItem(i, 0);
+        mat4SetTRSUniformInto(it.model, xPos, isOrbital ? -16.5 : -14.5, zWrapped, yawR, 0, 0, s);
       }
-      this.drawCelBatch(this.desertSpireGpu, spireBatch, {
-        viewProj,
-        cameraPos: eye,
-        inkRgb,
-        outline: propOutline,
-        outlineWidth: worldOutlineW * 1.15,
-        outlineDistFactor: 0.085,
-        outlineMinClamp: 0.5,
-        outlineMaxClamp: 3.0,
-        depthBias: 0.0022,
-        rimRgb: isOrbital ? [0.0, 0.88, 1.0] : isFoundry ? [1.0, 0.28, 0.14] : [1.0, 0.58, 0.22],
-        lineStrength,
-        creaseAlpha: worldCreaseAlpha * 0.85,
-        lightMode,
-        elapsed: state.elapsed,
-      });
+      this.drawCelBatch(
+        this.desertSpireGpu,
+        this.batchItemsPool,
+        {
+          viewProj,
+          cameraPos: eye,
+          inkRgb,
+          outline: propOutline,
+          outlineWidth: worldOutlineW * 1.15,
+          outlineDistFactor: 0.085,
+          outlineMinClamp: 0.5,
+          outlineMaxClamp: 3.0,
+          depthBias: 0.0022,
+          rimRgb: isOrbital ? [0.0, 0.88, 1.0] : isFoundry ? [1.0, 0.28, 0.14] : [1.0, 0.58, 0.22],
+          lineStrength,
+          creaseAlpha: worldCreaseAlpha * 0.85,
+          lightMode,
+          elapsed: state.elapsed,
+        },
+        spireCount
+      );
     }
 
     // V9 Rift Pylons (towering violet-obsidian obelisks with hit flash)
     for (const py of state.riftPylons) {
       if (!py.active || py.hp <= 0) continue;
-      let model = mat4Translate(py.x, py.y, py.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.35 + py.id * 1.1));
+      const model = mat4SetTRSUniformInto(this.mWork, py.x, py.y, py.z, state.elapsed * 0.35 + py.id * 1.1, 0, 0, 1);
       this.drawCelObject({
         gpu: this.pylonGpu,
         model,
@@ -1420,8 +1481,7 @@ export class FpsWebGLRenderer {
     if (state.vaultShrine) {
       const sh = state.vaultShrine;
       const shYaw = Math.atan2(-sh.x, -sh.z);
-      let model = mat4Translate(sh.x, sh.y, sh.z);
-      model = mat4Multiply(model, mat4RotateY(shYaw));
+      const model = mat4SetTRSUniformInto(this.mWork, sh.x, sh.y, sh.z, shYaw, 0, 0, 1);
       const shGpu = sh.kind === 'mountain' ? this.shrineMountainGpu : this.shrineBloodGpu;
       const shMeta = SHRINE_META[sh.kind];
       const shRim: Vec3 = sh.used ? [0.24, 0.28, 0.36] : shMeta.rgb;
@@ -1451,10 +1511,16 @@ export class FpsWebGLRenderer {
 
     // V9 Airborne Vault Coins (spinning golden faceted coins — strictly uniform scale)
     for (const vc of state.vaultCoins) {
-      let model = mat4Translate(vc.x, vc.y, vc.z);
-      model = mat4Multiply(model, mat4RotateY(vc.spin));
-      model = mat4Multiply(model, mat4RotateX(Math.sin(vc.spin * 0.6) * 0.32));
-      model = mat4Multiply(model, mat4Scale(1.06, 1.06, 1.06));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        vc.x,
+        vc.y,
+        vc.z,
+        vc.spin,
+        Math.sin(vc.spin * 0.6) * 0.32,
+        0,
+        1.06
+      );
       this.drawCelObject({
         gpu: this.coinGpu,
         model,
@@ -1478,10 +1544,16 @@ export class FpsWebGLRenderer {
 
     // V9 Parried Counter-Blast Projectiles (blazing spinning golden-red rockets — uniform scale)
     for (const pp of state.parriedProjectiles) {
-      let model = mat4Translate(pp.x, pp.y, pp.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 16 + pp.id));
-      model = mat4Multiply(model, mat4RotateX(state.elapsed * 12));
-      model = mat4Multiply(model, mat4Scale(1.65, 1.65, 1.65));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        pp.x,
+        pp.y,
+        pp.z,
+        state.elapsed * 16 + pp.id,
+        state.elapsed * 12,
+        0,
+        1.65
+      );
       this.drawCelObject({
         gpu: this.projGoldGpu,
         model,
@@ -1508,11 +1580,16 @@ export class FpsWebGLRenderer {
       const horiz = Math.hypot(mm.vx, mm.vz);
       const mYaw = horiz > 0.05 ? Math.atan2(mm.vx, mm.vz) : 0;
       const mPitch = horiz > 0.05 ? -Math.atan2(mm.vy, horiz) : 0;
-      let model = mat4Translate(mm.x, mm.y, mm.z);
-      model = mat4Multiply(model, mat4RotateY(mYaw));
-      model = mat4Multiply(model, mat4RotateX(mPitch));
-      model = mat4Multiply(model, mat4RotateZ(state.elapsed * 16 + mm.id));
-      model = mat4Multiply(model, mat4Scale(0.62, 0.62, 0.62));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        mm.x,
+        mm.y,
+        mm.z,
+        mYaw,
+        mPitch,
+        state.elapsed * 16 + mm.id,
+        0.62
+      );
       this.drawCelObject({
         gpu: this.missileGpu,
         model,
@@ -1537,10 +1614,16 @@ export class FpsWebGLRenderer {
     // Active Tactical Grenades (G-key Singularity / Cluster-Bounce / Arc-Seeker — uniform scale)
     for (const g of state.activeGrenades) {
       const gs = g.isClusterChild ? 0.72 : 1.0;
-      let model = mat4Translate(g.x, g.y, g.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 7.5 + g.id));
-      model = mat4Multiply(model, mat4RotateX(state.elapsed * 9.5));
-      model = mat4Multiply(model, mat4Scale(gs, gs, gs));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        g.x,
+        g.y,
+        g.z,
+        state.elapsed * 7.5 + g.id,
+        state.elapsed * 9.5,
+        0,
+        gs
+      );
       const trapPulse = g.isSlotTrap ? 0.45 + 0.4 * Math.sin(state.elapsed * 32) : g.life < 0.6 ? 0.45 : 0.18;
       this.drawCelObject({
         gpu: this.grenadeGpus[g.mod],
@@ -1566,10 +1649,16 @@ export class FpsWebGLRenderer {
     // Singularity Gravity Vortex Black-Hole Core Orbs (uniform scale)
     for (const sg of state.singularities) {
       const pulseS = 1.55 + 0.32 * Math.sin(state.elapsed * 16 + sg.id);
-      let model = mat4Translate(sg.x, sg.y, sg.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 6.5 + sg.id));
-      model = mat4Multiply(model, mat4RotateX(state.elapsed * 4.5));
-      model = mat4Multiply(model, mat4Scale(pulseS, pulseS, pulseS));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        sg.x,
+        sg.y,
+        sg.z,
+        state.elapsed * 6.5 + sg.id,
+        state.elapsed * 4.5,
+        0,
+        pulseS
+      );
       this.drawCelObject({
         gpu: this.singularityCoreGpu,
         model,
@@ -1596,11 +1685,16 @@ export class FpsWebGLRenderer {
       const horiz = Math.hypot(ms.vx, ms.vz);
       const mYaw = horiz > 0.05 ? Math.atan2(ms.vx, ms.vz) : 0;
       const mPitch = horiz > 0.05 ? -Math.atan2(ms.vy, horiz) : 0;
-      let model = mat4Translate(ms.x, ms.y, ms.z);
-      model = mat4Multiply(model, mat4RotateY(mYaw));
-      model = mat4Multiply(model, mat4RotateX(mPitch));
-      model = mat4Multiply(model, mat4RotateZ(state.elapsed * 10 + ms.id));
-      model = mat4Multiply(model, mat4Scale(1.18, 1.18, 1.18));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        ms.x,
+        ms.y,
+        ms.z,
+        mYaw,
+        mPitch,
+        state.elapsed * 10 + ms.id,
+        1.18
+      );
       this.drawCelObject({
         gpu: this.missileGpu,
         model,
@@ -1626,8 +1720,16 @@ export class FpsWebGLRenderer {
     for (const cr of state.bossCrystals) {
       if (!cr.active || cr.hp <= 0) continue;
       const bobY = Math.sin(state.elapsed * 3.0 + cr.id * 1.7) * 0.28;
-      let model = mat4Translate(cr.x, cr.y + bobY, cr.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 1.65 + cr.id * 0.9));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        cr.x,
+        cr.y + bobY,
+        cr.z,
+        state.elapsed * 1.65 + cr.id * 0.9,
+        0,
+        0,
+        1
+      );
       this.drawCelObject({
         gpu: this.crystalGpu,
         model,
@@ -1652,8 +1754,7 @@ export class FpsWebGLRenderer {
     // TITAN Kairos Aegis Barrier Cel-Shaded Emitter Frame (width = 4.8m, height = 2.8m)
     if (state.activeBarrier && state.activeBarrier.life > 0) {
       const bar = state.activeBarrier;
-      let model = mat4Translate(bar.x, bar.y, bar.z);
-      model = mat4Multiply(model, mat4RotateY(-bar.yaw));
+      const model = mat4SetTRSUniformInto(this.mWork, bar.x, bar.y, bar.z, -bar.yaw, 0, 0, 1);
       this.drawCelObject({
         gpu: this.barrierFrameGpu,
         model,
@@ -1682,11 +1783,7 @@ export class FpsWebGLRenderer {
       const wavePitch = horiz > 0.05 ? -Math.atan2(sw.vy, horiz) : 0;
       const lifeFrac = Math.max(0.15, Math.min(1, sw.life / Math.max(0.01, sw.maxLife)));
       const s = Math.max(0.6, Math.min(1.45, (sw.radius / 1.15) * (0.86 + 0.22 * lifeFrac)));
-      let model = mat4Translate(sw.x, sw.y, sw.z);
-      model = mat4Multiply(model, mat4RotateY(waveYaw));
-      model = mat4Multiply(model, mat4RotateX(wavePitch));
-      model = mat4Multiply(model, mat4RotateZ(sw.roll));
-      model = mat4Multiply(model, mat4Scale(s, s, s));
+      const model = mat4SetTRSUniformInto(this.mWork, sw.x, sw.y, sw.z, waveYaw, wavePitch, sw.roll, s);
       this.drawCelObject({
         gpu: this.swordWaveGpu,
         model,
@@ -1711,10 +1808,16 @@ export class FpsWebGLRenderer {
     // Norfleet Elemental Plasma Orbs (uniform scale)
     for (const orb of state.energyOrbs) {
       const s = Math.max(0.45, Math.min(1.6, orb.radius * 1.45));
-      let model = mat4Translate(orb.x, orb.y, orb.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 5.2 + orb.id));
-      model = mat4Multiply(model, mat4RotateX(state.elapsed * 3.8 + orb.id * 0.7));
-      model = mat4Multiply(model, mat4Scale(s, s, s));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        orb.x,
+        orb.y,
+        orb.z,
+        state.elapsed * 5.2 + orb.id,
+        state.elapsed * 3.8 + orb.id * 0.7,
+        0,
+        s
+      );
       this.drawCelObject({
         gpu: this.energyOrbGpus[orb.element],
         model,
@@ -1739,7 +1842,7 @@ export class FpsWebGLRenderer {
     // Dash Mines
     for (const m of state.mines) {
       const mCol = ELEMENT_TABLE[m.element].rgb;
-      const model = mat4Multiply(mat4Translate(m.x, m.y, m.z), mat4RotateY(state.elapsed * 3.5));
+      const model = mat4SetTRSUniformInto(this.mWork, m.x, m.y, m.z, state.elapsed * 3.5, 0, 0, 1);
       this.drawCelObject({
         gpu: this.mineGpu,
         model,
@@ -1763,11 +1866,16 @@ export class FpsWebGLRenderer {
 
     // Tediore Spinning Thrown Weapons (uniform scale = 0.62 for distortion-free normals)
     for (const tw of state.thrownWeapons) {
-      let model = mat4Translate(tw.x, tw.y, tw.z);
-      model = mat4Multiply(model, mat4RotateY(Math.atan2(tw.vx, tw.vz)));
-      model = mat4Multiply(model, mat4RotateX(tw.spinAngle));
-      model = mat4Multiply(model, mat4RotateZ(tw.spinAngle * 0.45));
-      model = mat4Multiply(model, mat4Scale(0.62, 0.62, 0.62));
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        tw.x,
+        tw.y,
+        tw.z,
+        Math.atan2(tw.vx, tw.vz),
+        tw.spinAngle,
+        tw.spinAngle * 0.45,
+        0.62
+      );
       this.drawCelObject({
         gpu: this.thrownWeaponGpus[tw.element],
         model,
@@ -1793,8 +1901,7 @@ export class FpsWebGLRenderer {
     for (const l of state.loots) {
       const rar = RARITY_TABLE[l.weapon.rarity];
       const hover = Math.sin(state.elapsed * 3.2 + l.pulsePhase) * 0.09;
-      let model = mat4Translate(l.x, l.y + hover, l.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 1.4 + l.pulsePhase));
+      const model = mat4SetTRSUniformInto(this.mWork, l.x, l.y + hover, l.z, state.elapsed * 1.4 + l.pulsePhase, 0, 0, 1);
       const isInspected = l.id === state.inspectedLootId;
       this.drawCelObject({
         gpu: this.lootPickupGpus[l.weapon.rarity],
@@ -1841,17 +1948,16 @@ export class FpsWebGLRenderer {
       const popScale = 1 + (e.hitScalePop ?? 0) * 0.075;
       const totalScale = (e.eliteAffix ? 1.12 : 1.0) * popScale;
 
-      let model = mat4Translate(e.x, e.y + bob, e.z);
-      model = mat4Multiply(model, mat4RotateY(e.yaw));
-      if (Math.abs(flinchPitch) > 0.0005) {
-        model = mat4Multiply(model, mat4RotateX(-flinchPitch));
-      }
-      if (Math.abs(flinchRoll) > 0.0005) {
-        model = mat4Multiply(model, mat4RotateZ(flinchRoll));
-      }
-      if (Math.abs(totalScale - 1.0) > 0.0005) {
-        model = mat4Multiply(model, mat4Scale(totalScale, totalScale, totalScale));
-      }
+      const model = mat4SetTRSUniformInto(
+        this.mWork,
+        e.x,
+        e.y + bob,
+        e.z,
+        e.yaw,
+        Math.abs(flinchPitch) > 0.0005 ? -flinchPitch : 0,
+        Math.abs(flinchRoll) > 0.0005 ? flinchRoll : 0,
+        totalScale
+      );
 
       const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
       let rimRgb: Vec3 = eliteMeta
@@ -1905,9 +2011,7 @@ export class FpsWebGLRenderer {
     for (const pr of state.enemyProjectiles) {
       const gpu =
         pr.rgb[2] > 0.7 ? this.projCyanGpu : pr.rgb[1] > 0.65 ? this.projGoldGpu : this.projRedGpu;
-      let model = mat4Translate(pr.x, pr.y, pr.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 9));
-      model = mat4Multiply(model, mat4RotateX(state.elapsed * 7));
+      const model = mat4SetTRSUniformInto(this.mWork, pr.x, pr.y, pr.z, state.elapsed * 9, state.elapsed * 7, 0, 1);
       this.drawCelObject({
         gpu,
         model,
@@ -1988,10 +2092,10 @@ export class FpsWebGLRenderer {
         const rar = RARITY_TABLE[l.weapon.rarity];
         const isInspected = l.id === state.inspectedLootId;
         const wScale = isInspected ? 1.32 : 1.0;
-        let model = mat4Translate(l.x, l.y, l.z);
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 0.8 + l.pulsePhase));
-        model = mat4Multiply(model, mat4Scale(wScale, rar.beamHeight, wScale));
-        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        mat4SetTRSUniformInto(this.mWork, l.x, l.y, l.z, state.elapsed * 0.8 + l.pulsePhase, 0, 0, 1);
+        mat4SetScaleInto(this.mTmp, wScale, rar.beamHeight, wScale);
+        mat4MulInto(this.mWork, this.mWork, this.mTmp);
+        gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
         gl.uniform3fv(this.beamU.uColor, rar.rgb);
         gl.uniform1f(this.beamU.uIntensity, isInspected ? 1.15 : 0.88);
         gl.drawArrays(gl.TRIANGLES, 0, 18);
@@ -2001,14 +2105,14 @@ export class FpsWebGLRenderer {
     // 4a2. TITAN Kairos Aegis Translucent Additive Hexagonal Energy Barrier Quad
     if (state.activeBarrier && state.activeBarrier.life > 0) {
       const bar = state.activeBarrier;
-      let model = mat4Translate(bar.x, bar.y, bar.z);
-      model = mat4Multiply(model, mat4RotateY(-bar.yaw));
+      mat4SetTRSUniformInto(this.mWork, bar.x, bar.y, bar.z, -bar.yaw, 0, 0, 1);
       if (Math.abs(bar.halfWidth - 2.4) > 0.02 || Math.abs(bar.height - 2.8) > 0.02) {
-        model = mat4Multiply(model, mat4Scale(bar.halfWidth / 2.4, bar.height / 2.8, 1));
+        mat4SetScaleInto(this.mTmp, bar.halfWidth / 2.4, bar.height / 2.8, 1);
+        mat4MulInto(this.mWork, this.mWork, this.mTmp);
       }
       const fade = Math.min(1, bar.life / 0.65);
       gl.useProgram(this.shieldWallProg);
-      gl.uniformMatrix4fv(this.shieldWallU.uModel, false, model);
+      gl.uniformMatrix4fv(this.shieldWallU.uModel, false, this.mWork);
       gl.uniformMatrix4fv(this.shieldWallU.uViewProj, false, viewProj);
       gl.uniform3f(this.shieldWallU.uColor, 1.0, 0.76, 0.14);
       gl.uniform1f(this.shieldWallU.uAlpha, (state.theme === 'light' ? 0.82 : 0.94) * fade);
@@ -2022,14 +2126,13 @@ export class FpsWebGLRenderer {
     if (state.bossLaser && state.bossLaser.active && !state.bossLaser.telegraph) {
       const bl = state.bossLaser;
       const beamW = 0.56 + 0.14 * Math.sin(state.elapsed * 38);
-      let model = mat4Translate(bl.originX, bl.originY, bl.originZ);
-      model = mat4Multiply(model, mat4RotateY(bl.yaw));
-      model = mat4Multiply(model, mat4RotateX(Math.PI * 0.5));
-      model = mat4Multiply(model, mat4Scale(beamW, bl.length, beamW));
+      mat4SetTRSUniformInto(this.mWork, bl.originX, bl.originY, bl.originZ, bl.yaw, Math.PI * 0.5, 0, 1);
+      mat4SetScaleInto(this.mTmp, beamW, bl.length, beamW);
+      mat4MulInto(this.mWork, this.mWork, this.mTmp);
       gl.useProgram(this.beamProg);
       gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
       gl.uniform1f(this.beamU.uTime, state.elapsed * 2.6);
-      gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+      gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
       gl.uniform3f(this.beamU.uColor, 1.0, 0.22, 0.18);
       gl.uniform1f(this.beamU.uIntensity, 1.45);
       gl.bindVertexArray(this.beamVao);
@@ -2043,10 +2146,10 @@ export class FpsWebGLRenderer {
       gl.uniformMatrix4fv(this.beamU.uViewProj, false, viewProj);
       gl.uniform1f(this.beamU.uTime, state.elapsed * 2.2);
       gl.bindVertexArray(this.beamVao);
-      let model = mat4Translate(vp.x, vp.y + 0.2, vp.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * 2.4));
-      model = mat4Multiply(model, mat4Scale(3.6, 9.5, 3.6));
-      gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+      mat4SetTRSUniformInto(this.mWork, vp.x, vp.y + 0.2, vp.z, state.elapsed * 2.4, 0, 0, 1);
+      mat4SetScaleInto(this.mTmp, 3.6, 9.5, 3.6);
+      mat4MulInto(this.mWork, this.mWork, this.mTmp);
+      gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
       gl.uniform3f(this.beamU.uColor, 0.0, 0.88, 1.0);
       gl.uniform1f(this.beamU.uIntensity, 1.15);
       gl.drawArrays(gl.TRIANGLES, 0, 18);
@@ -2065,10 +2168,10 @@ export class FpsWebGLRenderer {
         }
         const lifeT = Math.max(0, Math.min(1, ms.beamLife / 0.55));
         const pillarW = Math.max(0.6, ms.radius * 1.15 * (0.35 + 0.85 * lifeT));
-        let model = mat4Translate(ms.x, ms.y, ms.z);
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 5.0 + ms.id));
-        model = mat4Multiply(model, mat4Scale(pillarW, 30.0, pillarW));
-        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        mat4SetTRSUniformInto(this.mWork, ms.x, ms.y, ms.z, state.elapsed * 5.0 + ms.id, 0, 0, 1);
+        mat4SetScaleInto(this.mTmp, pillarW, 30.0, pillarW);
+        mat4MulInto(this.mWork, this.mWork, this.mTmp);
+        gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
         gl.uniform3f(this.beamU.uColor, 1.0, 0.24, 0.14);
         gl.uniform1f(this.beamU.uIntensity, 1.65 * lifeT);
         gl.drawArrays(gl.TRIANGLES, 0, 18);
@@ -2086,10 +2189,10 @@ export class FpsWebGLRenderer {
       const progFrac = Math.max(0, Math.min(1, vb.progress / 100));
       const outerW = (vb.inside ? 1.48 : 1.05) + 0.16 * Math.sin(state.elapsed * (vb.inside ? 12 : 5));
       const colH = vb.completed ? 34.0 : 18.0 + progFrac * 12.0;
-      let model = mat4Translate(vb.x, vb.y, vb.z);
-      model = mat4Multiply(model, mat4RotateY(state.elapsed * (vb.inside ? 2.6 : 1.1)));
-      model = mat4Multiply(model, mat4Scale(outerW, colH, outerW));
-      gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+      mat4SetTRSUniformInto(this.mWork, vb.x, vb.y, vb.z, state.elapsed * (vb.inside ? 2.6 : 1.1), 0, 0, 1);
+      mat4SetScaleInto(this.mTmp, outerW, colH, outerW);
+      mat4MulInto(this.mWork, this.mWork, this.mTmp);
+      gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
       if (vb.inside) {
         gl.uniform3f(this.beamU.uColor, 0.12, 0.94, 1.0);
         gl.uniform1f(this.beamU.uIntensity, 1.38);
@@ -2102,10 +2205,10 @@ export class FpsWebGLRenderer {
       // Inner blazing golden core shaft when charging inside the beacon
       if (vb.inside || progFrac > 0.05) {
         const innerW = 0.58 + progFrac * 0.42;
-        let innerM = mat4Translate(vb.x, vb.y, vb.z);
-        innerM = mat4Multiply(innerM, mat4RotateY(-state.elapsed * 3.1));
-        innerM = mat4Multiply(innerM, mat4Scale(innerW, colH * 1.05, innerW));
-        gl.uniformMatrix4fv(this.beamU.uModel, false, innerM);
+        mat4SetTRSUniformInto(this.mWork, vb.x, vb.y, vb.z, -state.elapsed * 3.1, 0, 0, 1);
+        mat4SetScaleInto(this.mTmp, innerW, colH * 1.05, innerW);
+        mat4MulInto(this.mWork, this.mWork, this.mTmp);
+        gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
         gl.uniform3f(this.beamU.uColor, 1.0, 0.86, 0.24);
         gl.uniform1f(this.beamU.uIntensity, vb.inside ? 1.45 : 0.72);
         gl.drawArrays(gl.TRIANGLES, 0, 18);
@@ -2124,10 +2227,10 @@ export class FpsWebGLRenderer {
           boundBeam = true;
         }
         const bw = 0.74 + 0.14 * Math.sin(state.elapsed * 9 + py.id);
-        let model = mat4Translate(py.x, py.y + 2.2, py.z);
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 2.2 + py.id));
-        model = mat4Multiply(model, mat4Scale(bw, 22.0, bw));
-        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        mat4SetTRSUniformInto(this.mWork, py.x, py.y + 2.2, py.z, state.elapsed * 2.2 + py.id, 0, 0, 1);
+        mat4SetScaleInto(this.mTmp, bw, 22.0, bw);
+        mat4MulInto(this.mWork, this.mWork, this.mTmp);
+        gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
         gl.uniform3f(this.beamU.uColor, 0.76, 0.34, 1.0);
         gl.uniform1f(this.beamU.uIntensity, 0.96 + py.flash * 1.4);
         gl.drawArrays(gl.TRIANGLES, 0, 18);
@@ -2154,10 +2257,10 @@ export class FpsWebGLRenderer {
             ? 1.75 + 0.22 * Math.sin(state.elapsed * 8)
             : 1.1 + 0.15 * Math.sin(state.elapsed * 7);
         const bh = node.kind === 'train-engine' ? 18.0 : 30.0;
-        let model = mat4Translate(node.x, node.y + 0.4, node.z);
-        model = mat4Multiply(model, mat4RotateY(state.elapsed * 2.0));
-        model = mat4Multiply(model, mat4Scale(bw, bh, bw));
-        gl.uniformMatrix4fv(this.beamU.uModel, false, model);
+        mat4SetTRSUniformInto(this.mWork, node.x, node.y + 0.4, node.z, state.elapsed * 2.0, 0, 0, 1);
+        mat4SetScaleInto(this.mTmp, bw, bh, bw);
+        mat4MulInto(this.mWork, this.mWork, this.mTmp);
+        gl.uniformMatrix4fv(this.beamU.uModel, false, this.mWork);
         if (node.kind === 'sky-core') {
           gl.uniform3f(this.beamU.uColor, 0.0, 0.92, 1.0);
           gl.uniform1f(this.beamU.uIntensity, 1.05 + node.flash * 1.2);
@@ -3355,7 +3458,7 @@ export class FpsWebGLRenderer {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       const vm = state.viewModel;
       const vmFov = (54 * Math.PI) / 180;
-      const vmProj = mat4Perspective(vmFov, aspect, 0.03, 12);
+      const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const knifeScale = 0.245;
 
       const breathX = Math.sin(state.elapsed * 2.1) * 0.005;
@@ -3730,23 +3833,20 @@ export class FpsWebGLRenderer {
         return { tx, ty, tz, rotX, rotY, rotZ, flashAmt, sheenRimBoost };
       };
 
-      const buildKnifeMatrix = (pose: {
-        tx: number;
-        ty: number;
-        tz: number;
-        rotX: number;
-        rotY: number;
-        rotZ: number;
-      }) => {
-        let m = mat4Translate(pose.tx, pose.ty, pose.tz);
-        m = mat4Multiply(m, mat4RotateY(pose.rotY));
-        m = mat4Multiply(m, mat4RotateX(pose.rotX));
-        m = mat4Multiply(m, mat4RotateZ(pose.rotZ));
-        return mat4Multiply(m, mat4Scale(knifeScale, knifeScale, knifeScale));
-      };
+      const buildKnifeMatrixInto = (
+        out: Mat4,
+        pose: {
+          tx: number;
+          ty: number;
+          tz: number;
+          rotX: number;
+          rotY: number;
+          rotZ: number;
+        }
+      ) => mat4SetTRSUniformInto(out, pose.tx, pose.ty, pose.tz, pose.rotY, pose.rotX, pose.rotZ, knifeScale);
 
       const curPose = evalKnifePose(vm.knifeDrawProgress, vm.inspectProgress, vm.meleeSwingProgress);
-      const km = buildKnifeMatrix(curPose);
+      const km = buildKnifeMatrixInto(this.mVmModel, curPose);
       const skinMeta = KNIFE_SKIN_MAP[state.knifeSkin];
       const riftA = Math.max(0, Math.min(1, state.riftStormAlpha));
       const knifeFlash = Math.min(
@@ -3859,7 +3959,7 @@ export class FpsWebGLRenderer {
             const tInsp = vm.inspectProgress > 0 ? Math.max(0.001, vm.inspectProgress - dpInspect * f) : 0;
             const tMelee = vm.meleeSwingProgress > 0 ? Math.max(0.001, vm.meleeSwingProgress - dpMelee * f) : 0;
             const ghostPose = evalKnifePose(tDraw, tInsp, tMelee);
-            const ghostModel = buildKnifeMatrix(ghostPose);
+            const ghostModel = buildKnifeMatrixInto(this.mWork, ghostPose);
             gl.uniformMatrix4fv(this.creaseU.uModel, false, ghostModel);
             gl.uniform1f(this.creaseU.uAlpha, tapWeights[i] * smearStrength * themeScale);
             gl.drawArrays(gl.TRIANGLES, 0, knifeGpu.vertexCount);
@@ -3887,7 +3987,7 @@ export class FpsWebGLRenderer {
       const ads = vm.adsAlpha;
       const isSidearm = activeGun.archetype === 'sidearm';
       const vmFov = (lerp(56, isSidearm ? 46 : 42, ads) * Math.PI) / 180;
-      const vmProj = mat4Perspective(vmFov, aspect, 0.03, 12);
+      const vmProj = mat4PerspectiveInto(this.mVmProj, vmFov, aspect, 0.03, 12);
       const vmScale = isSidearm ? 0.212 : 0.202;
 
       // Seat every weapon cleanly BELOW center crosshair during ADS (even under rapid recoil!)
@@ -4165,13 +4265,10 @@ export class FpsWebGLRenderer {
         sprintCant * 0.14 -
         vm.crouchAlpha * 0.05 * (1 - ads);
 
-      let vmModel = mat4Translate(tx, ty, tz);
-      vmModel = mat4Multiply(vmModel, mat4RotateY(hipYawCant));
-      vmModel = mat4Multiply(vmModel, mat4RotateX(pitchKick));
-      vmModel = mat4Multiply(vmModel, mat4RotateZ(rollTilt));
       // Map weapon +X barrel -> -Z downrange, +Z ejection -> +X right, -Z elemental core -> -X toward player!
-      vmModel = mat4Multiply(vmModel, mat4RotateY(Math.PI / 2));
-      vmModel = mat4Multiply(vmModel, mat4Scale(vmScale, vmScale, vmScale));
+      mat4SetTRSUniformInto(this.mVmModel, tx, ty, tz, hipYawCant, pitchKick, rollTilt, vmScale);
+      mat4MulInto(this.mVmModel, this.mVmModel, this.rotYHalfPiMat);
+      const vmModel = this.mVmModel;
 
       const elemCol = ELEMENT_TABLE[activeGun.element].rgb;
       const rarCol = RARITY_TABLE[activeGun.rarity].rgb;
@@ -4301,9 +4398,7 @@ export class FpsWebGLRenderer {
         // Layer 3: Compact 3D volumetric muzzle flash core spark (strict uniform scale)
         if (flashA > 0.25) {
           const coreScale = lerp(0.068, 0.032, ads) * (0.45 + flashA * 0.55);
-          let flashM = mat4Translate(mx, my, mz - 0.015);
-          flashM = mat4Multiply(flashM, mat4RotateZ(spin));
-          flashM = mat4Multiply(flashM, mat4Scale(coreScale, coreScale, coreScale));
+          const flashM = mat4SetTRSUniformInto(this.mWork, mx, my, mz - 0.015, 0, 0, spin, coreScale);
           this.drawCelObject({
             gpu: this.muzzleStarGpu,
             model: flashM,
@@ -4329,7 +4424,7 @@ export class FpsWebGLRenderer {
       }
     }
 
-    return viewProj;
+    return this.lastViewProj;
   }
 
   public destroy(): void {

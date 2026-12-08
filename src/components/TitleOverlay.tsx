@@ -16,7 +16,9 @@ import {
   TRAIN_ROUTES,
 } from '../game/lootGenerator';
 import {
+  FPS_LIMIT_OPTIONS,
   GRAPHICS_PRESETS,
+  RESOLUTION_SCALE_OPTIONS,
   type ArenaId,
   type ControlPrefs,
   type CrosshairPrefs,
@@ -31,6 +33,7 @@ import {
   type LineworkMode,
   type MayhemLevel,
   type MetaProgression,
+  type ResolutionScaleOption,
   type SpeedrunBestRecord,
   type SpeedrunCourseId,
   type ThemeMode,
@@ -66,9 +69,13 @@ interface TitleOverlayProps {
   linework: LineworkMode;
   soundOn: boolean;
   graphicsPreset: GraphicsPresetId;
+  resolutionScale: ResolutionScaleOption;
+  msaaOn: boolean;
   fpsLimit: FpsLimitOption;
   showFps: boolean;
   onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
+  onChangeResolutionScale: (scale: ResolutionScaleOption) => void;
+  onToggleMsaa: () => void;
   onChangeFpsLimit: (limit: FpsLimitOption) => void;
   onToggleShowFps: () => void;
   touchActive?: boolean;
@@ -106,8 +113,6 @@ const ARENA_PILLS: readonly { id: ArenaId; label: string }[] = [
   { id: 'plaza', label: '霓虹广场 · W1' },
   { id: 'citadel', label: '高塔堡垒 · W6' },
 ];
-
-const FPS_LIMIT_DISPLAY: readonly FpsLimitOption[] = [0, 240, 180, 144, 120, 60];
 
 const TRAIN_PILL_LABELS: Record<TrainRouteId, string> = {
   'train-heist': '沙漠劫案',
@@ -183,9 +188,13 @@ export function TitleOverlay({
   linework,
   soundOn,
   graphicsPreset,
+  resolutionScale,
+  msaaOn,
   fpsLimit,
   showFps,
   onChangeGraphicsPreset,
+  onChangeResolutionScale,
+  onToggleMsaa,
   onChangeFpsLimit,
   onToggleShowFps,
   touchActive = false,
@@ -601,19 +610,15 @@ export function TitleOverlay({
                     </div>
                   </div>
 
-                  {/* V11.6 Graphics Preset, FPS Limit & Live FPS Telemetry */}
+                  {/* V11.7 Graphics Preset, Independent Resolution Scale, FPS Limit & MSAA Controls */}
                   <div className="title-adv-section">
                     <div className="perf-settings-card">
                       <div className="perf-card-head">
-                        <span className="perf-card-title">⚡ 画质档位与帧率上限</span>
-                        <button
-                          type="button"
-                          className={`bl-btn is-compact ${showFps ? 'is-shield' : ''}`}
-                          aria-pressed={showFps}
-                          onClick={onToggleShowFps}
-                        >
-                          <span>实时帧率：{showFps ? '开' : '关'}</span>
-                        </button>
+                        <span className="perf-card-title">⚡ 画质、分辨率与帧率设置</span>
+                        <span className="perf-card-summary bl-tabular">
+                          {activePresetMeta.shortLabel} · {Math.round(resolutionScale * 100)}% ·{' '}
+                          {msaaOn ? 'MSAA开' : '无锯齿开销'}
+                        </span>
                       </div>
 
                       <div className="perf-row">
@@ -639,9 +644,30 @@ export function TitleOverlay({
                       </div>
 
                       <div className="perf-row">
+                        <span className="perf-row-label">分辨率缩放</span>
+                        <div className="perf-pill-row is-scale bl-tabular" role="group" aria-label="选择渲染分辨率缩放">
+                          {RESOLUTION_SCALE_OPTIONS.map((scale) => {
+                            const active = scale === resolutionScale;
+                            const pct = Math.round(scale * 100);
+                            return (
+                              <button
+                                key={scale}
+                                type="button"
+                                className={`perf-pill ${active ? 'is-selected' : ''}`}
+                                aria-pressed={active}
+                                onClick={() => onChangeResolutionScale(scale)}
+                              >
+                                {scale === 1 ? '100% 原生' : `${pct}%`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="perf-row">
                         <span className="perf-row-label">帧率上限</span>
                         <div className="perf-pill-row is-fps bl-tabular" role="group" aria-label="选择帧率上限">
-                          {FPS_LIMIT_DISPLAY.map((opt) => {
+                          {FPS_LIMIT_OPTIONS.map((opt) => {
                             const active = opt === fpsLimit;
                             return (
                               <button
@@ -656,6 +682,26 @@ export function TitleOverlay({
                             );
                           })}
                         </div>
+                      </div>
+
+                      <div className="perf-toggle-row">
+                        <button
+                          type="button"
+                          className={`bl-btn is-compact perf-toggle-btn ${msaaOn ? 'is-shield' : ''}`}
+                          aria-pressed={msaaOn}
+                          title="开关 WebGL2 硬件 MSAA 抗锯齿（默认关闭以换取极限帧率，可随时无缝切换）"
+                          onClick={onToggleMsaa}
+                        >
+                          <span>抗锯齿 (MSAA)：{msaaOn ? '开 · 平滑边缘' : '关 · 推荐高帧'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`bl-btn is-compact perf-toggle-btn ${showFps ? 'is-shield' : ''}`}
+                          aria-pressed={showFps}
+                          onClick={onToggleShowFps}
+                        >
+                          <span>实时帧率：{showFps ? '开' : '关'}</span>
+                        </button>
                       </div>
                     </div>
                   </div>

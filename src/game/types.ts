@@ -5,6 +5,7 @@ export type LineworkMode = 'comic' | 'clean';
 
 export type GraphicsPresetId = 'ultra' | 'balanced' | 'esports' | 'potato';
 export type FpsLimitOption = 0 | 60 | 120 | 144 | 180 | 240 | 300;
+export type ResolutionScaleOption = 0.6 | 0.75 | 0.85 | 1.0;
 
 export interface GraphicsPresetMeta {
   id: GraphicsPresetId;
@@ -14,13 +15,14 @@ export interface GraphicsPresetMeta {
 }
 
 export const GRAPHICS_PRESETS: readonly GraphicsPresetMeta[] = [
-  { id: 'ultra', label: '原生高清', shortLabel: '高清', desc: '原生全分辨率（最高 4K）· 满血漫画描边与细节' },
-  { id: 'balanced', label: '高帧均衡', shortLabel: '均衡', desc: '清晰 1080p 渲染 · 轻快顺滑，兼顾画质与高帧' },
-  { id: 'esports', label: '电竞 300Hz', shortLabel: '300Hz', desc: '900p 极速渲染 · 去远景杂边直冲超高帧' },
-  { id: 'potato', label: '低配流畅', shortLabel: '流畅', desc: '720p 轻量渲染 · 集显/老机稳 60-120 FPS' },
+  { id: 'ultra', label: '原生高清', shortLabel: '高清', desc: '满血描边/折痕/氛围光效' },
+  { id: 'balanced', label: '高帧均衡', shortLabel: '均衡', desc: '保留英雄/枪刀描边与关键细节' },
+  { id: 'esports', label: '电竞 300Hz', shortLabel: '300Hz', desc: '去远景杂边，仅留敌人与枪刀锐利轮廓' },
+  { id: 'potato', label: '低配流畅', shortLabel: '流畅', desc: '极简渲染与零残影，集显老机稳高帧' },
 ];
 
 export const FPS_LIMIT_OPTIONS: readonly FpsLimitOption[] = [0, 300, 240, 180, 144, 120, 60];
+export const RESOLUTION_SCALE_OPTIONS: readonly ResolutionScaleOption[] = [0.6, 0.75, 0.85, 1.0];
 
 export type MusicTrackId =
   | 'lobby-horizon'

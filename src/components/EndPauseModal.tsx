@@ -13,7 +13,9 @@ import {
 } from '../game/lootGenerator';
 import { MUSIC_TRACK_LIST, MUSIC_TRACK_MAP } from '../game/musicTracks';
 import {
+  FPS_LIMIT_OPTIONS,
   GRAPHICS_PRESETS,
+  RESOLUTION_SCALE_OPTIONS,
   type ArenaId,
   type CrosshairPrefs,
   type FpsLimitOption,
@@ -24,6 +26,7 @@ import {
   type KnifeSkinId,
   type LineworkMode,
   type MusicSelectionId,
+  type ResolutionScaleOption,
   type ThemeMode,
 } from '../game/types';
 import { CrosshairPanel } from './CrosshairPanel';
@@ -38,9 +41,13 @@ interface EndPauseModalProps {
   touchModePref: 'auto' | 'on' | 'off';
   onCycleTouchMode: () => void;
   graphicsPreset: GraphicsPresetId;
+  resolutionScale: ResolutionScaleOption;
+  msaaOn: boolean;
   fpsLimit: FpsLimitOption;
   showFps: boolean;
   onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
+  onChangeResolutionScale: (scale: ResolutionScaleOption) => void;
+  onToggleMsaa: () => void;
   onChangeFpsLimit: (limit: FpsLimitOption) => void;
   onToggleShowFps: () => void;
   landscapeActive?: boolean;
@@ -73,8 +80,6 @@ interface EndPauseModalProps {
   onToggleScan: () => void;
   onToggleSound: () => void;
 }
-
-const FPS_LIMIT_DISPLAY: readonly FpsLimitOption[] = [0, 240, 180, 144, 120, 60];
 
 function formatArenaBadge(id: ArenaId): { label: string; cls: string } {
   switch (id) {
@@ -112,9 +117,13 @@ export function EndPauseModal({
   touchModePref,
   onCycleTouchMode,
   graphicsPreset,
+  resolutionScale,
+  msaaOn,
   fpsLimit,
   showFps,
   onChangeGraphicsPreset,
+  onChangeResolutionScale,
+  onToggleMsaa,
   onChangeFpsLimit,
   onToggleShowFps,
   landscapeActive = false,
@@ -669,18 +678,14 @@ export function EndPauseModal({
                 </div>
               </div>
 
-              {/* V11.6 Live Graphics Preset, FPS Limit & FPS Probe Controls */}
+              {/* V11.7 Live Graphics Preset, Independent Resolution Scale, FPS Limit & Zero-Run-Loss MSAA */}
               <div className="perf-settings-card">
                 <div className="perf-card-head">
-                  <span className="perf-card-title">⚡ 画质档位与帧率上限</span>
-                  <button
-                    type="button"
-                    className={`bl-btn is-compact ${showFps ? 'is-shield' : ''}`}
-                    aria-pressed={showFps}
-                    onClick={onToggleShowFps}
-                  >
-                    <span>实时帧率：{showFps ? '开' : '关'}</span>
-                  </button>
+                  <span className="perf-card-title">⚡ 画质、分辨率与帧率设置</span>
+                  <span className="perf-card-summary bl-tabular">
+                    {activePresetMeta.shortLabel} · {Math.round(resolutionScale * 100)}% ·{' '}
+                    {msaaOn ? 'MSAA开' : '无锯齿开销'}
+                  </span>
                 </div>
 
                 <div className="perf-row">
@@ -706,9 +711,30 @@ export function EndPauseModal({
                 </div>
 
                 <div className="perf-row">
+                  <span className="perf-row-label">分辨率缩放</span>
+                  <div className="perf-pill-row is-scale bl-tabular" role="group" aria-label="选择渲染分辨率缩放">
+                    {RESOLUTION_SCALE_OPTIONS.map((scale) => {
+                      const active = scale === resolutionScale;
+                      const pct = Math.round(scale * 100);
+                      return (
+                        <button
+                          key={scale}
+                          type="button"
+                          className={`perf-pill ${active ? 'is-selected' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => onChangeResolutionScale(scale)}
+                        >
+                          {scale === 1 ? '100% 原生' : `${pct}%`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="perf-row">
                   <span className="perf-row-label">帧率上限</span>
                   <div className="perf-pill-row is-fps bl-tabular" role="group" aria-label="选择帧率上限">
-                    {FPS_LIMIT_DISPLAY.map((opt) => {
+                    {FPS_LIMIT_OPTIONS.map((opt) => {
                       const active = opt === fpsLimit;
                       return (
                         <button
@@ -723,6 +749,26 @@ export function EndPauseModal({
                       );
                     })}
                   </div>
+                </div>
+
+                <div className="perf-toggle-row">
+                  <button
+                    type="button"
+                    className={`bl-btn is-compact perf-toggle-btn ${msaaOn ? 'is-shield' : ''}`}
+                    aria-pressed={msaaOn}
+                    title="无缝热切换 WebGL2 硬件 MSAA 抗锯齿，完整保留当前波次、得分与装备进度"
+                    onClick={onToggleMsaa}
+                  >
+                    <span>抗锯齿 (MSAA)：{msaaOn ? '开 · 平滑边缘' : '关 · 推荐高帧'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`bl-btn is-compact perf-toggle-btn ${showFps ? 'is-shield' : ''}`}
+                    aria-pressed={showFps}
+                    onClick={onToggleShowFps}
+                  >
+                    <span>实时帧率：{showFps ? '开' : '关'}</span>
+                  </button>
                 </div>
               </div>
 

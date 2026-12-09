@@ -1,6 +1,7 @@
 import { ENEMY_SPECS, type EnemyKind, type ShrineKind } from '../game/types';
 import type { Vec3 } from './math3d';
 import { MeshBuilder, type BuiltMesh } from './meshBuilder';
+import { buildDelveGateMesh, buildTesseractCoreMesh } from './v13Geometry';
 
 const DARK_STEEL: Vec3 = [0.14, 0.17, 0.23];
 const GUNMETAL: Vec3 = [0.27, 0.32, 0.42];
@@ -347,6 +348,10 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
       mb.addHoop(2.05, 0.065, 24, 'xz', SHIELD_CYAN, { pos: [0, 2.25, 0], emissive: 1.0 });
     }
     return mb.build();
+  }
+
+  if (kind === 'tesseract') {
+    return buildTesseractCoreMesh();
   }
 
   // BOSS: TIMEKEEPER // 时间守护者 (4.2m Kairos Colossus)
@@ -941,8 +946,11 @@ export function buildShrineMesh(kind: ShrineKind): BuiltMesh {
  * - 'finish-gate': Towering open Neon-Kairos golden-cyan speedrun Finish Gate Arch.
  */
 export function buildObjectiveNodeMesh(
-  kind: 'sky-core' | 'train-engine' | 'extract-pod' | 'finish-gate' | 'checkpoint'
+  kind: 'sky-core' | 'train-engine' | 'extract-pod' | 'finish-gate' | 'checkpoint' | 'delve-gate'
 ): BuiltMesh {
+  if (kind === 'delve-gate') {
+    return buildDelveGateMesh();
+  }
   const mb = new MeshBuilder();
 
   if (kind === 'checkpoint') {

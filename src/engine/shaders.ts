@@ -698,6 +698,57 @@ void main() {
 }
 `;
 
+export const LAVA_VERT = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPos;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+
+out vec2 vWorldXZ;
+
+void main() {
+  vec4 wp = uModel * vec4(aPos.x, 0.0, aPos.y, 1.0);
+  vWorldXZ = wp.xz;
+  gl_Position = uViewProj * wp;
+}
+`;
+
+export const LAVA_FRAG = `#version 300 es
+precision highp float;
+
+in vec2 vWorldXZ;
+
+uniform float uTime;
+uniform float uLightMode;
+
+out vec4 fragColor;
+
+void main() {
+  vec2 p = vWorldXZ * 0.24;
+  float w1 = sin(p.x * 2.1 + uTime * 1.8) * cos(p.y * 1.9 - uTime * 1.4);
+  float w2 = sin((p.x + p.y) * 3.1 - uTime * 2.4) * 0.5;
+  float cell = 0.5 + 0.5 * (w1 * 0.65 + w2 * 0.7);
+
+  float hotBand = smoothstep(0.42, 0.78, cell);
+  float coreCrack = smoothstep(0.76, 0.94, cell);
+  float gridX = abs(fract(vWorldXZ.x * 0.25) - 0.5);
+  float gridZ = abs(fract(vWorldXZ.y * 0.25) - 0.5);
+  float inkLine = 1.0 - smoothstep(0.02, 0.06, min(gridX, gridZ));
+
+  vec3 crustCol = mix(vec3(0.20, 0.05, 0.05), vec3(0.32, 0.09, 0.07), uLightMode);
+  vec3 magmaCol = vec3(0.98, 0.34, 0.08);
+  vec3 coreCol  = vec3(1.00, 0.86, 0.28);
+
+  vec3 col = mix(crustCol, magmaCol, hotBand);
+  col = mix(col, coreCol, coreCrack);
+  col = mix(col, vec3(0.04, 0.02, 0.03), inkLine * 0.35);
+
+  fragColor = vec4(col, 0.92);
+}
+`;
+
 /** Exported shader list for automated static smoothstep(lo < hi) audit */
 export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SKY_VERT', source: SKY_VERT },
@@ -718,4 +769,6 @@ export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SHADOW_FRAG', source: SHADOW_FRAG },
   { name: 'SMEAR_VERT', source: SMEAR_VERT },
   { name: 'SMEAR_FRAG', source: SMEAR_FRAG },
+  { name: 'LAVA_VERT', source: LAVA_VERT },
+  { name: 'LAVA_FRAG', source: LAVA_FRAG },
 ];

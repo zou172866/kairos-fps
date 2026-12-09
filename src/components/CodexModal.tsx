@@ -2,22 +2,27 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import {
   ACHIEVEMENTS,
   ELEMENT_TABLE,
+  getJiahaoMetaRankUpgradeCost,
   getMetaRankUpgradeCost,
+  JIAHAO_AWM_MILESTONES,
+  JIAHAO_META_RANK_DEFS,
   MANUFACTURER_STYLES,
   META_RANK_DEFS,
   NAMED_LEGENDARIES,
   RARITY_TABLE,
   STYLE_RANK_META,
 } from '../game/lootGenerator';
-import type { MetaProgression, MetaRankField, ThemeMode } from '../game/types';
+import type { JiahaoMetaRankField, MetaProgression, MetaRankField, ThemeMode } from '../game/types';
 
-type CodexTabId = 'ranks' | 'legendaries' | 'achievements';
+type CodexTabId = 'ranks' | 'jiahao' | 'legendaries' | 'achievements';
 
 interface CodexModalProps {
   meta: MetaProgression;
   theme: ThemeMode;
   onUpgradeRank: (field: MetaRankField) => void;
   onResetRanks: () => void;
+  onUpgradeJiahaoRank: (field: JiahaoMetaRankField) => void;
+  onResetJiahaoRanks: () => void;
   onClose: () => void;
 }
 
@@ -33,6 +38,8 @@ export function CodexModal({
   theme,
   onUpgradeRank,
   onResetRanks,
+  onUpgradeJiahaoRank,
+  onResetJiahaoRanks,
   onClose,
 }: CodexModalProps) {
   const [activeTab, setActiveTab] = useState<CodexTabId>('ranks');
@@ -52,6 +59,9 @@ export function CodexModal({
   const achievedSet = new Set(meta.achievements);
   const totalRankLevels =
     meta.ranks.shield + meta.ranks.crit + meta.ranks.luck + meta.ranks.skill;
+  const jiahaoRanks = meta.jiahaoRanks ?? { awmBolt: 0, jetDrive: 0, c4Payload: 0, dragonParry: 0 };
+  const totalJiahaoLevels =
+    jiahaoRanks.awmBolt + jiahaoRanks.jetDrive + jiahaoRanks.c4Payload + jiahaoRanks.dragonParry;
   const highestStyleMeta = STYLE_RANK_META[meta.highestStyleRank];
 
   return (
@@ -98,6 +108,16 @@ export function CodexModal({
               >
                 <span>💎 秘藏成长</span>
                 <span className="codex-tab-count bl-tabular">{totalRankLevels}/20</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'jiahao'}
+                className={`codex-tab is-jiahao-tab ${activeTab === 'jiahao' ? 'is-active' : ''}`}
+                onClick={() => setActiveTab('jiahao')}
+              >
+                <span>🐉 嘉豪成长</span>
+                <span className="codex-tab-count bl-tabular">{totalJiahaoLevels}/20</span>
               </button>
               <button
                 type="button"
@@ -205,6 +225,100 @@ export function CodexModal({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'jiahao' && (
+                <div className="codex-section">
+                  <div className="codex-toolbar">
+                    <div className="codex-toolbar-info">
+                      <span className="bl-tabular" style={{ fontWeight: 900, color: '#22E58A' }}>
+                        VH-04 // 游龙狙神专属永久天赋 · 可用 💎 {meta.vaultShards} 碎片
+                      </span>
+                      <span className="bl-tabular" style={{ fontSize: 11.5, color: 'var(--bl-text-sec)' }}>
+                        仅在使用嘉豪时生效，局内同步享有拆枪喂养 AWM 升阶与 16 张专属构筑卡
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="bl-btn is-compact is-danger"
+                      disabled={totalJiahaoLevels === 0}
+                      onClick={onResetJiahaoRanks}
+                    >
+                      <span>↺ 重置嘉豪天赋</span>
+                    </button>
+                  </div>
+
+                  <div className="vault-rank-grid">
+                    {JIAHAO_META_RANK_DEFS.map((def) => {
+                      const lvl = jiahaoRanks[def.field] ?? 0;
+                      const isMax = lvl >= def.maxLevel;
+                      const cost = getJiahaoMetaRankUpgradeCost(def.field, lvl);
+                      const canAfford = !isMax && meta.vaultShards >= cost;
+                      return (
+                        <div
+                          key={def.field}
+                          className={`vault-rank-card is-jiahao-rank ${isMax ? 'is-maxed' : ''}`}
+                        >
+                          <div className="vault-rank-head">
+                            <div>
+                              <div style={{ fontSize: 14.5, fontWeight: 900 }}>{def.name}</div>
+                              <div style={{ fontSize: 11.5, color: 'var(--bl-text-sec)', marginTop: 2 }}>
+                                {def.desc}
+                              </div>
+                            </div>
+                            <span className="bl-tag is-jiahao-tag bl-tabular">{def.perLevel}</span>
+                          </div>
+
+                          <div className="rank-pips-row">
+                            <div className="rank-pips" aria-label={`等级 ${lvl} / ${def.maxLevel}`}>
+                              {Array.from({ length: def.maxLevel }, (_, idx) => (
+                                <span
+                                  key={idx}
+                                  className={`rank-pip is-jiahao-pip ${idx < lvl ? 'is-filled' : ''}`}
+                                />
+                              ))}
+                            </div>
+                            <span className="bl-tabular" style={{ fontSize: 11.5, fontWeight: 900 }}>
+                              LV.{lvl}/{def.maxLevel}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            className={`bl-btn is-compact ${isMax ? 'is-shield' : canAfford ? 'is-primary' : ''}`}
+                            disabled={!canAfford}
+                            onClick={() => onUpgradeJiahaoRank(def.field)}
+                          >
+                            <span className="bl-tabular">
+                              {isMax
+                                ? '★ 已达满级 MAX'
+                                : canAfford
+                                  ? `▲ 强化至 LV.${lvl + 1}（消耗 💎 ${cost}）`
+                                  : `碎片不足（需要 💎 ${cost}）`}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="jiahao-codex-milestones">
+                    <div className="jiahao-codex-ms-head">
+                      <span>🐉 局内 AWM 游龙淬炼里程碑（[X] 拆枪喂养 / 狙杀 / 破核 / 弹反自动升阶 T1 → T10 + 无限超频）</span>
+                    </div>
+                    <div className="jiahao-codex-ms-grid">
+                      {JIAHAO_AWM_MILESTONES.map((ms) => (
+                        <div key={ms.tier} className="jiahao-codex-ms-item">
+                          <div className="jiahao-codex-ms-title bl-tabular">
+                            <span>{ms.code}</span>
+                            <strong>{ms.name}</strong>
+                          </div>
+                          <div className="jiahao-codex-ms-desc">{ms.desc}</div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}

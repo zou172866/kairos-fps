@@ -1,5 +1,6 @@
 import { KNIFE_SKIN_MAP } from '../engine/knifeGeometry';
 import { clamp, lerp, projectToScreen, type Mat4 } from '../engine/math3d';
+import { isScopedOpticWeapon } from '../engine/weaponGeometry';
 import { getArenaBounds, getArenaConfig } from './arenaLayout';
 import {
   DISCARD_SKILL_META,
@@ -16,6 +17,7 @@ const FONT_FAMILY = "'Source Han Sans CN', sans-serif";
 
 function enemyMarkerColor(kind: EnemyKind): string {
   if (kind === 'goblin') return '#FFD700';
+  if (kind === 'tesseract') return '#9B6BFF';
   if (kind === 'archon') return '#FF3B30';
   if (kind === 'boss') return '#FFB900';
   if (kind === 'stalker') return '#FF2E63';
@@ -290,15 +292,30 @@ export function renderOverlay2D(
     ctx.restore();
   } else if (allowAmbientFx && state.jiahaoJetStallAlpha > 0.02) {
     const js = clamp(state.jiahaoJetStallAlpha, 0, 1);
-    const stallEdge = Math.sin(js * Math.PI) * 0.08;
+    const minDim = Math.min(cssW, cssH);
+    const maxR = Math.hypot(cx, cy);
+    // V12.2.5 Fluid air-brake peripheral cushion fade (no jarring shock ring; center >=84% crystal clear)
+    const stallEdge = Math.sin(js * Math.PI) * 0.075;
     if (stallEdge > 0.004) {
-      const minDim = Math.min(cssW, cssH);
-      const maxR = Math.hypot(cx, cy);
       ctx.save();
       const hoverGrad = ctx.createRadialGradient(cx, cy, minDim * 0.64, cx, cy, maxR);
       hoverGrad.addColorStop(0, 'rgba(34, 229, 138, 0)');
       hoverGrad.addColorStop(1, `rgba(34, 229, 138, ${stallEdge})`);
       ctx.fillStyle = hoverGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+      ctx.restore();
+    }
+  } else if (allowAmbientFx && (state.jiahaoKineticBoostAlpha ?? 0) > 0.02) {
+    const kb = clamp(state.jiahaoKineticBoostAlpha, 0, 1);
+    const minDim = Math.min(cssW, cssH);
+    const maxR = Math.hypot(cx, cy);
+    const rimAlpha = Math.min(1, kb * 2.5) * (isLight ? 0.065 : 0.085);
+    if (rimAlpha > 0.004) {
+      ctx.save();
+      const kinGrad = ctx.createRadialGradient(cx, cy, minDim * 0.68, cx, cy, maxR);
+      kinGrad.addColorStop(0, 'rgba(34, 229, 138, 0)');
+      kinGrad.addColorStop(1, `rgba(34, 229, 138, ${rimAlpha})`);
+      ctx.fillStyle = kinGrad;
       ctx.fillRect(0, 0, cssW, cssH);
       ctx.restore();
     }
@@ -658,8 +675,14 @@ export function renderOverlay2D(
         // Minimalist occluded diamond marker (no long distance/label spam at 70m!)
         const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
         const col = eliteMeta ? eliteMeta.hex : enemyMarkerColor(e.kind);
-        const r = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'goblin' ? 6.5 : 4.8;
-        const baseAlpha = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'goblin' ? 0.88 : 0.62;
+        const r =
+          e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || e.kind === 'goblin'
+            ? 6.5
+            : 4.8;
+        const baseAlpha =
+          e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || e.kind === 'goblin'
+            ? 0.88
+            : 0.62;
         ctx.save();
         ctx.globalAlpha = baseAlpha * reticleFade(proj.x, proj.y, cx, cy);
         ctx.translate(proj.x, proj.y);
@@ -1370,52 +1393,253 @@ export function renderOverlay2D(
     ctx.restore();
   }
 
-  // 6. Clean, Unobstructed Sniper / Precision ADS Reticle Frame (synced with fovKick!)
+  // 6. True Optical Sniper Scope Overlay (AWM 3x/7x variable scope + Thermal / Rail snipers once scope reaches eye at ads > 0.52)
   const ads = state.viewModel.adsAlpha;
-  if (
-    !state.isKnifeActive &&
-    state.activeWeapon &&
-    ads > 0.25 &&
-    (state.activeWeapon.optic === 'thermal' || state.activeWeapon.archetype === 'rail')
-  ) {
-    const elemCol = ELEMENT_TABLE[state.activeWeapon.element].hex;
-    const fovScale = 1 - clamp(state.fovKick, -3.2, 4.2) * 0.008;
-    const scopeR = Math.min(cssW, cssH) * lerp(0.46, 0.34, ads) * fovScale;
-    const alpha = clamp((ads - 0.25) / 0.75, 0, 1);
+  const scopedWeapon = !state.isKnifeActive && isScopedOpticWeapon(state.activeWeapon);
+  const scopedAlpha = scopedWeapon ? clamp((ads - 0.52) / 0.2, 0, 1) : 0;
+  if (scopedAlpha > 0.01 && state.activeWeapon) {
+    const activeW = state.activeWeapon;
+    const isAwm = Boolean(activeW.isAwm);
+    const awmZoom = isAwm ? state.awmScopeZoom : 8;
+    const zoomT = isAwm ? clamp(state.awmScopeZoomAlpha, 0, 1) : 0.65;
+    const elemCol = ELEMENT_TABLE[activeW.element].hex;
+    const scopeAccent = isAwm ? '#22FF9A' : activeW.element === 'kinetic' ? '#FFB900' : elemCol;
+    const fovScale = 1 - clamp(state.fovKick, -3.2, 4.2) * 0.01;
+    const targetScopeFrac = isAwm ? lerp(0.445, 0.422, zoomT) : 0.435;
+    const scopeR = Math.min(cssW, cssH) * lerp(0.462, targetScopeFrac, scopedAlpha) * fovScale;
+    const vm = state.viewModel;
+    const boltKick = vm.boltPullProgress > 0.001 ? Math.sin(vm.boltPullProgress * Math.PI) : 0;
+    // Outer optical housing shifts subtly with sway/bolt-cycle while the aiming reticle stays pixel-locked on (cx, cy)
+    const housingX = cx + clamp(vm.swayX * 85, -10, 10) + boltKick * 6;
+    const housingY = cy - clamp(vm.swayY * 85 + vm.recoilPitch * 16, -12, 12) + boltKick * 4;
 
     ctx.save();
-    // Soft outer scope edge framing ONLY when thermal sniper tube is hidden (skipped on esports/potato!)
-    if (allowAmbientFx && state.activeWeapon.optic === 'thermal' && ads > 0.65) {
-      const vig = ctx.createRadialGradient(cx, cy, scopeR * 0.88, cx, cy, Math.max(cssW, cssH) * 0.65);
-      vig.addColorStop(0, 'rgba(7, 9, 13, 0)');
-      vig.addColorStop(1, `rgba(7, 9, 13, ${0.42 * alpha})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, cssW, cssH);
+    ctx.globalAlpha = scopedAlpha;
+
+    // 6a. Opaque outer scope housing mask (evenodd cutout leaves crystal-clear circular lens)
+    ctx.beginPath();
+    ctx.rect(0, 0, cssW, cssH);
+    ctx.arc(housingX, housingY, scopeR, 0, Math.PI * 2, true);
+    ctx.fillStyle = 'rgba(5, 7, 11, 0.97)';
+    ctx.fill('evenodd');
+
+    // 6b. Clipped interior lens optics + precision 3x/7x mil-dot reticle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(housingX, housingY, Math.max(12, scopeR - 1.5), 0, Math.PI * 2);
+    ctx.clip();
+
+    // Curved ocular edge depth ring (center 84% remains 100% transparent for unobstructed targeting)
+    const edgeGrad = ctx.createRadialGradient(
+      housingX,
+      housingY,
+      scopeR * 0.82,
+      housingX,
+      housingY,
+      scopeR
+    );
+    edgeGrad.addColorStop(0, 'rgba(4, 7, 11, 0)');
+    edgeGrad.addColorStop(0.75, 'rgba(4, 7, 11, 0.28)');
+    edgeGrad.addColorStop(1, 'rgba(2, 4, 8, 0.84)');
+    ctx.fillStyle = edgeGrad;
+    ctx.fillRect(housingX - scopeR - 4, housingY - scopeR - 4, scopeR * 2 + 8, scopeR * 2 + 8);
+
+    // Subtle upper-left optical glass coating glint
+    ctx.strokeStyle = hexToRgba(scopeAccent, 0.2);
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(housingX, housingY, scopeR * 0.965, -2.35, -1.68);
+    ctx.stroke();
+
+    // Precision inner hairlines (3x = wider open rapid-acquisition window; 7x = tighter graduated sniper stadia)
+    const duplexInner = scopeR * lerp(0.5, 0.38, zoomT);
+    const topPostInner = scopeR * lerp(0.66, 0.56, zoomT);
+    const centerGap = lerp(6.0, 4.8, zoomT);
+    const strokeScopeHair = (x1: number, y1: number, x2: number, y2: number) => {
+      ctx.strokeStyle = isLight ? 'rgba(245, 248, 255, 0.42)' : 'rgba(220, 240, 255, 0.22)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(8, 11, 16, 0.94)';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
+    strokeScopeHair(cx - duplexInner, cy, cx - centerGap, cy);
+    strokeScopeHair(cx + centerGap, cy, cx + duplexInner, cy);
+    strokeScopeHair(cx, cy - topPostInner, cx, cy - centerGap);
+    strokeScopeHair(cx, cy + centerGap, cx, cy + duplexInner);
+
+    // Classic heavy outer duplex stadia posts
+    ctx.strokeStyle = 'rgba(6, 9, 14, 0.96)';
+    ctx.lineWidth = lerp(3.0, 3.6, zoomT);
+    ctx.beginPath();
+    ctx.moveTo(cx - scopeR - 14, cy);
+    ctx.lineTo(cx - duplexInner, cy);
+    ctx.moveTo(cx + duplexInner, cy);
+    ctx.lineTo(cx + scopeR + 14, cy);
+    ctx.moveTo(cx, cy + duplexInner);
+    ctx.lineTo(cx, cy + scopeR + 14);
+    ctx.moveTo(cx, cy - scopeR - 14);
+    ctx.lineTo(cx, cy - topPostInner);
+    ctx.stroke();
+
+    // Mil-dot windage & BDC drop graduation ticks (3x = clean 3-step; 7x = precision 5-step ballistic ladder!)
+    const milStep = scopeR * lerp(0.105, 0.068, zoomT);
+    const milCount = isAwm ? (awmZoom === 7 ? 5 : 3) : 4;
+    ctx.strokeStyle = 'rgba(8, 11, 16, 0.92)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (let i = 1; i <= milCount; i++) {
+      const off = milStep * i;
+      const tickH = i % 2 === 0 ? 5.5 : 3.5;
+      ctx.moveTo(cx - off, cy - tickH);
+      ctx.lineTo(cx - off, cy + tickH);
+      ctx.moveTo(cx + off, cy - tickH);
+      ctx.lineTo(cx + off, cy + tickH);
+      const bdcHalfW = 3.5 + i * lerp(1.8, 2.4, zoomT);
+      ctx.moveTo(cx - bdcHalfW, cy + off);
+      ctx.lineTo(cx + bdcHalfW, cy + off);
+    }
+    ctx.stroke();
+
+    // Extra fine 7x mil-dot pearls along horizontal/vertical axes when zoomed to 7x
+    if (isAwm && zoomT > 0.35) {
+      ctx.fillStyle = `rgba(8, 11, 16, ${0.86 * clamp((zoomT - 0.35) / 0.65, 0, 1)})`;
+      for (let i = 1; i <= 4; i++) {
+        const off = milStep * i;
+        ctx.beginPath();
+        ctx.arc(cx - off, cy, 1.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + off, cy, 1.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy + off, 1.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
-    ctx.globalAlpha = alpha * 0.85;
-    ctx.strokeStyle = elemCol;
-    ctx.lineWidth = 1.5;
+    // Crisp illuminated center aiming pinpoint (dead-center on cx, cy)
+    ctx.fillStyle = hexToRgba(scopeAccent, 0.34);
     ctx.beginPath();
-    ctx.arc(cx, cy, scopeR, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(5, 8, 12, 0.9)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = scopeAccent;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Compact lower-right inner-rim optic telemetry (100% clear of center stadia AND Order charge bar!)
+    const opticLabel = isAwm
+      ? `AWM · ${awmZoom}×`
+      : activeW.optic === 'thermal'
+        ? '热成像 · 8×'
+        : '狙击镜 · 8×';
+    const rangeTxt =
+      state.laserHitDist > 0.5 && state.laserHitDist < 64.5
+        ? `  ${Math.round(state.laserHitDist)}m`
+        : '';
+    const telX = housingX + scopeR * 0.42;
+    const telY = housingY + scopeR * 0.66;
+    ctx.font = `700 12px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(5, 8, 12, 0.78)';
+    ctx.fillText(`${opticLabel}${rangeTxt}`, telX + 1, telY + 1);
+    ctx.fillStyle = hexToRgba(scopeAccent, 0.92);
+    ctx.fillText(`${opticLabel}${rangeTxt}`, telX, telY);
+    if (isAwm) {
+      const hintTxt = `滚轮 / Shift 切 ${awmZoom === 3 ? '7×' : '3×'}`;
+      ctx.font = `600 10px ${FONT_FAMILY}`;
+      ctx.fillStyle = 'rgba(5, 8, 12, 0.72)';
+      ctx.fillText(hintTxt, telX + 1, telY + 15);
+      ctx.fillStyle = 'rgba(218, 245, 232, 0.74)';
+      ctx.fillText(hintTxt, telX, telY + 14);
+    }
+
+    ctx.restore();
+
+    // 6c. Crisp metallic + comic-ink scope housing bezel ring
+    ctx.strokeStyle = '#222A38';
+    ctx.lineWidth = 4.6;
+    ctx.beginPath();
+    ctx.arc(housingX, housingY, scopeR + 1.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Fine outer stadia ticks leaving huge open center window (gap 28px around crosshair!)
+    ctx.strokeStyle = '#05070B';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.moveTo(cx - scopeR, cy);
-    ctx.lineTo(cx - 28, cy);
-    ctx.moveTo(cx + 28, cy);
-    ctx.lineTo(cx + scopeR, cy);
-    ctx.moveTo(cx, cy - scopeR);
-    ctx.lineTo(cx, cy - 28);
-    ctx.moveTo(cx, cy + 28);
-    ctx.lineTo(cx, cy + scopeR);
+    ctx.arc(housingX, housingY, scopeR - 0.5, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Subtle cardinal bezel index ticks
+    ctx.strokeStyle = hexToRgba(scopeAccent, 0.62);
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      ctx.moveTo(housingX + Math.cos(a) * (scopeR + 3), housingY + Math.sin(a) * (scopeR + 3));
+      ctx.lineTo(housingX + Math.cos(a) * (scopeR + 11), housingY + Math.sin(a) * (scopeR + 11));
+    }
+    ctx.stroke();
+
+    // AWM bolt-cycle progress arc along lower scope rim while chambering next round
+    if (isAwm && vm.boltPullProgress > 0.01) {
+      const startA = Math.PI * 0.36;
+      const endA = Math.PI * 0.64;
+      const curA = lerp(startA, endA, clamp(vm.boltPullProgress, 0, 1));
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(housingX, housingY, scopeR + 9, startA, endA);
+      ctx.stroke();
+      ctx.strokeStyle = scopeAccent;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(housingX, housingY, scopeR + 9, startA, curA);
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 
-  // 7. Sleek ECHO-4 Custom 4-Shape Crosshair Workshop (Melee Diamond OR Gun Crosshair) + Reload Bar + Hitmarker
-  if (state.phase === 'playing') {
+  // 7. Sleek ECHO-4 Custom 4-Shape Crosshair Workshop (hidden during 3P Jiahao orbit showcase!) + Reload Bar + Hitmarker
+  const tpOrbitAlpha = state.phase === 'playing' ? clamp(state.jiahaoThirdPersonAlpha ?? 0, 0, 1) : 0;
+  if (tpOrbitAlpha > 0.08) {
+    const hint = '第三人称 360° 环绕观赏 · 移动/拖动鼠标旋转 · 滚轮缩放 · 开火随时打断';
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, tpOrbitAlpha * 1.15);
+    ctx.font = `700 12px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(hint).width;
+    const pw = tw + 24;
+    const ph = 24;
+    const px = cx - pw * 0.5;
+    const py = cssH - 126;
+    ctx.fillStyle = isLight ? 'rgba(248, 246, 240, 0.9)' : 'rgba(10, 13, 20, 0.78)';
+    ctx.strokeStyle = isLight ? '#121620' : '#FFD614';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(px, py, pw, ph);
+    ctx.strokeRect(px, py, pw, ph);
+    ctx.fillStyle = isLight ? '#121620' : '#FFF4C2';
+    ctx.fillText(hint, cx, py + ph * 0.5 + 0.5);
+    ctx.restore();
+  }
+  if (state.phase === 'playing' && tpOrbitAlpha <= 0.08) {
     const outlineBacking = isLight ? 'rgba(18,22,32,0.95)' : 'rgba(5,6,8,0.78)';
     const outlineBoost = isLight ? 2.1 : 1.6;
     const drawCrispHairline = (x1: number, y1: number, x2: number, y2: number, color: string, w: number) => {
@@ -1448,86 +1672,238 @@ export function renderOverlay2D(
       const prefs = state.crosshairPrefs;
       const chColor = prefs.color || '#00D2FF';
       const chThick = clamp(prefs.thickness || 2, 1.5, 4);
+      const tac = clamp(state.viewModel.tacticalStanceAlpha ?? 0, 0, 1);
       const spread = prefs.dynamicSpread
         ? Math.max(lerp(7, 4.5, ads), state.crosshairSpreadPx * 0.85)
         : lerp(7, 4.8, ads);
       const prongLen = lerp(9, 5.8, ads);
 
-      ctx.save();
-      ctx.globalAlpha = lerp(1.0, 0.78, ads);
+      // Smoothly fade hip-fire crosshair out once aiming through the 3D optic window, sniper scope, or canted tactical stance
+      const opticAdsAlpha = !scopedWeapon ? clamp((ads - 0.3) / 0.45, 0, 1) : 0;
+      const baseAlpha =
+        lerp(1.0, 0.0, opticAdsAlpha) *
+        (1 - clamp((ads - 0.45) / 0.14, 0, 1) * (scopedWeapon ? 1 : 0)) *
+        (1 - tac * 0.92);
+      if (baseAlpha > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = baseAlpha;
 
-      if (prefs.shape === 'cross') {
-        drawCrispHairline(cx - spread - prongLen, cy, cx - spread, cy, chColor, chThick);
-        drawCrispHairline(cx + spread, cy, cx + spread + prongLen, cy, chColor, chThick);
-        drawCrispHairline(cx, cy - spread - prongLen, cx, cy - spread, chColor, chThick);
-        drawCrispHairline(cx, cy + spread, cx, cy + spread + prongLen, chColor, chThick);
-      } else if (prefs.shape === 'dot') {
-        const dotR = Math.max(2.1, chThick * 1.15);
-        ctx.fillStyle = outlineBacking;
-        ctx.beginPath();
-        ctx.arc(cx, cy, dotR + 1.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = chColor;
-        ctx.beginPath();
-        ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
-        ctx.fill();
-        if (prefs.dynamicSpread && spread > 8.5) {
-          ctx.strokeStyle = hexToRgba(chColor, 0.45);
-          ctx.lineWidth = 1.2;
+        if (prefs.shape === 'cross') {
+          drawCrispHairline(cx - spread - prongLen, cy, cx - spread, cy, chColor, chThick);
+          drawCrispHairline(cx + spread, cy, cx + spread + prongLen, cy, chColor, chThick);
+          drawCrispHairline(cx, cy - spread - prongLen, cx, cy - spread, chColor, chThick);
+          drawCrispHairline(cx, cy + spread, cx, cy + spread + prongLen, chColor, chThick);
+        } else if (prefs.shape === 'dot') {
+          const dotR = Math.max(2.1, chThick * 1.15);
+          ctx.fillStyle = outlineBacking;
           ctx.beginPath();
-          ctx.arc(cx, cy, spread, 0, Math.PI * 2);
+          ctx.arc(cx, cy, dotR + 1.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = chColor;
+          ctx.beginPath();
+          ctx.arc(cx, cy, dotR, 0, Math.PI * 2);
+          ctx.fill();
+          if (prefs.dynamicSpread && spread > 8.5) {
+            ctx.strokeStyle = hexToRgba(chColor, 0.45);
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(cx, cy, spread, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } else if (prefs.shape === 'diamond') {
+          const dr = spread + 4.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - dr);
+          ctx.lineTo(cx + dr, cy);
+          ctx.lineTo(cx, cy + dr);
+          ctx.lineTo(cx - dr, cy);
+          ctx.closePath();
+          ctx.strokeStyle = outlineBacking;
+          ctx.lineWidth = chThick + 1.6;
           ctx.stroke();
+          ctx.strokeStyle = chColor;
+          ctx.lineWidth = chThick;
+          ctx.stroke();
+        } else {
+          // 'bracket': sleek sci-fi tactical [  ] reticle brackets
+          const bx = spread + 4.5;
+          const bh = lerp(8.5, 6.2, ads);
+          const lip = 4.6;
+          const strokeBrackets = (col: string, lw: number) => {
+            ctx.strokeStyle = col;
+            ctx.lineWidth = lw;
+            ctx.beginPath();
+            ctx.moveTo(cx - bx + lip, cy - bh);
+            ctx.lineTo(cx - bx, cy - bh);
+            ctx.lineTo(cx - bx, cy + bh);
+            ctx.lineTo(cx - bx + lip, cy + bh);
+            ctx.moveTo(cx + bx - lip, cy - bh);
+            ctx.lineTo(cx + bx, cy - bh);
+            ctx.lineTo(cx + bx, cy + bh);
+            ctx.lineTo(cx + bx - lip, cy + bh);
+            ctx.stroke();
+          };
+          strokeBrackets(outlineBacking, chThick + 1.6);
+          strokeBrackets(chColor, chThick);
         }
-      } else if (prefs.shape === 'diamond') {
-        const dr = spread + 4.5;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - dr);
-        ctx.lineTo(cx + dr, cy);
-        ctx.lineTo(cx, cy + dr);
-        ctx.lineTo(cx - dr, cy);
-        ctx.closePath();
-        ctx.strokeStyle = outlineBacking;
-        ctx.lineWidth = chThick + 1.6;
-        ctx.stroke();
-        ctx.strokeStyle = chColor;
-        ctx.lineWidth = chThick;
-        ctx.stroke();
-      } else {
-        // 'bracket': sleek sci-fi tactical [  ] reticle brackets
-        const bx = spread + 4.5;
-        const bh = lerp(8.5, 6.2, ads);
-        const lip = 4.6;
-        const strokeBrackets = (col: string, lw: number) => {
-          ctx.strokeStyle = col;
-          ctx.lineWidth = lw;
+
+        // Optional crisp center dot (never doubles up when shape === 'dot')
+        if (prefs.centerDot && prefs.shape !== 'dot') {
+          const cDotR = Math.max(1.4, chThick * 0.62);
+          ctx.fillStyle = outlineBacking;
           ctx.beginPath();
-          ctx.moveTo(cx - bx + lip, cy - bh);
-          ctx.lineTo(cx - bx, cy - bh);
-          ctx.lineTo(cx - bx, cy + bh);
-          ctx.lineTo(cx - bx + lip, cy + bh);
-          ctx.moveTo(cx + bx - lip, cy - bh);
-          ctx.lineTo(cx + bx, cy - bh);
-          ctx.lineTo(cx + bx, cy + bh);
-          ctx.lineTo(cx + bx - lip, cy + bh);
-          ctx.stroke();
-        };
-        strokeBrackets(outlineBacking, chThick + 1.6);
-        strokeBrackets(chColor, chThick);
+          ctx.arc(cx, cy, cDotR + 0.9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = ads > 0.5 ? '#FFB900' : chColor;
+          ctx.beginPath();
+          ctx.arc(cx, cy, cDotR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
-      // Optional crisp center dot (never doubles up when shape === 'dot')
-      if (prefs.centerDot && prefs.shape !== 'dot') {
-        const cDotR = Math.max(1.4, chThick * 0.62);
+      // 7b. Projected 3D Optic ADS Sight Reticle (inside physical Reflex / Vault holo window or atop Iron front blade!)
+      if (opticAdsAlpha > 0.04 && state.activeWeapon && tac < 0.35) {
+        const activeW = state.activeWeapon;
+        const opticA = opticAdsAlpha * (1 - tac / 0.35);
+        ctx.save();
+        ctx.globalAlpha = opticA;
+        if (activeW.optic === 'reflex') {
+          // Crisp illuminated Red-Dot reflex reticle centered inside the 3D reflex window
+          const dotCol = '#FF3352';
+          ctx.strokeStyle = 'rgba(255, 68, 96, 0.58)';
+          ctx.lineWidth = 1.4;
+          const ringR = 11.5;
+          const tick = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(cx - ringR - tick, cy);
+          ctx.lineTo(cx - ringR, cy);
+          ctx.moveTo(cx + ringR, cy);
+          ctx.lineTo(cx + ringR + tick, cy);
+          ctx.moveTo(cx, cy - ringR - tick);
+          ctx.lineTo(cx, cy - ringR);
+          ctx.moveTo(cx, cy + ringR);
+          ctx.lineTo(cx, cy + ringR + tick);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(255, 51, 82, 0.32)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = dotCol;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFF2F4';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 0.95, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (activeW.optic === 'vault') {
+          // Sleek Vault Resonance holographic diamond reticle projected between the twin 3D emitter hoops
+          const holoCol = activeW.element === 'kinetic' ? '#FFB900' : ELEMENT_TABLE[activeW.element].hex;
+          const r = 10.5;
+          const gap = 5.2;
+          ctx.strokeStyle = hexToRgba(holoCol, 0.72);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - r, cy - 3.5);
+          ctx.lineTo(cx - gap, cy);
+          ctx.lineTo(cx - r, cy + 3.5);
+          ctx.moveTo(cx + r, cy - 3.5);
+          ctx.lineTo(cx + gap, cy);
+          ctx.lineTo(cx + r, cy + 3.5);
+          ctx.stroke();
+
+          ctx.fillStyle = hexToRgba(holoCol, 0.3);
+          ctx.beginPath();
+          ctx.arc(cx, cy, 4.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = holoCol;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Combat Iron Sights: razor-clean micro aiming pinpoint resting right atop the 3D tritium front post
+          const ironCol = activeW.element === 'kinetic' ? '#22FF8A' : ELEMENT_TABLE[activeW.element].hex;
+          ctx.fillStyle = outlineBacking;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = ironCol;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // V12.3 45° Canted Tactical Stance Reticle + Glowing Emerald Laser Pinpoint
+      if (tac > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = clamp(tac * 1.15, 0, 1);
+        const tacGap = clamp(
+          prefs.dynamicSpread ? Math.max(5.2, state.crosshairSpreadPx * 0.62) : 5.6,
+          4.8,
+          18
+        );
+        const tacLen = lerp(8.2, 6.6, tac);
+        const diag = Math.SQRT1_2;
+        const tacCol = state.laserHitEnemy ? '#8BFFCA' : '#22E58A';
+        const tacW = clamp(chThick * 0.92, 1.6, 3.0);
+        // 4 crisp 45-degree canted tactical ticks echoing the tilted rifle & laser convergence
+        drawCrispHairline(
+          cx - (tacGap + tacLen) * diag,
+          cy - (tacGap + tacLen) * diag,
+          cx - tacGap * diag,
+          cy - tacGap * diag,
+          tacCol,
+          tacW
+        );
+        drawCrispHairline(
+          cx + tacGap * diag,
+          cy - tacGap * diag,
+          cx + (tacGap + tacLen) * diag,
+          cy - (tacGap + tacLen) * diag,
+          tacCol,
+          tacW
+        );
+        drawCrispHairline(
+          cx - (tacGap + tacLen) * diag,
+          cy + (tacGap + tacLen) * diag,
+          cx - tacGap * diag,
+          cy + tacGap * diag,
+          tacCol,
+          tacW
+        );
+        drawCrispHairline(
+          cx + tacGap * diag,
+          cy + tacGap * diag,
+          cx + (tacGap + tacLen) * diag,
+          cy + (tacGap + tacLen) * diag,
+          tacCol,
+          tacW
+        );
+
+        // Glowing emerald laser center dot (brightens when laser touches an enemy!)
+        const laserDotR = state.laserHitEnemy ? 2.5 : 2.0;
+        ctx.fillStyle = state.laserHitEnemy ? 'rgba(34, 229, 138, 0.42)' : 'rgba(34, 229, 138, 0.28)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, laserDotR + 3.2, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = outlineBacking;
         ctx.beginPath();
-        ctx.arc(cx, cy, cDotR + 0.9, 0, Math.PI * 2);
+        ctx.arc(cx, cy, laserDotR + 0.9, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = ads > 0.5 ? '#FFB900' : chColor;
+        ctx.fillStyle = state.laserHitEnemy ? '#D8FFF0' : '#22FF8A';
         ctx.beginPath();
-        ctx.arc(cx, cy, cDotR, 0, Math.PI * 2);
+        ctx.arc(cx, cy, laserDotR, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
-      ctx.restore();
 
       // Reload progress ring + Zero-Penalty Perfect Active Reload sweet-spot zone around center reticle
       const ar = state.activeReload;
@@ -1995,10 +2371,36 @@ export function renderOverlay2D(
       ctx.fillText(flashLabel, 0, 0);
       ctx.restore();
     }
+    // V13 Kinetic Vault Kick shock-arc flash & Vertical Tower rising lava heat glow
+    if (state.kickAnimAlpha > 0.02) {
+      const ka = clamp(state.kickAnimAlpha, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = ka * 0.65;
+      ctx.strokeStyle = '#FFB900';
+      ctx.lineWidth = 3.5 + ka * 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy + cssH * 0.12, Math.min(cssW, cssH) * (0.24 + (1 - ka) * 0.14), Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (state.towerLavaActive) {
+      const gap = state.playerY - state.towerLavaY;
+      if (gap < 9) {
+        const heat = clamp((9 - gap) / 9, 0, 1);
+        const grad = ctx.createLinearGradient(0, cssH * 0.65, 0, cssH);
+        grad.addColorStop(0, 'rgba(255, 72, 18, 0)');
+        grad.addColorStop(1, `rgba(255, 62, 16, ${(0.18 + heat * 0.42).toFixed(3)})`);
+        ctx.save();
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, cssH * 0.65, cssW, cssH * 0.35);
+        ctx.restore();
+      }
+    }
   }
 
-  // 9. Compact Rotating ECHO-4 Tactical Minimap Radar (bottom-left corner, clears bottom bar on narrow viewports)
-  renderRadar(ctx, state, cssW, cssH, isLight, ink);
+  // 9. Enlarged Rotating ECHO-4 Tactical Minimap Radar (top-left corner; Shield/HP docks bottom-left on desktop or beside radar on touch)
+  renderRadar(ctx, state, cssW, isLight, ink);
 }
 
 function renderStyleRankMeter(
@@ -2081,30 +2483,44 @@ function renderRadar(
   ctx: CanvasRenderingContext2D,
   state: RenderFrameState,
   cssW: number,
-  cssH: number,
   isLight: boolean,
   ink: string
 ): void {
+  const isCompact = cssW <= 560;
   const isNarrow = cssW <= 900;
-  const size = isNarrow ? 84 : 98;
-  const rx = 14;
-  const bottomClearance = isNarrow ? 196 : 16;
-  const ry = Math.max(138, cssH - size - bottomClearance);
+  const size = isCompact ? 92 : isNarrow ? 116 : 162;
+  const uiScale = size / 110;
+  const rx = isNarrow ? 10 : 14;
+  const ry = isNarrow ? 8 : 12;
   const rcx = rx + size * 0.5;
   const rcy = ry + size * 0.5;
   const radius = size * 0.46;
   const arenaCfg = getArenaConfig(state.arenaId);
   const arenaBounds = getArenaBounds(arenaCfg);
   const maxSpan = Math.max(arenaBounds.maxX - arenaBounds.minX, arenaBounds.maxZ - arenaBounds.minZ);
-  const radarRange = maxSpan <= 66 ? 36 : state.arenaId === 'sky-islands' ? 68 : 54;
+  const radarRange =
+    state.arenaId === 'sky-islands'
+      ? 68
+      : state.arenaId === 'horde-bonk'
+        ? 46
+        : maxSpan <= 66
+          ? 36
+          : 54;
 
   ctx.save();
-  ctx.fillStyle = isLight ? 'rgba(216, 224, 235, 0.90)' : 'rgba(15, 19, 28, 0.72)';
+  ctx.fillStyle = isLight ? 'rgba(216, 224, 235, 0.90)' : 'rgba(13, 17, 26, 0.78)';
   ctx.strokeStyle = ink;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 2.4;
   ctx.beginPath();
-  ctx.arc(rcx, rcy, radius + 2, 0, Math.PI * 2);
+  ctx.arc(rcx, rcy, radius + 2.5, 0, Math.PI * 2);
   ctx.fill();
+  ctx.stroke();
+
+  // Outer tactical rim highlight
+  ctx.strokeStyle = isLight ? 'rgba(18, 22, 32, 0.22)' : 'rgba(0, 210, 255, 0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(rcx, rcy, radius + 0.5, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.save();
@@ -2112,11 +2528,24 @@ function renderRadar(
   ctx.arc(rcx, rcy, radius, 0, Math.PI * 2);
   ctx.clip();
 
-  ctx.strokeStyle = isLight ? 'rgba(18, 22, 32, 0.26)' : 'rgba(0, 210, 255, 0.14)';
+  // Concentric range rings & subtle axis hairlines for clearer spatial reading
+  ctx.strokeStyle = isLight ? 'rgba(18, 22, 32, 0.20)' : 'rgba(0, 210, 255, 0.14)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.arc(rcx, rcy, radius * 0.5, 0, Math.PI * 2);
+  ctx.moveTo(rcx - radius, rcy);
+  ctx.lineTo(rcx + radius, rcy);
+  ctx.moveTo(rcx, rcy - radius);
+  ctx.lineTo(rcx, rcy + radius);
   ctx.stroke();
+
+  // Subtle forward sight cone
+  ctx.fillStyle = isLight ? 'rgba(0, 125, 168, 0.08)' : 'rgba(0, 210, 255, 0.08)';
+  ctx.beginPath();
+  ctx.moveTo(rcx, rcy);
+  ctx.arc(rcx, rcy, radius, -Math.PI * 0.5 - 0.52, -Math.PI * 0.5 + 0.52);
+  ctx.closePath();
+  ctx.fill();
 
   const cosY = Math.cos(state.yaw);
   const sinY = Math.sin(state.yaw);
@@ -2136,16 +2565,27 @@ function renderRadar(
       ? isLight
         ? 'rgba(138, 72, 84, 0.52)'
         : 'rgba(104, 48, 64, 0.45)'
-      : isTrainArenaId(state.arenaId)
+      : state.arenaId === 'vertical-tower'
         ? isLight
-          ? 'rgba(148, 98, 44, 0.52)'
-          : 'rgba(116, 78, 38, 0.48)'
-        : isLight
-          ? 'rgba(68, 84, 108, 0.52)'
-          : 'rgba(59, 76, 105, 0.42)';
+          ? 'rgba(156, 86, 42, 0.52)'
+          : 'rgba(128, 64, 34, 0.48)'
+        : state.arenaId === 'extraction-delve'
+          ? isLight
+            ? 'rgba(38, 108, 108, 0.52)'
+            : 'rgba(32, 92, 96, 0.48)'
+          : isTrainArenaId(state.arenaId)
+            ? isLight
+              ? 'rgba(148, 98, 44, 0.52)'
+              : 'rgba(116, 78, 38, 0.48)'
+            : isLight
+              ? 'rgba(68, 84, 108, 0.52)'
+              : 'rgba(59, 76, 105, 0.44)';
   ctx.beginPath();
   for (const b of arenaBoxes) {
     if (b.kind !== 'platform' && b.kind !== 'dais') continue;
+    if (state.arenaId === 'vertical-tower' && (b.maxY < state.playerY - 6.0 || b.maxY > state.playerY + 12.5)) {
+      continue;
+    }
     const c0 = toRadar(b.minX, b.minZ);
     const c1 = toRadar(b.maxX, b.minZ);
     const c2 = toRadar(b.maxX, b.maxZ);
@@ -2158,13 +2598,33 @@ function renderRadar(
   }
   ctx.fill();
 
-  // Primary Mode Objective Nodes on radar (sky-core / train-engine / extract-pod / finish-gate / checkpoint)
+  // Local-tier jump pad indicators in Vertical Escape Tower so the next launch pad is always crystal clear on radar
+  if (state.arenaId === 'vertical-tower' && state.jumpPads.length > 0) {
+    const jpSz = 3.6 * uiScale;
+    ctx.fillStyle = '#00F0FF';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.1;
+    for (const jp of state.jumpPads) {
+      if (jp.y < state.playerY - 4.0 || jp.y > state.playerY + 8.0) continue;
+      const [jx, jy] = toRadar(jp.x, jp.z);
+      ctx.beginPath();
+      ctx.moveTo(jx, jy - jpSz);
+      ctx.lineTo(jx + jpSz * 0.88, jy + jpSz * 0.72);
+      ctx.lineTo(jx - jpSz * 0.88, jy + jpSz * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Primary Mode Objective Nodes on radar (sky-core / train-engine / extract-pod / delve-gate / finish-gate / checkpoint)
+  const objSz = 4.6 * uiScale;
   for (const node of state.objectiveNodes) {
     if (node.kind === 'checkpoint') {
       const [nx, ny] = toRadar(node.x, node.z);
       ctx.fillStyle = node.completed ? '#22FF88' : '#00E5FF';
       ctx.beginPath();
-      ctx.arc(nx, ny, 2.5, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 2.7 * uiScale, 0, Math.PI * 2);
       ctx.fill();
       continue;
     }
@@ -2181,17 +2641,19 @@ function renderRadar(
             : '#FF5A26'
           : node.kind === 'extract-pod'
             ? '#22FF88'
-            : finishUnlocked
-              ? '#FFD700'
-              : '#C4B5FD';
+            : node.kind === 'delve-gate'
+              ? '#FF3B30'
+              : finishUnlocked
+                ? '#FFD700'
+                : '#C4B5FD';
     ctx.fillStyle = nCol;
     ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(nx, ny - 4.2);
-    ctx.lineTo(nx + 4.2, ny);
-    ctx.lineTo(nx, ny + 4.2);
-    ctx.lineTo(nx - 4.2, ny);
+    ctx.moveTo(nx, ny - objSz);
+    ctx.lineTo(nx + objSz, ny);
+    ctx.lineTo(nx, ny + objSz);
+    ctx.lineTo(nx - objSz, ny);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -2203,7 +2665,7 @@ function renderRadar(
     ctx.strokeStyle = '#00E5FF';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(vx, vy, 4.5, 0, Math.PI * 2);
+    ctx.arc(vx, vy, 4.8 * uiScale, 0, Math.PI * 2);
     ctx.stroke();
   }
 
@@ -2214,22 +2676,23 @@ function renderRadar(
     ctx.strokeStyle = col;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(bx, by, 5.2, 0, Math.PI * 2);
+    ctx.arc(bx, by, 5.4 * uiScale, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
+    ctx.arc(bx, by, 2.3 * uiScale, 0, Math.PI * 2);
     ctx.fill();
   }
 
   if (state.vaultShrine && !state.vaultShrine.used) {
     const sh = state.vaultShrine;
     const [sx, sy] = toRadar(sh.x, sh.z);
+    const sr = 3.8 * uiScale;
     ctx.fillStyle = SHRINE_META[sh.kind].accentHex;
     ctx.beginPath();
-    ctx.moveTo(sx, sy - 3.6);
-    ctx.lineTo(sx + 3.4, sy + 2.6);
-    ctx.lineTo(sx - 3.4, sy + 2.6);
+    ctx.moveTo(sx, sy - sr);
+    ctx.lineTo(sx + sr * 0.94, sy + sr * 0.72);
+    ctx.lineTo(sx - sr * 0.94, sy + sr * 0.72);
     ctx.closePath();
     ctx.fill();
   }
@@ -2239,14 +2702,14 @@ function renderRadar(
     const [px, pyR] = toRadar(py.x, py.z);
     ctx.fillStyle = '#B66CFF';
     ctx.beginPath();
-    ctx.arc(px, pyR, 3.4, 0, Math.PI * 2);
+    ctx.arc(px, pyR, 3.6 * uiScale, 0, Math.PI * 2);
     ctx.fill();
   }
 
   for (const ms of state.meteorStrikes) {
     if (ms.detonated || ms.telegraphTimer <= 0) continue;
     const [mx, my] = toRadar(ms.x, ms.z);
-    const mr = Math.max(3, (ms.radius / radarRange) * radius);
+    const mr = Math.max(3.5, (ms.radius / radarRange) * radius);
     ctx.fillStyle = 'rgba(255, 59, 48, 0.34)';
     ctx.beginPath();
     ctx.arc(mx, my, mr, 0, Math.PI * 2);
@@ -2257,20 +2720,28 @@ function renderRadar(
     if (e.dead) continue;
     const [ex, ey] = toRadar(e.x, e.z);
     const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
+    const isBoss = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract';
     ctx.fillStyle = eliteMeta ? eliteMeta.hex : enemyMarkerColor(e.kind);
+    const dotR = (isBoss ? 4.9 : eliteMeta || e.kind === 'goblin' ? 3.7 : 2.8) * Math.min(1.3, uiScale);
     ctx.beginPath();
-    ctx.arc(ex, ey, e.kind === 'boss' || e.kind === 'archon' ? 4.6 : eliteMeta || e.kind === 'goblin' ? 3.5 : 2.6, 0, Math.PI * 2);
+    ctx.arc(ex, ey, dotR, 0, Math.PI * 2);
     ctx.fill();
+    if (isBoss) {
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
   }
 
+  const arrowS = Math.min(1.28, uiScale);
   ctx.fillStyle = isLight ? '#007DA8' : '#00D2FF';
   ctx.strokeStyle = ink;
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.moveTo(rcx, rcy - 5);
-  ctx.lineTo(rcx + 3.8, rcy + 4);
-  ctx.lineTo(rcx, rcy + 2);
-  ctx.lineTo(rcx - 3.8, rcy + 4);
+  ctx.moveTo(rcx, rcy - 5.4 * arrowS);
+  ctx.lineTo(rcx + 4.1 * arrowS, rcy + 4.2 * arrowS);
+  ctx.lineTo(rcx, rcy + 2.1 * arrowS);
+  ctx.lineTo(rcx - 4.1 * arrowS, rcy + 4.2 * arrowS);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();

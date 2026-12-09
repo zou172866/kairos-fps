@@ -16,6 +16,8 @@ import type {
   GrenadeModId,
   HunterClassDef,
   HunterId,
+  JiahaoAwmMilestoneDef,
+  JiahaoMetaRankField,
   LegendaryEffectId,
   MagazineId,
   ManufacturerId,
@@ -343,9 +345,44 @@ export function saveCampaignRecord(
   return { isNewBest, prevBestSec: prev ? prev.bestTimeSec : null, record };
 }
 
-export const GAME_MODE_LIST: readonly GameModeId[] = ['sky-islands', 'train-heist', 'speedrun', 'arena'];
+export const GAME_MODE_LIST: readonly GameModeId[] = [
+  'vertical-tower',
+  'extraction-delve',
+  'horde-bonk',
+  'sky-islands',
+  'train-heist',
+  'speedrun',
+  'arena',
+];
 
 export const GAME_MODE_META: Record<GameModeId, GameModeMeta> = {
+  'vertical-tower': {
+    id: 'vertical-tower',
+    name: '🌋 垂直逃生塔',
+    enName: 'ABYSS ASCENT',
+    badge: 'V13 · 熔岩+10s续命',
+    desc: '102m 五层垂直攀升竖井！脚下虚空熔岩持续抬升 + 10 秒击杀续命表，靠飞索/踩头/飞踢冲上塔顶决战魔方 Boss！',
+    accentHex: '#FF6A2A',
+    defaultArena: 'vertical-tower',
+  },
+  'extraction-delve': {
+    id: 'extraction-delve',
+    name: '🔐 秘藏深潜·搜打撤',
+    enName: 'VAULT DELVE',
+    badge: 'V13 · 24格保险库',
+    desc: '5 层风险博弈！清房抉择绿舱 15s 守点撤离入永久保险库 vs 红门深潜搏翻倍红字与芯片，1 格安全箱防爆保底！',
+    accentHex: '#35F2A1',
+    defaultArena: 'extraction-delve',
+  },
+  'horde-bonk': {
+    id: 'horde-bonk',
+    name: '⚡ 3D 割草潮汐',
+    enName: 'HORDE BONK 3D',
+    badge: 'V13 · 5分钟核弹流',
+    desc: '5 分钟无休敌潮！吃磁吸经验晶块秒升 3 选 1，解锁飞刀阵/浮游炮/滑铲电网/奇点空袭 4 大自动轨道副武器！',
+    accentHex: '#D875FF',
+    defaultArena: 'horde-bonk',
+  },
   'sky-islands': {
     id: 'sky-islands',
     name: '🏝 浮空群岛游猎',
@@ -841,13 +878,13 @@ export const HUNTER_QUIPS: Record<
   },
 };
 
-/** Upgrades an existing weapon cleanly to targetWave (or +10% overcharge if already at/above targetWave) */
+/** Upgrades an existing weapon cleanly to targetWave (or +7% overcharge if already at/above targetWave) */
 export function upgradeWeaponToWave(weapon: WeaponItem, targetWave: number): { weapon: WeaponItem; overcharged: boolean } {
-  const curScale = 1 + Math.max(0, weapon.level - 1) * 0.11;
+  const curScale = 1 + Math.max(0, weapon.level - 1) * 0.085;
   const newWave = Math.max(weapon.level, targetWave);
-  const targetScale = 1 + Math.max(0, newWave - 1) * 0.11;
+  const targetScale = 1 + Math.max(0, newWave - 1) * 0.085;
   const overcharged = targetWave <= weapon.level;
-  const mult = overcharged ? 1.1 : Math.max(1.1, targetScale / Math.max(0.5, curScale));
+  const mult = overcharged ? 1.07 : Math.max(1.07, targetScale / Math.max(0.5, curScale));
   const nextDamage = Math.max(weapon.damage + 2, Math.round(weapon.damage * mult));
   const rarityMeta = RARITY_TABLE[weapon.rarity];
   const nextScore = Math.round(
@@ -1370,11 +1407,11 @@ export const HUNTER_CLASSES: HunterClassDef[] = [
     id: 'jiahao',
     code: 'VH-04 // 嘉豪',
     name: '游龙狙神 嘉豪',
-    role: '无限拉栓 AWM · 空枪脚底 C4',
+    role: '无限拉栓 AWM · 空枪阶梯 C4',
     accentHex: '#22E58A',
     maxHp: 120,
     maxShield: 120,
-    moveSpeed: 9.0,
+    moveSpeed: 6.6,
     critBonus: 0.16,
     fireRateMult: 1.0,
     reloadSpeedMult: 1.0,
@@ -1382,11 +1419,50 @@ export const HUNTER_CLASSES: HunterClassDef[] = [
     shieldNovaOnBreak: false,
     actionSkillId: 'jiahao-jet',
     actionSkillName: '动力喷气',
-    actionSkillDesc: '[E] 动力喷气推进（击杀立刻刷新）；[G] 磁吸 C4；[Z↔Shift] 手搓龙游步；AWM 空枪 0.6s 脚底 C4 自裁！',
+    actionSkillDesc: '动力喷气推进（默认 [V]，选人向导可自定义，击杀立刻刷新）；[G] 磁吸 C4；全枪械侧置翠绿镭射与 45° 战术据枪；走路默认龙游步（[Alt] 开关，亦可 [Z↔Shift] 手搓）！',
     actionSkillDuration: 0.28,
     actionSkillCooldown: 6.0,
-    perkSummary: '无限弹拉栓 AWM · 3号刀仅砍子弹 · E喷气击杀刷新 · 空枪0.6s自裁C4',
+    perkSummary: '无限拉栓 AWM 吞噬拆枪升阶 · 16张专属强化卡 · 局外永久成长树 · 动力喷气击杀刷新',
     flavor: '“我来同你玩——你不行，下一个。我从来都唔会输。”',
+  },
+];
+
+export interface JiahaoMissPenaltyDef {
+  id: 'off' | 'light' | 'escalating' | 'classic';
+  label: string;
+  shortBadge: string;
+  accentHex: string;
+  summary: string;
+}
+
+export const JIAHAO_MISS_PENALTY_TIERS: readonly JiahaoMissPenaltyDef[] = [
+  {
+    id: 'off',
+    label: '关闭',
+    shortBadge: '空枪无罚',
+    accentHex: '#22E58A',
+    summary: 'AWM 空枪无脚底 C4，纯享狙击与喷气身法',
+  },
+  {
+    id: 'light',
+    label: '轻罚',
+    shortBadge: '原地可躲',
+    accentHex: '#FFB900',
+    summary: '每次空枪原地落 0.85s 可躲 C4（75 伤 · 喷气/走位可逃，顺带炸怪）',
+  },
+  {
+    id: 'escalating',
+    label: '阶梯',
+    shortBadge: '3级阶梯',
+    accentHex: '#FF7A2F',
+    summary: '1 空原地可躲 → 2 空贴脚 140 伤 → 3 空进 FFYL 抢救（FFYL 再空自裁，命中清零）',
+  },
+  {
+    id: 'classic',
+    label: '经典',
+    shortBadge: '1空自裁',
+    accentHex: '#FF3B30',
+    summary: '原版硬核：空枪 1 次即 0.60s 脚底 C4 自裁（跳过 FFYL 直接 Game Over）',
   },
 ];
 
@@ -1516,11 +1592,120 @@ export const META_RANK_DEFS: readonly {
   { field: 'skill', name: 'ECHO-4 技能超频', desc: '永久加快专属 Q 大招充能速度', perLevel: '+6% / 级', maxLevel: 5, baseCost: 10 },
 ];
 
+export const JIAHAO_META_RANK_FIELDS: readonly JiahaoMetaRankField[] = [
+  'awmBolt',
+  'jetDrive',
+  'c4Payload',
+  'dragonParry',
+];
+
+export const JIAHAO_META_RANK_DEFS: readonly {
+  field: JiahaoMetaRankField;
+  name: string;
+  desc: string;
+  perLevel: string;
+  maxLevel: number;
+  baseCost: number;
+}[] = [
+  {
+    field: 'awmBolt',
+    name: 'AWM 游龙枪管淬火',
+    desc: '永久提升嘉豪 AWM 基础伤害与拉栓循环射速',
+    perLevel: '+5% 伤 · +3% 栓速 / 级',
+    maxLevel: 5,
+    baseCost: 10,
+  },
+  {
+    field: 'jetDrive',
+    name: '威龙推进核心',
+    desc: '永久缩短动力喷气冷却并延长落地动能辅助持续时长',
+    perLevel: '-5% 冷却 · +0.3s 动能 / 级',
+    maxLevel: 5,
+    baseCost: 10,
+  },
+  {
+    field: 'c4Payload',
+    name: '高能磁吸药柱',
+    desc: '永久增强嘉豪磁吸 C4 的爆炸伤害与覆盖半径',
+    perLevel: '+10% 伤 · +5% 半径 / 级',
+    maxLevel: 5,
+    baseCost: 10,
+  },
+  {
+    field: 'dragonParry',
+    name: '游龙淬体与弹反',
+    desc: '永久提高拆枪淬炼经验获取，并强化 3 号刀弹反范围与反击威能',
+    perLevel: '+8% 淬炼 · +8% 弹反 / 级',
+    maxLevel: 5,
+    baseCost: 12,
+  },
+];
+
+export const JIAHAO_AWM_MAX_TIER = 10;
+
+export const JIAHAO_SALVAGE_XP_BY_RARITY: Readonly<Record<RarityId, number>> = {
+  common: 20,
+  uncommon: 30,
+  rare: 45,
+  epic: 70,
+  legendary: 110,
+  pearl: 150,
+  seraph: 200,
+};
+
+export const JIAHAO_AWM_MILESTONES: readonly JiahaoAwmMilestoneDef[] = [
+  {
+    tier: 2,
+    code: 'T2 · 游龙初醒',
+    name: '穿云初鸣',
+    desc: 'AWM 直线穿透 +1，动力喷气落地「动能辅助」持续时间 +0.8s。',
+  },
+  {
+    tier: 4,
+    code: 'T4 · 瞬栓破甲',
+    name: '疾风回盾',
+    desc: 'AWM 拉栓循环加速 +12%，爆头命中额外回复 18 护盾并缩减 1.5s 磁吸 C4 冷却。',
+  },
+  {
+    tier: 6,
+    code: 'T6 · 翠绿鹰眼',
+    name: '绝镜反杀',
+    desc: '45° 战术据枪与高倍开镜暴击倍率 +0.30×；空枪原地 C4 对敌溅射伤害 +50% 且半径扩至 6.5m。',
+  },
+  {
+    tier: 8,
+    code: 'T8 · 游龙狙神',
+    name: '弹跳喷流',
+    desc: 'AWM 暴击/爆头自动弹射 65% 追踪跳弹；磁吸 C4 爆炸命中敌人立刻刷新动力喷气冷却！',
+  },
+];
+
+export function getJiahaoAwmXpForTier(tier: number): number {
+  const safeTier = Math.max(1, Math.floor(tier));
+  if (safeTier >= JIAHAO_AWM_MAX_TIER) {
+    return 320;
+  }
+  return 90 + (safeTier - 1) * 35;
+}
+
+export function getJiahaoSalvageXp(rarity: RarityId, dragonParryRank = 0): number {
+  const base = JIAHAO_SALVAGE_XP_BY_RARITY[rarity] ?? 20;
+  const mult = 1 + Math.max(0, Math.min(5, Math.floor(dragonParryRank))) * 0.08;
+  return Math.round(base * mult);
+}
+
+export function getJiahaoMetaRankUpgradeCost(field: JiahaoMetaRankField, currentLevel: number): number {
+  const def = JIAHAO_META_RANK_DEFS.find((d) => d.field === field);
+  const base = def ? def.baseCost : 10;
+  return Math.round(base * (currentLevel + 1));
+}
+
 export function createDefaultMetaProgression(): MetaProgression {
   return {
     vaultShards: 0,
     totalShardsEarned: 0,
     ranks: { shield: 0, crit: 0, luck: 0, skill: 0 },
+    jiahaoRanks: { awmBolt: 0, jetDrive: 0, c4Payload: 0, dragonParry: 0 },
     discoveredLegendaries: [],
     achievements: [],
     highestWave: 0,
@@ -1550,6 +1735,14 @@ export function loadMetaProgression(): MetaProgression {
         const v = parsed.ranks[f];
         if (typeof v === 'number' && Number.isFinite(v)) {
           base.ranks[f] = Math.max(0, Math.min(5, Math.floor(v)));
+        }
+      }
+    }
+    if (parsed.jiahaoRanks && typeof parsed.jiahaoRanks === 'object') {
+      for (const f of JIAHAO_META_RANK_FIELDS) {
+        const v = parsed.jiahaoRanks[f];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          base.jiahaoRanks[f] = Math.max(0, Math.min(5, Math.floor(v)));
         }
       }
     }
@@ -1649,7 +1842,7 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'MOD-ROF',
     name: '撕裂者超频击锤',
     rarity: 'rare',
-    desc: '全武器射速 +22%，单发伤害 +12%，倾泻火力爽感拉满。',
+    desc: '全武器射速 +16%，单发伤害 +8%，倾泻火力节奏更紧凑。',
     tag: '射速狂潮',
   },
   {
@@ -1681,7 +1874,7 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'MOD-AP',
     name: '钨芯重型穿甲弹',
     rarity: 'legendary',
-    desc: '全武器伤害 +26%，且全部子弹额外获得 +1 次直线穿透！',
+    desc: '全武器伤害 +16%，且全部子弹额外获得 +1 次直线穿透！',
     tag: '穿透爆发',
   },
   {
@@ -1697,7 +1890,7 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'MOD-FFL',
     name: '绝境秘藏引擎',
     rarity: 'rare',
-    desc: '「殊死一搏」时间 +3 秒（抵消单波递减压力），暴击倍率 +0.35×，反杀复活手感更稳。',
+    desc: '「殊死一搏」时间 +3 秒（抵消单波递减压力），暴击倍率 +0.25×，反杀复活手感更稳。',
     tag: '绝地反击',
   },
   {
@@ -1713,7 +1906,7 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'MOD-CRT',
     name: '零度碎裂暴击核',
     rarity: 'epic',
-    desc: '暴击倍率直接 +0.50×，并提升 +8% 暴击率，爆头秒杀 Boss 厚甲。',
+    desc: '暴击倍率直接 +0.32×，并提升 +8% 暴击率，精准压制 Boss 厚甲。',
     tag: 'Boss 杀手',
   },
   // V4 Build Archetype Cards (10 new cards)
@@ -1778,7 +1971,7 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'CHS-GLS',
     name: '混沌契约 · 玻璃大炮',
     rarity: 'seraph',
-    desc: '全武器与技能伤害暴增 +75%！',
+    desc: '全武器伤害 +42%，技能威力 +25%！',
     penaltyDesc: '代价：最大护盾上限永久 -35%。',
     tag: '混沌双刃',
     isChaos: true,
@@ -1788,8 +1981,8 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     code: 'CHS-HED',
     name: '混沌契约 · 绝命赏金',
     rarity: 'seraph',
-    desc: '爆头暴击倍率直接飙升 +1.10×，一枪入魂！',
-    penaltyDesc: '代价：非爆头身体伤害 -20%。',
+    desc: '爆头暴击倍率提升 +0.65×，精准弱点伤害爆发！',
+    penaltyDesc: '代价：非爆头身体伤害 -28%。',
     tag: '混沌双刃',
     isChaos: true,
   },
@@ -1804,6 +1997,164 @@ export const UPGRADE_POOL: UpgradeDef[] = [
     isChaos: true,
   },
 ];
+
+/** V12.4 Exclusive 16-card Build Pool for Hunter VH-04 // 嘉豪 (0 dead cards; 4 core archetypes) */
+export const JIAHAO_UPGRADE_POOL: UpgradeDef[] = [
+  // 1. 拉栓瞬狙 (4)
+  {
+    id: 'jh-quick-bolt',
+    code: 'JH-BLT',
+    name: '疾风拉栓机匣',
+    rarity: 'rare',
+    desc: 'AWM 拉栓射速 +14%，单发基础伤害 +7%，连狙节奏稳健提速。',
+    tag: '拉栓瞬狙',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-dragon-pierce',
+    code: 'JH-PRC',
+    name: '穿云钨芯狙弹',
+    rarity: 'legendary',
+    desc: 'AWM 伤害 +14%，直线穿透 +2；每次穿透 1 名敌人后，后续穿透伤害递增 +12%！',
+    tag: '拉栓瞬狙',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-headshot-ricochet',
+    code: 'JH-RIC',
+    name: '游龙锁头跳弹',
+    rarity: 'legendary',
+    desc: '暴击率 +10%，每次暴击或爆头弹射追踪跳弹，且爆头命中立刻回复 15 护盾。',
+    tag: '拉栓瞬狙',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-tactical-focus',
+    code: 'JH-TAC',
+    name: '翠绿镭射瞬瞄',
+    rarity: 'epic',
+    desc: '45° 战术据枪与高倍开镜期间，AWM 伤害 +16% 且暴击倍率额外 +0.30×。',
+    tag: '拉栓瞬狙',
+    hunterOnly: 'jiahao',
+  },
+  // 2. 喷气滞空 (4)
+  {
+    id: 'jh-jet-overdrive',
+    code: 'JH-JET',
+    name: '威龙超频推进器',
+    rarity: 'epic',
+    desc: '动力喷气冷却缩减 22%，喷气滞空与落地「动能辅助」期间 AWM 伤害 +20%！',
+    tag: '喷气滞空',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-apex-sniper',
+    code: 'JH-AIR',
+    name: '凌空悬停瞬狙',
+    rarity: 'legendary',
+    desc: '离地滞空期间 AWM 伤害 +32%、散布缩减 45%，空中狙杀回复 16 生命与 22 护盾！',
+    tag: '喷气滞空',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-kinetic-surge',
+    code: 'JH-KIN',
+    name: '动能落地震荡',
+    rarity: 'rare',
+    desc: '触发落地「动能辅助」时爆发 6m 翠绿震荡波击退并震伤敌军，动能移速再 +12%。',
+    tag: '喷气滞空',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-jet-shrapnel',
+    code: 'JH-EXP',
+    name: '喷气尾焰破甲',
+    rarity: 'epic',
+    desc: '启动动力喷气瞬间在起点释放 5.5m 翠绿尾焰冲击，重创近身敌军并震碎周围来袭敌弹！',
+    tag: '喷气滞空',
+    hunterOnly: 'jiahao',
+  },
+  // 3. 战术 C4 (4)
+  {
+    id: 'jh-c4-twin',
+    code: 'JH-C4X',
+    name: '双联高爆磁吸 C4',
+    rarity: 'epic',
+    desc: '磁吸 C4 冷却缩减 22%，爆炸伤害 +28%，杀伤半径扩大 25%！',
+    tag: '战术 C4',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-c4-shockwave',
+    code: 'JH-EMP',
+    name: '电浆奇点 C4',
+    rarity: 'legendary',
+    desc: '遥控引爆磁吸 C4 时产生瞬时引力聚怪 + 连锁电击，引爆击杀返还 50% C4 冷却！',
+    tag: '战术 C4',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-c4-snipe-detonate',
+    code: 'JH-DET',
+    name: '一枪引爆 C4',
+    rarity: 'epic',
+    desc: '用 AWM 击中已投出的磁吸 C4（或附着 C4 的敌人）直接触发 1.75× 超载核爆，且该枪判定必中不吃空枪惩罚！',
+    tag: '战术 C4',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-gambler-nerve',
+    code: 'JH-GMB',
+    name: '空枪博弈胆识',
+    rarity: 'epic',
+    desc: 'AWM 连续命中叠「游龙准心」（最多 5 层，每层 +6% 伤 / +4% 拉栓速，空枪清零）；空枪落雷对敌溅射伤害 ×1.6！',
+    tag: '战术 C4',
+    hunterOnly: 'jiahao',
+  },
+  // 4. 游龙弹反 & 双刃混沌 (4)
+  {
+    id: 'jh-dragon-evade',
+    code: 'JH-DRG',
+    name: '游龙鬼步身法',
+    rarity: 'epic',
+    desc: '龙游步连段每层提供 +3% 移速与 +6% 闪避减伤（最高 5 层），风格评级每阶再 +4% 射速与 +3% 移速！',
+    tag: '游龙弹反',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-parry-master',
+    code: 'JH-PRY',
+    name: '极光刀锋弹反',
+    rarity: 'legendary',
+    desc: '3 号刀弹反范围 +45%、反击光弹伤害 ×2.0，成功弹反刷新喷气与 C4 冷却并使下一发 AWM 伤害 +35%！',
+    tag: '游龙弹反',
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-chaos-one-shot',
+    code: 'CHS-AWM',
+    name: '混沌契约 · 一枪封神',
+    rarity: 'seraph',
+    desc: 'AWM 伤害 +40%，爆头暴击倍率提升 +0.55×，重创精英与 Boss 弱点！',
+    penaltyDesc: '代价：最大护盾上限永久 -35%，非爆头身体伤害 -35%。',
+    tag: '混沌双刃',
+    isChaos: true,
+    hunterOnly: 'jiahao',
+  },
+  {
+    id: 'jh-chaos-zero-miss',
+    code: 'CHS-DRG',
+    name: '混沌契约 · 赌命游龙',
+    rarity: 'seraph',
+    desc: 'AWM 拉栓射速 +22%、移速 +16%，每次狙杀回复 18 生命与 20 护盾！',
+    penaltyDesc: '代价：最大生命上限永久 -25%。',
+    tag: '混沌双刃',
+    isChaos: true,
+    hunterOnly: 'jiahao',
+  },
+];
+
+export const ALL_UPGRADE_POOL: UpgradeDef[] = [...UPGRADE_POOL, ...JIAHAO_UPGRADE_POOL];
 
 const MFG_META: Record<
   ManufacturerId,
@@ -2173,8 +2524,8 @@ export function createWeapon(opts: {
   }
   const elemMeta = ELEMENT_TABLE[element];
 
-  const waveScale = 1 + (opts.wave - 1) * 0.11;
-  const kineticBonus = element === 'kinetic' ? 1.18 : 1.0;
+  const waveScale = 1 + (opts.wave - 1) * 0.085;
+  const kineticBonus = element === 'kinetic' ? 1.15 : 1.0;
   const damage = Math.max(
     8,
     Math.round(
@@ -2240,12 +2591,12 @@ export function createWeapon(opts: {
 /** V12.2 Exclusive infinite-ammo bolt-action AWM for Hunter VH-04 // 嘉豪 */
 export function createJiahaoAwm(level = 1): WeaponItem {
   const safeLevel = Math.max(1, Math.floor(level));
-  const waveScale = 1 + (safeLevel - 1) * 0.11;
+  const waveScale = 1 + (safeLevel - 1) * 0.085;
   const damage = Math.round(245 * waveScale);
   const rarityMeta = RARITY_TABLE.legendary;
   const fireRate = 0.95;
-  const critChance = 0.25;
-  const critMult = 2.85;
+  const critChance = 0.22;
+  const critMult = 2.65;
   const itemScore = Math.round(
     damage * fireRate * (1 + critChance * (critMult - 1)) * 0.45 + rarityMeta.pips * 52 + 55
   );
@@ -2272,7 +2623,7 @@ export function createJiahaoAwm(level = 1): WeaponItem {
     reloadTime: 0,
     spreadRad: 0.0022,
     adsSpreadMult: 0.0,
-    adsFovDeg: 38,
+    adsFovDeg: 32,
     recoilKick: 1.45,
     pierce: 2,
     chainCount: 0,
@@ -2325,8 +2676,12 @@ export function createStarterLoadout(hunterId: HunterId, rng: () => number = Mat
   ];
 }
 
-export function pickUpgradeDraft(appliedIds: string[], rng: () => number = Math.random): UpgradeDef[] {
-  const pool = [...UPGRADE_POOL];
+export function pickUpgradeDraft(
+  appliedIds: string[],
+  rng: () => number = Math.random,
+  hunterId?: HunterId
+): UpgradeDef[] {
+  const pool = hunterId === 'jiahao' ? [...JIAHAO_UPGRADE_POOL] : [...UPGRADE_POOL];
   const fresh = pool.filter((u) => !appliedIds.includes(u.id));
   const source = fresh.length >= 3 ? fresh : pool;
   // Deterministic Fisher-Yates shuffle when rng is seeded

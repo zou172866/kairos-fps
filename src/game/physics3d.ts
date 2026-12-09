@@ -16,6 +16,7 @@ import type {
   RampDef,
   RiftPylon3D,
   SupplyCrate3D,
+  TesseractPart3D,
   VaultCoin3D,
 } from './types';
 
@@ -84,10 +85,11 @@ export function sampleSupportHeight(
 /**
  * Unfiltered top surface height for settling dropped loot items cleanly onto platforms/ramps/ground.
  */
-export function sampleDropFloorHeight(x: number, z: number, arenaId?: ArenaId): number {
+export function sampleDropFloorHeight(x: number, z: number, arenaId?: ArenaId, maxY?: number): number {
   const arena = resolveArena(arenaId);
   const floorBase = arena.hasGroundPlane === false ? (arena.voidFloorY ?? -14) : 0;
-  return Math.max(floorBase, pointSupportAt(x, z, 30, arena));
+  const ceilingSearch = maxY ?? Math.max(30, arena.deckY + 20);
+  return Math.max(floorBase, pointSupportAt(x, z, ceilingSearch, arena));
 }
 
 /**
@@ -636,6 +638,35 @@ export interface CombatShotResult {
   coinHit: { coin: VaultCoin3D; dist: number; point: Vec3 } | null;
   pylonHit: { pylon: RiftPylon3D; dist: number; point: Vec3 } | null;
   objectiveHit: { node: ModeObjectiveNode3D; dist: number; point: Vec3 } | null;
+  tesseractPartHit: { enemy: EnemyEntity; part: TesseractPart3D; dist: number; point: Vec3 } | null;
+}
+
+/** Ray vs living destructible modular armor cubes orbiting a Matrix Tesseract Boss. */
+export function rayIntersectsTesseractParts(
+  origin: Vec3,
+  dir: Vec3,
+  enemies: readonly EnemyEntity[],
+  maxDist: number
+): { enemy: EnemyEntity; part: TesseractPart3D; dist: number; point: Vec3 } | null {
+  let best: { enemy: EnemyEntity; part: TesseractPart3D; dist: number; point: Vec3 } | null = null;
+  let limit = maxDist;
+  for (const e of enemies) {
+    if (e.dead || e.kind !== 'tesseract' || !e.modularParts) continue;
+    for (const part of e.modularParts) {
+      if (!part.alive || part.hp <= 0) continue;
+      const t = rayIntersectsSphere(origin, dir, part.worldPos, part.radius + 0.14, limit);
+      if (t !== null && t < limit) {
+        limit = t;
+        best = {
+          enemy: e,
+          part,
+          dist: t,
+          point: [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t],
+        };
+      }
+    }
+  }
+  return best;
 }
 
 const HEADSHOT_GRACE_RADIUS = 0.06;
@@ -741,6 +772,8 @@ export function raycastCombatShot(
   const objectiveHit =
     objectiveNodes.length > 0 ? rayIntersectsObjectiveNode(origin, dir, objectiveNodes, limit) : null;
 
+  const tesseractPartHit = rayIntersectsTesseractParts(origin, dir, enemies, limit);
+
   const barrierHit = barrier ? rayIntersectsBarrier(origin, dir, barrier, limit) : null;
 
   const enemyHits: CombatShotEnemyHit[] = [];
@@ -797,6 +830,7 @@ export function raycastCombatShot(
     coinHit,
     pylonHit,
     objectiveHit,
+    tesseractPartHit,
   };
 }
 

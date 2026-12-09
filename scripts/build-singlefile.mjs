@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import * as esbuild from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -132,18 +134,143 @@ async function buildSingleFile() {
 
   const docsHtmlPath = path.join(rootDir, 'docs', 'index.html');
   const standaloneHtmlPath = path.join(rootDir, 'kairos-fps.html');
+  const standaloneBatPath = path.join(rootDir, 'kairos-fps-300hz-standalone.bat');
 
   fs.mkdirSync(path.dirname(docsHtmlPath), { recursive: true });
   fs.writeFileSync(docsHtmlPath, html, 'utf8');
   fs.writeFileSync(standaloneHtmlPath, html, 'utf8');
 
+  const payloadHash = crypto.createHash('sha256').update(html, 'utf8').digest('hex').slice(0, 12);
+  const gzPayload = zlib.gzipSync(Buffer.from(html, 'utf8'), { level: 9 });
+  const b64Raw = gzPayload.toString('base64');
+  const b64Lines = b64Raw.match(/.{1,120}/g)?.join('\r\n') ?? b64Raw;
+
+  const batScript = buildStandaloneBat(payloadHash, b64Lines);
+  fs.writeFileSync(standaloneBatPath, batScript, 'ascii');
+
   const bytes = Buffer.byteLength(html, 'utf8');
   const kb = (bytes / 1024).toFixed(1);
   const jsKb = (Buffer.byteLength(safeJs, 'utf8') / 1024).toFixed(1);
   const cssKb = (Buffer.byteLength(safeCss, 'utf8') / 1024).toFixed(1);
+  const batKb = (Buffer.byteLength(batScript, 'ascii') / 1024).toFixed(1);
 
-  console.log(`Built docs/index.html (${kb} KB) & kairos-fps.html (${kb} KB) [JS ${jsKb} KB + CSS ${cssKb} KB]`);
-  console.log('PASS: Single-file HTML built (docs/index.html & kairos-fps.html, 0 external deps, 0 banned fonts).');
+  console.log(
+    `Built docs/index.html (${kb} KB), kairos-fps.html (${kb} KB) & kairos-fps-300hz-standalone.bat (${batKb} KB) [JS ${jsKb} KB + CSS ${cssKb} KB]`
+  );
+  console.log(
+    'PASS: Single-file HTML & standalone Windows 300Hz BAT built (0 external deps, 0 banned fonts).'
+  );
+}
+
+function buildStandaloneBat(payloadHash, b64Lines) {
+  const header = [
+    '@echo off',
+    'setlocal EnableExtensions DisableDelayedExpansion',
+    'chcp 65001 >nul 2>&1',
+    '',
+    'title KAIROS FPS - 300Hz Standalone Launcher',
+    '',
+    'set "ONLINE_URL=https://zou172866.github.io/kairos-fps/"',
+    `set "PAYLOAD_ID=${payloadHash}"`,
+    'set "PROFILE_DIR=%LOCALAPPDATA%\\KairosFPS-300Hz-Profile"',
+    'set "LOCAL_FILE=%PROFILE_DIR%\\kairos-fps.html"',
+    'set "TAG_FILE=%PROFILE_DIR%\\kairos-fps.tag"',
+    'set "DRY_RUN=0"',
+    'set "UNCAPPED=0"',
+    'set "EXTRACT_ONLY=0"',
+    'for %%A in (%*) do (',
+    '  if /i "%%~A"=="--dry-run" set "DRY_RUN=1"',
+    '  if /i "%%~A"=="--uncapped" set "UNCAPPED=1"',
+    '  if /i "%%~A"=="--extract-only" set "EXTRACT_ONLY=1"',
+    ')',
+    '',
+    'rem 1. Check cached extracted HTML matching embedded PAYLOAD_ID',
+    'set "NEED_EXTRACT=1"',
+    'if not exist "%LOCAL_FILE%" goto :after_cache_check',
+    'if not exist "%TAG_FILE%" goto :after_cache_check',
+    'set "CUR_TAG="',
+    'set /p CUR_TAG=<"%TAG_FILE%"',
+    'if "%CUR_TAG%"=="%PAYLOAD_ID%" set "NEED_EXTRACT=0"',
+    ':after_cache_check',
+    '',
+    'set "TARGET_URL="',
+    'if "%DRY_RUN%"=="1" goto :prepare_target',
+    '',
+    'if "%NEED_EXTRACT%"=="1" (',
+    '  if not exist "%PROFILE_DIR%" mkdir "%PROFILE_DIR%" >nul 2>&1',
+    '  set "KAIROS_BAT=%~f0"',
+    '  set "KAIROS_TMP=%LOCAL_FILE%.tmp"',
+    '  echo [KAIROS FPS] Extracting game data...',
+    '  powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\'Stop\';$t=[IO.File]::ReadAllText($env:KAIROS_BAT,[Text.Encoding]::ASCII);$m=\'===KAIROS_\'+\'PAYLOAD_BEGIN===\';$i=$t.LastIndexOf($m);if($i -lt 0){exit 2};$b=[regex]::Replace($t.Substring($i+$m.Length),\'\\s+\',\'\');$gz=[Convert]::FromBase64String($b);$ms=New-Object IO.MemoryStream(,$gz);$gs=New-Object IO.Compression.GzipStream($ms,[IO.Compression.CompressionMode]::Decompress);$fs=New-Object IO.FileStream($env:KAIROS_TMP,[IO.FileMode]::Create);$gs.CopyTo($fs);$fs.Close();$gs.Close();$ms.Close()"',
+    '  if errorlevel 1 (',
+    '    if exist "%LOCAL_FILE%.tmp" del /f /q "%LOCAL_FILE%.tmp" >nul 2>&1',
+    '    echo [KAIROS FPS] Extraction failed. Falling back to online version...',
+    '    set "TARGET_URL=%ONLINE_URL%"',
+    '    goto :detect_browser',
+    '  )',
+    '  move /y "%LOCAL_FILE%.tmp" "%LOCAL_FILE%" >nul',
+    '  echo %PAYLOAD_ID%>"%TAG_FILE%"',
+    ')',
+    '',
+    ':prepare_target',
+    'set "LOCAL_URI=%LOCAL_FILE:\\=/%"',
+    'set "TARGET_URL=file:///%LOCAL_URI%"',
+    '',
+    ':detect_browser',
+    'rem 2. Detect Chromium browser (Chrome first, then Microsoft Edge built into Windows 10/11)',
+    'set "BROWSER="',
+    'if not defined BROWSER if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"',
+    'if not defined BROWSER if exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe"',
+    'if not defined BROWSER if exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" set "BROWSER=%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe"',
+    'if not defined BROWSER if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
+    'if not defined BROWSER if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
+    'if not defined BROWSER if exist "%LocalAppData%\\Microsoft\\Edge\\Application\\msedge.exe" set "BROWSER=%LocalAppData%\\Microsoft\\Edge\\Application\\msedge.exe"',
+    '',
+    'if not defined BROWSER (',
+    '  for /f "delims=" %%W in (\'where chrome.exe 2^>nul\') do if not defined BROWSER set "BROWSER=%%W"',
+    ')',
+    'if not defined BROWSER (',
+    '  for /f "delims=" %%W in (\'where msedge.exe 2^>nul\') do if not defined BROWSER set "BROWSER=%%W"',
+    ')',
+    '',
+    'if "%DRY_RUN%"=="1" goto :dry_run_out',
+    'if "%EXTRACT_ONLY%"=="1" goto :dry_run_out',
+    '',
+    'if not defined BROWSER (',
+    '  echo [KAIROS FPS] No Chrome or Microsoft Edge found. Opening default browser...',
+    '  start "" "%TARGET_URL%"',
+    '  exit /b 0',
+    ')',
+    '',
+    'if not exist "%PROFILE_DIR%" mkdir "%PROFILE_DIR%" >nul 2>&1',
+    '',
+    'rem 3. Launch dedicated borderless game window synced to native monitor refresh (up to 300Hz+ hardware VSync).',
+    'set "VSYNC_FLAGS="',
+    'if "%UNCAPPED%"=="1" set "VSYNC_FLAGS=--disable-frame-rate-limit --disable-gpu-vsync"',
+    'start "" "%BROWSER%" ^',
+    '  --app="%TARGET_URL%" ^',
+    '  --user-data-dir="%PROFILE_DIR%" ^',
+    '  %VSYNC_FLAGS% ^',
+    '  --ignore-gpu-blocklist ^',
+    '  --autoplay-policy=no-user-gesture-required ^',
+    '  --no-first-run ^',
+    '  --no-default-browser-check ^',
+    '  --start-maximized',
+    '',
+    'exit /b 0',
+    '',
+    ':dry_run_out',
+    'echo BROWSER=%BROWSER%',
+    'echo TARGET_URL=%TARGET_URL%',
+    'echo PROFILE_DIR=%PROFILE_DIR%',
+    'echo PAYLOAD_ID=%PAYLOAD_ID%',
+    'echo NEED_EXTRACT=%NEED_EXTRACT%',
+    'exit /b 0',
+    '',
+    '===KAIROS_PAYLOAD_BEGIN===',
+  ].join('\r\n');
+
+  return `${header}\r\n${b64Lines}\r\n`;
 }
 
 buildSingleFile().catch((err) => {

@@ -47,23 +47,51 @@ export interface MusicTrackMeta {
   accentHex: string;
 }
 
-export type GameModeId = 'arena' | 'sky-islands' | 'train-heist' | 'speedrun';
+export type GameModeId =
+  | 'arena'
+  | 'sky-islands'
+  | 'train-heist'
+  | 'speedrun'
+  | 'vertical-tower'
+  | 'extraction-delve'
+  | 'horde-bonk';
 export type TrainRouteId = 'train-heist' | 'train-orbital' | 'train-foundry';
 export type SpeedrunCourseId = 'speedrun-1' | 'speedrun-2' | 'speedrun-3' | 'speedrun-4' | 'speedrun-5';
-export type ArenaId = 'plaza' | 'citadel' | 'sky-islands' | TrainRouteId | SpeedrunCourseId;
+export type ArenaId =
+  | 'plaza'
+  | 'citadel'
+  | 'sky-islands'
+  | TrainRouteId
+  | SpeedrunCourseId
+  | 'vertical-tower'
+  | 'extraction-delve'
+  | 'horde-bonk';
 export type DiscardSkillId = 'blast-jump' | 'phantom-dash' | 'meteor-slam';
 export type SpeedrunMedal = 'DEV' | 'ACE' | 'S' | 'A' | 'B';
 export type HunterId = 'vex' | 'titan' | 'rift' | 'jiahao';
+export type SfxProfileId = 'realistic' | 'classic';
+export type JiahaoMissPenaltyMode = 'off' | 'light' | 'escalating' | 'classic';
+export type JiahaoMissC4Stage = 'ground' | 'heavy' | 'ffyl' | 'fatal';
+export type JiahaoEmoteKind = 'none' | 'thumbs-down' | 'iced-tea-shot';
+export type TacticalStanceMode = 'dedicated' | 'scope-toggle';
+export type AwmScopeZoom = 3 | 7;
 export type ActionSkillId = 'phase-hunt' | 'kairos-aegis' | 'rift-blade-storm' | 'jiahao-jet';
 export type GrenadeModId = 'singularity' | 'cluster-bounce' | 'arc-seeker';
 export type CrosshairShape = 'cross' | 'dot' | 'diamond' | 'bracket';
 export type ManufacturerId = 'daedalus' | 'order' | 'ripper' | 'jakobs' | 'tediore' | 'maliwan';
-export type KnifeSkinId = 'butterfly' | 'karambit' | 'katana' | 'phase' | 'kunai' | 'scythe';
+export type KnifeSkinId =
+  | 'butterfly'
+  | 'karambit'
+  | 'katana'
+  | 'phase'
+  | 'kunai'
+  | 'scythe';
 export type MovementStance = 'stand' | 'sprint' | 'crouch' | 'prone' | 'slide' | 'slidejump';
 export type StyleRankId = 'D' | 'C' | 'B' | 'A' | 'S' | 'SS' | 'SSS';
 export type MayhemLevel = 0 | 1 | 2 | 3 | 4 | 5;
 export type ElementalReactionId = 'melt' | 'overload' | 'shatter';
 export type MetaRankField = 'shield' | 'crit' | 'luck' | 'skill';
+export type JiahaoMetaRankField = 'awmBolt' | 'jetDrive' | 'c4Payload' | 'dragonParry';
 export type EliteAffixId = 'aegis' | 'berserk' | 'vampiric' | 'cryo-nova';
 export type WeaponEnchantId =
   | 'micro-missiles'
@@ -152,10 +180,13 @@ export type KeyAction =
   | 'grenade'
   | 'grapple'
   | 'tossCoin'
+  | 'kick'
   | 'inventory'
   | 'inspect'
   | 'switchElement'
   | 'cycleKnife'
+  | 'tacticalStance'
+  | 'toggleLaser'
   | 'slot1'
   | 'slot2'
   | 'slot3'
@@ -167,6 +198,11 @@ export interface ControlPrefs {
   keybinds: KeybindMap;
   sprintToggle: boolean;
   crouchToggle: boolean;
+  tacticalStanceMode: TacticalStanceMode;
+  tacticalStanceToggle: boolean;
+  laserDefaultOn: boolean;
+  jiahaoJetKey: string;
+  jiahaoSetupCompleted: boolean;
 }
 
 export interface CrosshairPrefs {
@@ -212,7 +248,8 @@ export type EnemyKind =
   | 'stalker'
   | 'weaver'
   | 'boss'
-  | 'archon';
+  | 'archon'
+  | 'tesseract';
 
 export type GamePhase = 'title' | 'playing' | 'inventory' | 'upgrade' | 'paused' | 'gameover' | 'victory';
 
@@ -322,6 +359,16 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
     eyeHeight: 3.1,
     isAerial: true,
   },
+  tesseract: {
+    kind: 'tesseract',
+    name: '魔方矩阵 // MATRIX TESSERACT',
+    bodyRadius: 1.55,
+    bodyHeight: 3.6,
+    headOffsetY: 2.35,
+    headRadius: 0.82,
+    eyeHeight: 2.35,
+    isAerial: true,
+  },
 };
 
 export interface RarityMeta {
@@ -404,10 +451,18 @@ export interface AchievementDef {
   icon: string;
 }
 
+export interface JiahaoAwmMilestoneDef {
+  tier: number;
+  code: string;
+  name: string;
+  desc: string;
+}
+
 export interface MetaProgression {
   vaultShards: number;
   totalShardsEarned: number;
   ranks: Record<MetaRankField, number>;
+  jiahaoRanks: Record<JiahaoMetaRankField, number>;
   discoveredLegendaries: LegendaryEffectId[];
   achievements: string[];
   highestWave: number;
@@ -415,6 +470,30 @@ export interface MetaProgression {
   highestStyleRank: StyleRankId;
   bossKills: number;
   totalRuns: number;
+}
+
+export interface KnifeCombatProfile {
+  /** 3-hit light combo damage multipliers relative to baseline light damage (74) */
+  lightDmgMults: readonly [number, number, number];
+  /** Heavy stab/chop damage multiplier relative to baseline heavy damage (128) */
+  heavyDmgMult: number;
+  /** Headshot crit multiplier (baseline 2.25) */
+  headshotMult: number;
+  /** Cooldown (s) per light combo step [0, 1, 2] */
+  lightCooldowns: readonly [number, number, number];
+  /** Swing animation duration (s) per light combo step [0, 1, 2] */
+  lightDurations: readonly [number, number, number];
+  /** Heavy swing cooldown & animation duration (s) */
+  heavyCooldown: number;
+  heavyDuration: number;
+  /** Melee reach (m) per light combo step [0, 1, 2] */
+  lightReaches: readonly [number, number, number];
+  /** Heavy attack melee reach (m) */
+  heavyReach: number;
+  /** Inherent melee damage element */
+  element: ElementId;
+  /** Concise combat feel badge displayed in knife selector UI */
+  combatTag: string;
 }
 
 export interface KnifeSkinMeta {
@@ -427,6 +506,7 @@ export interface KnifeSkinMeta {
   glowRgb: Vec3;
   inspectStyle: string;
   flavor: string;
+  combat: KnifeCombatProfile;
 }
 
 export interface LeaderboardEntry {
@@ -520,6 +600,7 @@ export interface UpgradeDef {
   tag: string;
   isChaos?: boolean;
   penaltyDesc?: string;
+  hunterOnly?: HunterId;
 }
 
 export interface PlayerMods {
@@ -556,6 +637,26 @@ export interface PlayerMods {
   bodyDamageMult: number;
   shieldLockedZero: boolean;
   chaosGlassCannon: boolean;
+  // V12.4 Hunter Jiahao Exclusive Growth Modifiers
+  jhPierceDamageStep: number;
+  jhHeadshotShieldHeal: number;
+  jhTacticalFocusDmgMult: number;
+  jhTacticalFocusCritMultAdd: number;
+  jhJetCooldownMult: number;
+  jhJetStateDmgMult: number;
+  jhAirKillHealHp: number;
+  jhAirKillHealShield: number;
+  jhKineticShockwave: boolean;
+  jhKineticSpeedBonus: number;
+  jhJetShrapnel: boolean;
+  jhC4CooldownMult: number;
+  jhC4RadiusMult: number;
+  jhC4DamageMult: number;
+  jhC4Shockwave: boolean;
+  jhC4SnipeDetonate: boolean;
+  jhGamblerNerve: boolean;
+  jhDragonEvade: boolean;
+  jhParryMaster: boolean;
 }
 
 export interface BoxCollider {
@@ -594,7 +695,7 @@ export interface ArenaObjectiveSpot {
   id: string;
   label: string;
   pos: Vec3;
-  kind: 'sky-core' | 'train-engine' | 'extract-pod' | 'finish-gate' | 'checkpoint';
+  kind: 'sky-core' | 'train-engine' | 'extract-pod' | 'finish-gate' | 'checkpoint' | 'delve-gate';
 }
 
 export interface TrainLaserSpotDef {
@@ -621,7 +722,7 @@ export interface ArenaConfig {
   enName: string;
   subtitle: string;
   startWave: number;
-  bossKind: 'boss' | 'archon';
+  bossKind: 'boss' | 'archon' | 'tesseract';
   deckY: number;
   daisY: number;
   bounds?: ArenaBounds;
@@ -650,7 +751,7 @@ export interface ArenaConfig {
 
 export interface ModeObjectiveNode3D {
   id: string;
-  kind: 'sky-core' | 'train-engine' | 'extract-pod' | 'finish-gate' | 'checkpoint';
+  kind: 'sky-core' | 'train-engine' | 'extract-pod' | 'finish-gate' | 'checkpoint' | 'delve-gate';
   label: string;
   x: number;
   y: number;
@@ -831,6 +932,11 @@ export interface ActiveGrenade3D {
   isStickyC4?: boolean;
   stuck?: boolean;
   isFootSelfC4?: boolean;
+  footC4Glued?: boolean;
+  footC4Stage?: JiahaoMissC4Stage;
+  footC4Fuse?: number;
+  footC4BlastRadius?: number;
+  footC4BeepAccum?: number;
   stuckEnemyId?: number | null;
   rgb: Vec3;
 }
@@ -907,7 +1013,7 @@ export interface UpgradeStation3D {
 }
 
 export interface NearbyTerminalPrompt {
-  kind: 'portal' | 'slot' | 'forge' | 'shrine';
+  kind: 'portal' | 'slot' | 'forge' | 'shrine' | 'delve-gate' | 'extract-pod';
   title: string;
   subtitle: string;
   costLabel: string;
@@ -926,6 +1032,7 @@ export interface VaultCoin3D {
   spin: number;
   life: number;
   maxLife: number;
+  kicked?: boolean;
 }
 
 export interface ParriedProjectile3D {
@@ -1176,6 +1283,110 @@ export interface EnemyEntity {
   flinchPitch?: number;
   flinchRoll?: number;
   hitScalePop?: number;
+  // V13 Kinetic Trio & Modular Tesseract Boss state
+  kickedTimer?: number;
+  pogoProtectTimer?: number;
+  modularParts?: TesseractPart3D[];
+  modularOrbitAngle?: number;
+}
+
+export type TesseractPartKind = 'shield' | 'laser' | 'missile' | 'gravity';
+
+export interface TesseractPart3D {
+  id: number;
+  index: number;
+  kind: TesseractPartKind;
+  label: string;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  flash: number;
+  localOffset: Vec3;
+  worldPos: Vec3;
+  radius: number;
+  rgb: Vec3;
+}
+
+export type ChipTriggerId =
+  | 'on-slide'
+  | 'on-perfect-reload'
+  | 'on-air-headshot'
+  | 'on-parry-or-kick'
+  | 'on-pogo-stomp'
+  | 'on-shield-break';
+
+export type ChipEffectId =
+  | 'auto-toss-coin'
+  | 'coin-lock-detonate'
+  | 'spawn-gravity-vortex'
+  | 'fire-rift-wave'
+  | 'micro-missile-salvo'
+  | 'instant-mag-overcharge';
+
+export interface TriggerChipItem {
+  id: string;
+  trigger: ChipTriggerId;
+  effect: ChipEffectId;
+  rarity: RarityId;
+  name: string;
+  shortTag: string;
+  desc: string;
+  cooldown: number;
+  cooldownLeft: number;
+  flashTimer: number;
+  accentHex: string;
+}
+
+export interface StashWeaponEntry {
+  uid: string;
+  kind: 'weapon';
+  weapon: WeaponItem;
+  savedAtLabel: string;
+}
+
+export interface StashChipEntry {
+  uid: string;
+  kind: 'chip';
+  chip: TriggerChipItem;
+  savedAtLabel: string;
+}
+
+export type StashItemEntry = StashWeaponEntry | StashChipEntry;
+
+export interface VaultStashState {
+  items: StashItemEntry[];
+  maxCapacity: number;
+  totalExtractions: number;
+  deepestDelve: number;
+}
+
+export type OrbitalSubWeaponId = 'orbit-blades' | 'auto-drones' | 'slide-arc' | 'orbital-strike';
+
+export type HordeOrbitalRanks = Record<OrbitalSubWeaponId, number>;
+
+export interface XpGem3D {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  value: number;
+  isGold: boolean;
+  age: number;
+}
+
+export interface OrbitalBlade3D {
+  angle: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface AutoDrone3D {
+  angle: number;
+  x: number;
+  y: number;
+  z: number;
+  fireCooldown: number;
 }
 
 export interface EnemyProjectile3D {
@@ -1233,6 +1444,25 @@ export interface ThrownWeapon3D {
   life: number;
   maxLife: number;
   isClusterChild?: boolean;
+}
+
+export interface ThrownIcedTeaBottle3D {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  spinPitch: number;
+  spinRoll: number;
+  life: number;
+  maxLife: number;
+  bounces: number;
+  resting: boolean;
 }
 
 export interface Tracer3D {
@@ -1336,6 +1566,12 @@ export interface ViewModelAnimState {
   inspectKind: 'none' | 'weapon' | KnifeSkinId;
   meleeSwingProgress: number;
   meleeSwingHeavy: boolean;
+  /** 0..2 active 3-hit light melee combo step for bespoke multi-hit animations */
+  meleeComboStep: 0 | 1 | 2;
+  /** 0 = standard draw flourish, 1 = alternate draw variant */
+  knifeDrawVariant: 0 | 1;
+  /** 'snap' = 枪→刀快拔（刀不离手、lockSec 咬合）；'toss' = 换皮 / 非枪切入时的抛接展示拔刀 */
+  knifeDrawStyle: 'snap' | 'toss';
   elementSwitchDip: number;
   knifeDrawProgress: number;
   inspectChainCount: number;
@@ -1350,6 +1586,12 @@ export interface ViewModelAnimState {
   boltPullProgress: number;
   /** V12.2 0..1 prone stance interpolation for ViewModel tuck & Dragon-Step */
   proneAlpha: number;
+  /** V12.3 0..1 canted tactical stance interpolation */
+  tacticalStanceAlpha: number;
+  /** V13.1 Hunter Jiahao pure-cosmetic first-person emote overlay state */
+  jiahaoEmoteKind: JiahaoEmoteKind;
+  jiahaoEmoteProgress: number;
+  jiahaoEmoteBottleReleased: boolean;
 }
 
 export interface ImpactVictimPose {
@@ -1416,6 +1658,7 @@ export interface RenderFrameState {
   bossLaser: BossLaserBeam3D | null;
   mines: readonly DashMine3D[];
   thrownWeapons: readonly ThrownWeapon3D[];
+  thrownIcedTeaBottles: readonly ThrownIcedTeaBottle3D[];
   loots: readonly GroundLoot3D[];
   inspectedLootId: number | null;
   enemyProjectiles: readonly EnemyProjectile3D[];
@@ -1490,8 +1733,33 @@ export interface RenderFrameState {
   impactVictimPose?: ImpactVictimPose | null;
   // V12.2 Hunter Jiahao visual state
   jiahaoFootC4Timer: number;
+  jiahaoFootC4MaxTimer: number;
+  jiahaoFootC4Stage: JiahaoMissC4Stage | null;
   jiahaoJetBoostAlpha: number;
   jiahaoJetStallAlpha: number;
+  jiahaoKineticBoostAlpha: number;
+  // V12.3 Tactical Laser & Canted Tactical Stance state
+  laserActive: boolean;
+  laserFocused: boolean;
+  laserHitPos: Vec3 | null;
+  laserHitDist: number;
+  laserHitEnemy: boolean;
+  /** Jiahao AWM 3x / 7x variable sniper scope zoom */
+  awmScopeZoom: AwmScopeZoom;
+  awmScopeZoomAlpha: number;
+  // V13 Kinetic Trio, Tower Lava, Extraction Delve & Horde Bonk render state
+  kickAnimAlpha: number;
+  towerLavaActive: boolean;
+  towerLavaY: number;
+  xpGems: readonly XpGem3D[];
+  orbitalBlades: readonly OrbitalBlade3D[];
+  autoDrones: readonly AutoDrone3D[];
+  // V13.1 Hunter Jiahao orbitable third-person emote camera state (active during 'iced-tea-shot')
+  jiahaoThirdPersonAlpha: number;
+  jiahaoEmoteBodyYaw: number;
+  jiahaoEmoteCamYaw: number;
+  jiahaoEmoteCamPitch: number;
+  jiahaoEmoteCamDist: number;
 }
 
 export interface InspectBannerInfo {
@@ -1517,6 +1785,17 @@ export interface PlayerStatsSummary {
   critMultBonus: number;
   elementBonus: number;
   pierceBonus: number;
+}
+
+export interface BriefingCardSnapshot {
+  kind: 'stage' | 'boss';
+  kicker: string;
+  title: string;
+  summary: string;
+  tips: string;
+  accentHex: string;
+  timeLeft: number;
+  duration: number;
 }
 
 export interface HudSnapshot {
@@ -1600,7 +1879,7 @@ export interface HudSnapshot {
   newCodexDiscoveries: LegendaryEffectId[];
   boss: {
     name: string;
-    kind: 'boss' | 'archon';
+    kind: 'boss' | 'archon' | 'tesseract';
     shield: number;
     maxShield: number;
     armor: number;
@@ -1611,6 +1890,9 @@ export interface HudSnapshot {
     crystalsAlive: number;
     stunned: boolean;
     overdrive: boolean;
+    partsAlive?: number;
+    partsTotal?: number;
+    shieldPartsAlive?: number;
   } | null;
   upgradeChoices: UpgradeDef[];
   appliedUpgrades: string[];
@@ -1641,6 +1923,7 @@ export interface HudSnapshot {
   skyCoresBroken: number;
   skyCoresTotal: number;
   skyBossSpawned: boolean;
+  skyVoidRespawns: number;
   trainCarIndex: number;
   trainEngineDestroyed: boolean;
   trainEscapeActive: boolean;
@@ -1689,7 +1972,57 @@ export interface HudSnapshot {
   // V12.2 Hunter Jiahao HUD state
   isProne: boolean;
   dragonStepStreak: number;
+  jiahaoAutoDragonStep: boolean;
+  jiahaoMissPenaltyMode: JiahaoMissPenaltyMode;
+  jiahaoMissStreak: number;
   jiahaoFootC4Timer: number;
+  jiahaoFootC4MaxTimer: number;
+  jiahaoFootC4Stage: JiahaoMissC4Stage | null;
   awmBoltPct: number;
   activeC4Count: number;
+  // V12.3 Tactical Laser & Tactical Stance HUD state
+  tacticalStanceActive: boolean;
+  tacticalStancePreferred: boolean;
+  laserEnabled: boolean;
+  awmScopeZoom: AwmScopeZoom;
+  // V12.4 Hunter Jiahao Exclusive Progression HUD state
+  jiahaoAwmTier: number;
+  jiahaoAwmXp: number;
+  jiahaoAwmXpNext: number;
+  jiahaoAwmOverclocks: number;
+  jiahaoPrecisionStacks: number;
+  jiahaoParryEmpoweredShots: number;
+  jiahaoEmoteKind: JiahaoEmoteKind;
+  // V13 Kinetic Trio, Trigger Chips, Vertical Tower, Extraction Delve & Horde Bonk HUD state
+  kickReadyPct: number;
+  pogoStreak: number;
+  recoilJumpEnabled: boolean;
+  equippedChips: TriggerChipItem[];
+  chipInventory: TriggerChipItem[];
+  chipFlashToast: string | null;
+  towerLavaY: number;
+  towerPlayerHeightM: number;
+  towerTargetHeightM: number;
+  towerFloorIndex: number;
+  towerTotalFloors: number;
+  towerAdrenalineEnabled: boolean;
+  towerBest: SpeedrunBestRecord | null;
+  delveDepth: number;
+  delveMaxDepth: number;
+  delveRoomCleared: boolean;
+  delveExtractActive: boolean;
+  delveExtractTimer: number;
+  secureCaseItem: StashItemEntry | null;
+  stashState: VaultStashState;
+  selectedStashLoadoutUids: string[];
+  hordeTimeLeft: number;
+  hordeMaxTime: number;
+  hordeLevel: number;
+  hordeXp: number;
+  hordeXpNext: number;
+  hordeOrbitalRanks: HordeOrbitalRanks;
+  hordeBestKills: number;
+  // V13.2 Boss Direct-Retry & Stage/Boss Intro Briefing Card
+  canRetryBoss: boolean;
+  introCard: BriefingCardSnapshot | null;
 }

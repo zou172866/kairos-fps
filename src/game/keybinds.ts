@@ -1,4 +1,4 @@
-import type { ControlPrefs, KeyAction, KeybindMap } from './types';
+import type { ControlPrefs, KeyAction, KeybindMap, TacticalStanceMode } from './types';
 
 export const KEYBIND_STORAGE_KEY = 'kairos-fps-keybinds-v1';
 
@@ -17,10 +17,13 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   grenade: 'KeyG',
   grapple: 'KeyV',
   tossCoin: 'KeyT',
+  kick: 'KeyK',
   inventory: 'Tab',
   inspect: 'KeyF',
   switchElement: 'KeyC',
   cycleKnife: 'KeyB',
+  tacticalStance: 'CapsLock',
+  toggleLaser: 'KeyL',
   slot1: 'Digit1',
   slot2: 'Digit2',
   slot3: 'Digit3',
@@ -31,6 +34,11 @@ export const DEFAULT_CONTROL_PREFS: ControlPrefs = {
   keybinds: { ...DEFAULT_KEYBINDS },
   sprintToggle: false,
   crouchToggle: false,
+  tacticalStanceMode: 'dedicated',
+  tacticalStanceToggle: true,
+  laserDefaultOn: true,
+  jiahaoJetKey: 'KeyV',
+  jiahaoSetupCompleted: false,
 };
 
 export interface KeybindMetaItem {
@@ -55,7 +63,10 @@ export const KEYBIND_META: readonly KeybindMetaItem[] = [
   { action: 'nova', label: '猎人专属主动大招', group: 'combat' },
   { action: 'grenade', label: '战术手雷（奇点/弹跳/电弧）', group: 'combat' },
   { action: 'tossCoin', label: '抛秘藏金币（打中锁头折射）', group: 'combat' },
+  { action: 'kick', label: '秘藏飞踢（踹飞/踢弹反，中键未绑亦可用）', group: 'combat' },
   { action: 'inspect', label: '枪械 / 刀皮检视', group: 'combat' },
+  { action: 'tacticalStance', label: '战术据枪 / 切换倍率', group: 'combat' },
+  { action: 'toggleLaser', label: '战术镭射激光开关', group: 'combat' },
   { action: 'switchElement', label: 'MAL 双元素切换', group: 'combat' },
   { action: 'cycleKnife', label: '快捷轮换刀皮', group: 'combat' },
   { action: 'slot1', label: '主武器 1', group: 'combat' },
@@ -81,7 +92,23 @@ export function cloneControlPrefs(prefs: ControlPrefs): ControlPrefs {
     keybinds: { ...prefs.keybinds },
     sprintToggle: prefs.sprintToggle,
     crouchToggle: prefs.crouchToggle,
+    tacticalStanceMode: prefs.tacticalStanceMode,
+    tacticalStanceToggle: prefs.tacticalStanceToggle,
+    laserDefaultOn: prefs.laserDefaultOn,
+    jiahaoJetKey: prefs.jiahaoJetKey,
+    jiahaoSetupCompleted: prefs.jiahaoSetupCompleted,
   };
+}
+
+export function mouseButtonToCode(button: number): string | null {
+  if (button === 1) return 'MouseMiddle';
+  if (button === 3) return 'MouseBack';
+  if (button === 4) return 'MouseForward';
+  return null;
+}
+
+export function isMouseBindCode(code: string): boolean {
+  return code === 'MouseMiddle' || code === 'MouseBack' || code === 'MouseForward';
 }
 
 export function loadControlPrefs(): ControlPrefs {
@@ -90,10 +117,34 @@ export function loadControlPrefs(): ControlPrefs {
   try {
     const raw = window.localStorage.getItem(KEYBIND_STORAGE_KEY);
     if (!raw) return base;
-    const parsed = JSON.parse(raw) as Partial<ControlPrefs> | null;
+    const parsed = JSON.parse(raw) as (Partial<ControlPrefs> & { jiahaoJetDefaultV2?: boolean }) | null;
     if (!parsed || typeof parsed !== 'object') return base;
     if (typeof parsed.sprintToggle === 'boolean') base.sprintToggle = parsed.sprintToggle;
     if (typeof parsed.crouchToggle === 'boolean') base.crouchToggle = parsed.crouchToggle;
+    if (parsed.tacticalStanceMode === 'dedicated' || parsed.tacticalStanceMode === 'scope-toggle') {
+      base.tacticalStanceMode = parsed.tacticalStanceMode as TacticalStanceMode;
+    }
+    if (typeof parsed.tacticalStanceToggle === 'boolean') {
+      base.tacticalStanceToggle = parsed.tacticalStanceToggle;
+    }
+    if (typeof parsed.laserDefaultOn === 'boolean') {
+      base.laserDefaultOn = parsed.laserDefaultOn;
+    }
+    if (
+      typeof parsed.jiahaoJetKey === 'string' &&
+      parsed.jiahaoJetKey.length > 0 &&
+      !FORBIDDEN_REBIND_CODES.has(parsed.jiahaoJetKey)
+    ) {
+      // One-time upgrade from legacy default KeyE -> KeyV while preserving user custom bindings
+      if (parsed.jiahaoJetKey === 'KeyE' && parsed.jiahaoJetDefaultV2 !== true) {
+        base.jiahaoJetKey = 'KeyV';
+      } else {
+        base.jiahaoJetKey = parsed.jiahaoJetKey;
+      }
+    }
+    if (typeof parsed.jiahaoSetupCompleted === 'boolean') {
+      base.jiahaoSetupCompleted = parsed.jiahaoSetupCompleted;
+    }
     if (parsed.keybinds && typeof parsed.keybinds === 'object') {
       const kb = parsed.keybinds as Record<string, unknown>;
       for (const act of ALL_ACTIONS) {
@@ -103,8 +154,35 @@ export function loadControlPrefs(): ControlPrefs {
         }
       }
       // Guard legacy saves so newly introduced actions never collide with user bindings
-      const newlyAdded: KeyAction[] = ['salvage', 'grenade', 'grapple', 'tossCoin', 'inventory'];
-      const fallbackPool = ['KeyX', 'KeyG', 'KeyV', 'KeyT', 'Tab', 'KeyI', 'KeyZ', 'KeyH', 'KeyY', 'KeyN', 'KeyU'];
+      const newlyAdded: KeyAction[] = [
+        'salvage',
+        'grenade',
+        'grapple',
+        'tossCoin',
+        'kick',
+        'inventory',
+        'tacticalStance',
+        'toggleLaser',
+      ];
+      const fallbackPool = [
+        'KeyX',
+        'KeyG',
+        'KeyV',
+        'KeyT',
+        'KeyK',
+        'Tab',
+        'CapsLock',
+        'KeyL',
+        'MouseMiddle',
+        'MouseBack',
+        'MouseForward',
+        'KeyI',
+        'KeyZ',
+        'KeyH',
+        'KeyY',
+        'KeyN',
+        'KeyU',
+      ];
       for (const newAct of newlyAdded) {
         if (kb[newAct] === undefined) {
           const collision = ALL_ACTIONS.find((a) => a !== newAct && base.keybinds[a] === base.keybinds[newAct]);
@@ -126,7 +204,10 @@ export function loadControlPrefs(): ControlPrefs {
 export function saveControlPrefs(prefs: ControlPrefs): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(KEYBIND_STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(
+      KEYBIND_STORAGE_KEY,
+      JSON.stringify({ ...prefs, jiahaoJetDefaultV2: true })
+    );
   } catch {
     // Ignore storage errors
   }
@@ -156,6 +237,39 @@ export function rebindAction(
   }
   next.keybinds[action] = newCode;
   return next;
+}
+
+/**
+ * Rebinds Hunter Jiahao's dedicated Jet Thruster key without disturbing other hunters'
+ * grapple (V), interact (E) or action skill (Q) bindings.
+ */
+export function rebindJiahaoJetKey(prefs: ControlPrefs, newCode: string): ControlPrefs {
+  if (!newCode || FORBIDDEN_REBIND_CODES.has(newCode)) {
+    return prefs;
+  }
+  const next = cloneControlPrefs(prefs);
+  next.jiahaoJetKey = newCode;
+  return next;
+}
+
+export function matchesCustomBindCode(code: string, bound: string, keybinds: KeybindMap): boolean {
+  if (!bound) return false;
+  if (code === bound) return true;
+  if (
+    bound === 'ShiftLeft' &&
+    code === 'ShiftRight' &&
+    !isExplicitlyBoundElsewhere('ShiftRight', 'sprint', keybinds)
+  ) {
+    return true;
+  }
+  if (
+    bound === 'ControlLeft' &&
+    code === 'ControlRight' &&
+    !isExplicitlyBoundElsewhere('ControlRight', 'crouch', keybinds)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isExplicitlyBoundElsewhere(
@@ -234,6 +348,12 @@ export function formatKeyCode(code: string): string {
   if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
   if (code.startsWith('Numpad')) return `Num${code.slice(6)}`;
   switch (code) {
+    case 'MouseMiddle':
+      return '中键';
+    case 'MouseBack':
+      return '侧键4';
+    case 'MouseForward':
+      return '侧键5';
     case 'ShiftLeft':
       return 'Shift';
     case 'ShiftRight':

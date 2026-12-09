@@ -1,6 +1,22 @@
-import type { KnifeSkinId, KnifeSkinMeta } from '../game/types';
+import type { KnifeCombatProfile, KnifeSkinId, KnifeSkinMeta } from '../game/types';
 import type { Vec3 } from './math3d';
 import { MeshBuilder, type BuiltMesh } from './meshBuilder';
+
+function makeBaselineCombat(element: KnifeCombatProfile['element'], combatTag: string): KnifeCombatProfile {
+  return {
+    lightDmgMults: [1.0, 1.0, 1.08],
+    heavyDmgMult: 1.0,
+    headshotMult: 2.25,
+    lightCooldowns: [0.38, 0.38, 0.42],
+    lightDurations: [0.28, 0.28, 0.32],
+    heavyCooldown: 0.72,
+    heavyDuration: 0.42,
+    lightReaches: [3.3, 3.3, 3.35],
+    heavyReach: 3.85,
+    element,
+    combatTag,
+  };
+}
 
 export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
   {
@@ -13,6 +29,7 @@ export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
     glowRgb: [1.0, 0.72, 0.04],
     inspectStyle: '双轴疾速翻刃 + 掌心定格炫技',
     flavor: '“听见双柄咬合的脆响，说明这波已经收官了。”',
+    combat: makeBaselineCombat('kinetic', '均衡物理 · 经典手感'),
   },
   {
     id: 'karambit',
@@ -24,6 +41,7 @@ export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
     glowRgb: [0.04, 0.82, 0.85],
     inspectStyle: '尾环 720° 连续指转 + 弧光展刃',
     flavor: '“贴脸滑铲绕背一记重刺，比狙镜更干脆。”',
+    combat: makeBaselineCombat('cryo', '冰霜减速 · 均衡挥砍'),
   },
   {
     id: 'katana',
@@ -35,6 +53,7 @@ export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
     glowRgb: [1.0, 0.32, 0.36],
     inspectStyle: '反握横刀缓移 + 炽焰刃纹流光审视',
     flavor: '“炽天使熔炉锻造，斩断护甲像切开黄油。”',
+    combat: makeBaselineCombat('incendiary', '热能灼烧 · 均衡斩击'),
   },
   {
     id: 'phase',
@@ -46,6 +65,7 @@ export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
     glowRgb: [0.0, 0.84, 1.0],
     inspectStyle: '脱手悬浮自转抛接 + 相位脉冲',
     flavor: '“零重力能量核驱动，刀锋永远悬停在秩序之上。”',
+    combat: makeBaselineCombat('shock', '电弧破盾 · 均衡挥砍'),
   },
   {
     id: 'kunai',
@@ -57,6 +77,7 @@ export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
     glowRgb: [0.75, 0.52, 0.99],
     inspectStyle: '540° 尾环疾甩 + 悬浮抛转炫技',
     flavor: '“影随指尖旋转，落刃前胜负已分。”',
+    combat: makeBaselineCombat('corrosive', '腐蚀穿甲 · 均衡挥砍'),
   },
   {
     id: 'scythe',
@@ -68,6 +89,7 @@ export const KNIFE_SKINS: readonly KnifeSkinMeta[] = [
     glowRgb: [1.0, 0.16, 0.37],
     inspectStyle: '弧月勾旋 + 猩红锋芒回环审视',
     flavor: '“秘藏收割者最锋利的一弯血月。”',
+    combat: makeBaselineCombat('incendiary', '猩红收割 · 均衡斩击'),
   },
 ];
 
@@ -78,6 +100,20 @@ export const KNIFE_SKIN_MAP: Record<KnifeSkinId, KnifeSkinMeta> = {
   phase: KNIFE_SKINS[3],
   kunai: KNIFE_SKINS[4],
   scythe: KNIFE_SKINS[5],
+};
+
+/**
+ * 枪 → 刀「快拔」时序（纯表现，不改任何战斗数值）。
+ * duration：整段拔刀动画秒数；lockSec：刀身到位并「咬合」的时刻（音画同帧强调点）。
+ * 快拔全程刀不离手，lockSec 之后只剩阻尼回弹，回到 idle 时 C1 连续。
+ */
+export const KNIFE_SNAP_DRAW: Record<KnifeSkinId, { readonly duration: number; readonly lockSec: number }> = {
+  butterfly: { duration: 0.42, lockSec: 0.15 },
+  karambit: { duration: 0.4, lockSec: 0.15 },
+  katana: { duration: 0.4, lockSec: 0.15 },
+  phase: { duration: 0.42, lockSec: 0.15 },
+  kunai: { duration: 0.38, lockSec: 0.15 },
+  scythe: { duration: 0.46, lockSec: 0.18 },
 };
 
 const OBSIDIAN: Vec3 = [0.1, 0.12, 0.17];

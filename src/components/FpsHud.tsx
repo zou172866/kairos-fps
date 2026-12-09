@@ -5,14 +5,17 @@ import {
   DISCARD_SKILL_META,
   ELEMENT_TABLE,
   formatDurationClock,
+  getJiahaoSalvageXp,
   GRENADE_MOD_MAP,
   HUNTER_CLASSES,
+  JIAHAO_MISS_PENALTY_TIERS,
   MAYHEM_LEVELS,
   RARITY_TABLE,
   SPEEDRUN_COURSE_MAP,
   TRAIN_ROUTE_MAP,
 } from '../game/lootGenerator';
-import type { HudSnapshot, ThemeMode } from '../game/types';
+import { ORBITAL_SUBWEAPON_LIST, ORBITAL_SUBWEAPON_META } from '../game/v13Modes';
+import type { HudSnapshot, JiahaoEmoteKind, ThemeMode } from '../game/types';
 
 interface FpsHudProps {
   hud: HudSnapshot;
@@ -28,6 +31,8 @@ interface FpsHudProps {
   onTriggerDiscardSkill: () => void;
   onRestartSpeedrun: () => void;
   onInteractTerminal: () => void;
+  onToggleJiahaoAutoDragonStep?: () => void;
+  onTriggerJiahaoEmote?: (kind: Exclude<JiahaoEmoteKind, 'none'>) => void;
   onRequestLock: () => void;
   onPause: () => void;
 }
@@ -46,6 +51,8 @@ export const FpsHud = memo(function FpsHud({
   onTriggerDiscardSkill,
   onRestartSpeedrun,
   onInteractTerminal,
+  onToggleJiahaoAutoDragonStep: _onToggleJiahaoAutoDragonStep,
+  onTriggerJiahaoEmote,
   onRequestLock,
   onPause,
 }: FpsHudProps) {
@@ -67,7 +74,6 @@ export const FpsHud = memo(function FpsHud({
   const knifeRarity = RARITY_TABLE[knifeMeta.rarity];
   const knifeCol = theme === 'light' ? knifeRarity.lightHex : knifeMeta.accentHex;
   const kb = hud.controlPrefs.keybinds;
-  const kSprint = formatKeyCode(kb.sprint);
   const kReload = formatKeyCode(kb.reload);
   const kInteract = formatKeyCode(kb.interact);
   const kSalvage = formatKeyCode(kb.salvage);
@@ -77,6 +83,10 @@ export const FpsHud = memo(function FpsHud({
   const kCoin = formatKeyCode(kb.tossCoin);
   const kInv = formatKeyCode(kb.inventory);
   const kInspect = formatKeyCode(kb.inspect);
+  const kTac = formatKeyCode(kb.tacticalStance);
+  const kLaser = formatKeyCode(kb.toggleLaser);
+  const kJiahaoJet = formatKeyCode(hud.controlPrefs.jiahaoJetKey);
+  const jiahaoJetUsesInteract = hud.controlPrefs.jiahaoJetKey === kb.interact;
   const slotLabels = [
     formatKeyCode(kb.slot1),
     formatKeyCode(kb.slot2),
@@ -96,8 +106,16 @@ export const FpsHud = memo(function FpsHud({
   const pointerUnlocked = hud.phase === 'playing' && !hud.pointerLocked && !touchActive;
   const showBanner = Boolean(hud.bannerText && !hud.ffylActive);
   const hasWaveObjective = hud.gameMode === 'arena' && hud.waveMode !== 'exterminate';
+  const showTowerAdrenaline = hud.gameMode === 'vertical-tower' && hud.towerAdrenalineEnabled && hud.adrenalineTimer > 0;
+  const showHordeOrbitals =
+    hud.gameMode === 'horde-bonk' &&
+    ORBITAL_SUBWEAPON_LIST.some((id) => (hud.hordeOrbitalRanks[id] ?? 0) > 0);
   const hasUrgentTopAlerts =
     hasWaveObjective ||
+    showTowerAdrenaline ||
+    showHordeOrbitals ||
+    Boolean(hud.chipFlashToast) ||
+    hud.pogoStreak >= 2 ||
     hud.goblinActive ||
     hud.lowGravPulseActive ||
     hud.vaultPortalActive;
@@ -138,11 +156,15 @@ export const FpsHud = memo(function FpsHud({
         <span className="loot-mini-sep">·</span>
         {isJiahao ? (
           touchActive ? (
-            <span>AWM 锁死 · 点击右侧 拆解</span>
+            <span>
+              AWM 锁死 · 点击拆解 (+{getJiahaoSalvageXp(loot.rarity, hud.meta.jiahaoRanks?.dragonParry ?? 0)}XP)
+            </span>
           ) : (
             <>
-              <span style={{ color: '#22E58A', fontWeight: 900 }}>AWM 锁死</span>
-              <span><strong className="kbd-tag">[{kSalvage}]</strong> 拆解</span>
+              <span style={{ color: '#22E58A', fontWeight: 900 }}>
+                +{getJiahaoSalvageXp(loot.rarity, hud.meta.jiahaoRanks?.dragonParry ?? 0)} 淬炼XP
+              </span>
+              <span><strong className="kbd-tag">[{kSalvage}]</strong> 拆解喂枪</span>
               <span><strong className="kbd-tag">[{kInv}]</strong> 背包详查</span>
             </>
           )
@@ -169,7 +191,11 @@ export const FpsHud = memo(function FpsHud({
           ? '🎰'
           : term.kind === 'forge'
             ? '⚒'
-            : '⛩';
+            : term.kind === 'delve-gate'
+              ? '🔴'
+              : term.kind === 'extract-pod'
+                ? '🟢'
+                : '⛩';
     return (
       <button
         type="button"
@@ -194,7 +220,7 @@ export const FpsHud = memo(function FpsHud({
                     </span>
                   )}
                   <span className={`bl-tag ${term.canAfford ? 'is-ok' : ''}`}>
-                    按 [{isJiahao ? kSalvage : kInteract}] 立即互动
+                    按 [{isJiahao ? (jiahaoJetUsesInteract ? kSalvage : `${kInteract}/${kSalvage}`) : kInteract}] 立即互动
                   </span>
                 </div>
               </div>
@@ -269,19 +295,33 @@ export const FpsHud = memo(function FpsHud({
         </>
       )}
 
-      {hud.jiahaoFootC4Timer > 0 && (
-        <div className="jiahao-foot-c4-alert bl-tabular" role="alert" aria-live="assertive">
-          <div className="jiahao-foot-c4-text">
-            ⚠ 空枪脚底 C4 · {hud.jiahaoFootC4Timer.toFixed(2)}s · 不可逃生
+      {hud.jiahaoFootC4Timer > 0 && (() => {
+        const stage = hud.jiahaoFootC4Stage ?? 'fatal';
+        const maxT = Math.max(0.1, hud.jiahaoFootC4MaxTimer || 0.6);
+        const pct = Math.max(0, Math.min(100, (hud.jiahaoFootC4Timer / maxT) * 100));
+        const alertText =
+          stage === 'ground'
+            ? `⚠ 空枪落雷 · ${hud.jiahaoFootC4Timer.toFixed(2)}s · 喷气/走位可躲（75 伤）`
+            : stage === 'heavy'
+              ? `⚠ 2 连空贴脚 C4 · ${hud.jiahaoFootC4Timer.toFixed(2)}s · 必炸 140 伤`
+              : stage === 'ffyl'
+                ? hud.gameMode === 'speedrun'
+                  ? `⚠ 3 连空脚底 C4 · ${hud.jiahaoFootC4Timer.toFixed(2)}s · 退回检查点`
+                  : `⚠ 3 连空致命 C4 · ${hud.jiahaoFootC4Timer.toFixed(2)}s · 即将进入殊死一搏`
+                : `⚠ 空枪脚底 C4 · ${hud.jiahaoFootC4Timer.toFixed(2)}s · 不可逃生`;
+        return (
+          <div
+            className={`jiahao-foot-c4-alert bl-tabular is-stage-${stage}`}
+            role="alert"
+            aria-live="assertive"
+          >
+            <div className="jiahao-foot-c4-text">{alertText}</div>
+            <div className="jiahao-foot-c4-track" aria-hidden="true">
+              <div className="jiahao-foot-c4-fill" style={{ width: `${pct}%` }} />
+            </div>
           </div>
-          <div className="jiahao-foot-c4-track" aria-hidden="true">
-            <div
-              className="jiahao-foot-c4-fill"
-              style={{ width: `${Math.max(0, Math.min(100, (hud.jiahaoFootC4Timer / 0.6) * 100))}%` }}
-            />
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {pointerUnlocked && (
         <div
@@ -346,13 +386,10 @@ export const FpsHud = memo(function FpsHud({
                   <div
                     className={`ability-pill jiahao-jet-btn ${jetReady ? 'is-jet-ready' : ''}`}
                     style={{ '--skill-color': '#22E58A' } as CSSProperties}
-                    title={`[${kInteract}] 动力喷气（击杀立刻刷新）`}
+                    title={`[${kJiahaoJet}] 动力喷气（击杀立刻刷新）`}
                   >
                     <div className="ability-head">
-                      <span className="jiahao-ability-title">[{kInteract}] 动力喷气</span>
-                      <span className={jetReady ? 'jiahao-ready-tag' : 'jiahao-refresh-hint'}>
-                        {jetReady ? '就绪' : '击杀刷新'}
-                      </span>
+                      <span className="jiahao-ability-title">{kJiahaoJet} 喷气</span>
                     </div>
                     <div className="bl-track">
                       <div
@@ -373,13 +410,8 @@ export const FpsHud = memo(function FpsHud({
                   >
                     <div className="ability-head">
                       <span className={`jiahao-ability-title ${hasActiveC4 ? 'is-c4-hot' : ''}`}>
-                        {hasActiveC4 ? `[${kGrenade}] 引爆 C4!` : `[${kGrenade}] 磁吸 C4`}
+                        {hasActiveC4 ? `${kGrenade} 引爆!` : `${kGrenade} C4`}
                       </span>
-                      {!hasActiveC4 && (
-                        <span className={c4Ready ? 'jiahao-c4-ready-tag' : 'jiahao-refresh-hint'}>
-                          {c4Ready ? '就绪' : `${hud.grenadeReadyPct}%`}
-                        </span>
-                      )}
                     </div>
                     <div className="bl-track">
                       <div
@@ -390,33 +422,85 @@ export const FpsHud = memo(function FpsHud({
                   </button>
                 </div>
 
-                <div className="jiahao-stance-row bl-tabular">
-                  <div
-                    className={`jiahao-dragon-badge ${
-                      hud.dragonStepStreak > 0 ? 'is-dragon-active' : hud.isProne ? 'is-prone' : ''
-                    }`}
-                    title="手动交替按 Z（趴下）↔ Shift（冲刺）触发龙游步加速与闪避"
-                  >
-                    <span className="jiahao-dragon-label">[Z↔{kSprint}] 龙游步</span>
-                    {hud.dragonStepStreak > 0 ? (
-                      <span className="jiahao-dragon-state is-streak">
-                        {hud.isProne ? `趴下 ×${hud.dragonStepStreak}` : `×${hud.dragonStepStreak}`}
-                      </span>
-                    ) : hud.isProne ? (
-                      <span className="jiahao-dragon-state is-prone">趴下</span>
-                    ) : null}
+                {(hud.jiahaoMissStreak > 0 ||
+                  hud.mountainStacks > 0 ||
+                  hud.bulletTimeMode ||
+                  hud.rhythmMode) && (
+                  <div className="jiahao-stance-row bl-tabular">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                      {hud.jiahaoMissStreak > 0 && (() => {
+                        const tier =
+                          JIAHAO_MISS_PENALTY_TIERS.find((t) => t.id === hud.jiahaoMissPenaltyMode) ??
+                          JIAHAO_MISS_PENALTY_TIERS[2];
+                        if (hud.jiahaoMissPenaltyMode === 'escalating') {
+                          const streak = Math.max(0, Math.min(3, hud.jiahaoMissStreak));
+                          return (
+                            <span
+                              className={`jiahao-penalty-hud-badge is-escalating is-streak-${streak}`}
+                              title={`空枪惩罚：阶梯（当前连空 ${streak}/3，命中清零）`}
+                            >
+                              <span>空枪</span>
+                              <span className="jiahao-miss-pips" aria-label={`连空 ${streak} 次`}>
+                                {[1, 2, 3].map((n) => (
+                                  <i key={n} className={n <= streak ? `is-lit is-lvl-${n}` : ''} />
+                                ))}
+                              </span>
+                            </span>
+                          );
+                        }
+                        return (
+                          <span
+                            className={`jiahao-penalty-hud-badge is-mode-${tier.id}`}
+                            style={{ '--tier-color': tier.accentHex } as CSSProperties}
+                            title={`空枪惩罚：${tier.label} — ${tier.summary}`}
+                          >
+                            {tier.shortBadge}
+                          </span>
+                        );
+                      })()}
+                      {hud.mountainStacks > 0 && <span className="mountain-stack-pill">⛰×{hud.mountainStacks}</span>}
+                      {hud.bulletTimeMode && (
+                        <span className={`bullettime-hud-pill ${hud.worldTimeScale < 0.45 ? 'is-slow' : ''}`}>⏱</span>
+                      )}
+                      {hud.rhythmMode && (
+                        <span className="beat-streak-pill">🎵{hud.beatStreak > 0 ? `×${hud.beatStreak}` : ''}</span>
+                      )}
+                    </div>
                   </div>
+                )}
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {hud.mountainStacks > 0 && <span className="mountain-stack-pill">⛰×{hud.mountainStacks}</span>}
-                    {hud.bulletTimeMode && (
-                      <span className={`bullettime-hud-pill ${hud.worldTimeScale < 0.45 ? 'is-slow' : ''}`}>⏱</span>
-                    )}
-                    {hud.rhythmMode && (
-                      <span className="beat-streak-pill">🎵{hud.beatStreak > 0 ? `×${hud.beatStreak}` : ''}</span>
-                    )}
-                  </div>
-                </div>
+                {hud.gameMode !== 'speedrun' && (() => {
+                  const xpPct = Math.max(
+                    0,
+                    Math.min(100, Math.round((hud.jiahaoAwmXp / Math.max(1, hud.jiahaoAwmXpNext)) * 100))
+                  );
+                  return (
+                    <div
+                      className="jiahao-growth-strip is-subtle bl-tabular"
+                      title={`AWM 游龙淬炼 T${hud.jiahaoAwmTier}${hud.jiahaoAwmOverclocks > 0 ? ` +超频${hud.jiahaoAwmOverclocks}` : ''}（${hud.jiahaoAwmXp}/${hud.jiahaoAwmXpNext} XP · 按 [${kSalvage}] 拆枪与狙杀自动升阶）`}
+                    >
+                      <div className="jiahao-growth-head">
+                        <span className="jiahao-growth-tier">
+                          AWM T{hud.jiahaoAwmTier}
+                          {hud.jiahaoAwmOverclocks > 0 ? `+${hud.jiahaoAwmOverclocks}` : ''}
+                        </span>
+                        {(hud.jiahaoPrecisionStacks > 0 || hud.jiahaoParryEmpoweredShots > 0) && (
+                          <span className="jiahao-growth-badges">
+                            {hud.jiahaoPrecisionStacks > 0 && (
+                              <span className="jiahao-growth-pill is-prec">准心×{hud.jiahaoPrecisionStacks}</span>
+                            )}
+                            {hud.jiahaoParryEmpoweredShots > 0 && (
+                              <span className="jiahao-growth-pill is-parry">弹反+35%</span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      <div className="bl-track jiahao-growth-track">
+                        <div className="bl-fill is-jiahao-growth" style={{ width: `${xpPct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             ) : (
               <>
@@ -439,7 +523,7 @@ export const FpsHud = memo(function FpsHud({
                   >
                     <div className="ability-head">
                       <span style={{ color: hud.actionSkillActive || hud.novaReadyPct >= 100 ? hunterDef.accentHex : 'var(--bl-text-sec)' }}>
-                        {kNova} {hud.actionSkillActive ? `${hud.actionSkillTimeLeft.toFixed(0)}s` : '大招'}
+                        {kNova} 大招
                       </span>
                     </div>
                     <div className="bl-track">
@@ -567,13 +651,19 @@ export const FpsHud = memo(function FpsHud({
               )}
               <span
                 className={`bl-tag ${
-                  hud.gameMode === 'train-heist'
-                    ? hud.trainEscapeActive
+                  hud.gameMode === 'train-heist' || hud.gameMode === 'vertical-tower'
+                    ? hud.trainEscapeActive || hud.gameMode === 'vertical-tower'
                       ? 'is-flesh'
                       : 'is-armor'
-                    : hud.gameMode === 'speedrun' || isCitadel
-                      ? 'is-flesh'
-                      : 'is-shield'
+                    : hud.gameMode === 'extraction-delve'
+                      ? hud.delveExtractActive
+                        ? 'is-ok'
+                        : 'is-armor'
+                      : hud.gameMode === 'horde-bonk'
+                        ? 'is-armor'
+                        : hud.gameMode === 'speedrun' || isCitadel
+                          ? 'is-flesh'
+                          : 'is-shield'
                 }`}
                 style={{ fontSize: 10.5, padding: '1px 6px' }}
               >
@@ -585,9 +675,15 @@ export const FpsHud = memo(function FpsHud({
                       ? hud.speedrunRushActive
                         ? `🔥 RUSH ${hud.speedrunRushStageIndex + 1}/${hud.speedrunRushTotalStages}`
                         : `⚡ 速通 0${speedrunCourse.index}`
-                      : isCitadel
-                        ? `第二幕 W${String(hud.wave).padStart(2, '0')}`
-                        : `W${String(hud.wave).padStart(2, '0')}`}
+                      : hud.gameMode === 'vertical-tower'
+                        ? `🌋 逃生塔 F${Math.min(hud.towerTotalFloors, hud.towerFloorIndex + 1)}/${hud.towerTotalFloors}`
+                        : hud.gameMode === 'extraction-delve'
+                          ? `🔐 深潜 D${hud.delveDepth}/${hud.delveMaxDepth}`
+                          : hud.gameMode === 'horde-bonk'
+                            ? `⚔ 割草 Lv.${hud.hordeLevel}`
+                            : isCitadel
+                              ? `第二幕 W${String(hud.wave).padStart(2, '0')}`
+                              : `W${String(hud.wave).padStart(2, '0')}`}
               </span>
 
               <span className="bl-skew-badge" style={{ padding: '1px 9px', fontSize: 11.5 }}>
@@ -610,9 +706,34 @@ export const FpsHud = memo(function FpsHud({
                               : hud.trainEnginesTotal > 1
                                 ? `🔥 炉心 ${hud.trainEnginesBroken}/${hud.trainEnginesTotal}`
                                 : '🔥 炸毁车头核'
-                        : `余 ${hud.enemiesRemaining} 敌`}
+                        : hud.gameMode === 'vertical-tower'
+                          ? `⬆ ${Math.round(hud.towerPlayerHeightM)}/${Math.round(hud.towerTargetHeightM)}m`
+                          : hud.gameMode === 'extraction-delve'
+                            ? hud.delveExtractActive
+                              ? `🚁 撤离守点 ${Math.max(0, hud.delveExtractTimer).toFixed(1)}s`
+                              : hud.delveRoomCleared
+                                ? '🚪 绿撤离 / 红深潜'
+                                : `余 ${hud.enemiesRemaining} 敌`
+                            : hud.gameMode === 'horde-bonk'
+                              ? `⏱ ${formatDurationClock(Math.max(0, hud.hordeTimeLeft))}`
+                              : `余 ${hud.enemiesRemaining} 敌`}
                 </span>
               </span>
+
+              {hud.gameMode === 'vertical-tower' && (
+                <span
+                  className={`bl-tag bl-tabular ${hud.towerPlayerHeightM - hud.towerLavaY < 8 ? 'is-flesh' : 'is-armor'}`}
+                  style={{ fontSize: 10.5, padding: '1px 6px' }}
+                >
+                  🔥 熔岩 -{Math.max(0, hud.towerPlayerHeightM - hud.towerLavaY).toFixed(1)}m
+                </span>
+              )}
+
+              {hud.gameMode === 'horde-bonk' && (
+                <span className="bl-tag is-shield bl-tabular" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                  XP {hud.hordeXp}/{hud.hordeXpNext}
+                </span>
+              )}
 
               {hud.gameMode === 'speedrun' && !hud.campaignActive && hud.speedrunDeltaSec !== null && (
                 <span
@@ -624,7 +745,7 @@ export const FpsHud = memo(function FpsHud({
                 </span>
               )}
 
-              {hud.gameMode !== 'arena' && (
+              {hud.gameMode !== 'arena' && hud.gameMode !== 'extraction-delve' && hud.gameMode !== 'horde-bonk' && (
                 <span style={{ color: 'var(--bl-text-sec)', fontSize: 11.5 }}>
                   {hud.gameMode === 'speedrun'
                     ? hud.speedrunTargetsLeft === 0
@@ -657,6 +778,46 @@ export const FpsHud = memo(function FpsHud({
 
             {hasTopSubRow && (
               <div className="hud-telemetry-pills bl-tabular">
+                {showTowerAdrenaline && (
+                  <div
+                    className={`wave-objective-pill is-adrenaline ${hud.adrenalineTimer < 3.5 ? 'is-urgent' : ''}`}
+                    role="status"
+                  >
+                    <span>⏱ 续命 {Math.max(0, hud.adrenalineTimer).toFixed(1)}s</span>
+                  </div>
+                )}
+
+                {showHordeOrbitals && (
+                  <div className="v13-orbital-strip" role="status">
+                    {ORBITAL_SUBWEAPON_LIST.map((oid) => {
+                      const rk = hud.hordeOrbitalRanks[oid] ?? 0;
+                      if (rk <= 0) return null;
+                      const om = ORBITAL_SUBWEAPON_META[oid];
+                      return (
+                        <span
+                          key={oid}
+                          className="v13-orbital-badge"
+                          style={{ '--orb-color': om.accentHex } as CSSProperties}
+                        >
+                          ✦ {om.shortTag} Lv.{rk}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {hud.pogoStreak >= 2 && (
+                  <div className="v13-pogo-pill" role="status">
+                    <span>🦘 踩头连弹 ×{hud.pogoStreak}</span>
+                  </div>
+                )}
+
+                {hud.chipFlashToast && (
+                  <div className="v13-chip-toast" role="status">
+                    <span>🧩 {hud.chipFlashToast}</span>
+                  </div>
+                )}
+
                 {hud.gameMode === 'arena' && hud.waveMode === 'adrenaline' && (
                   <div
                     className={`wave-objective-pill is-adrenaline ${hud.adrenalineTimer < 4.5 ? 'is-urgent' : ''}`}
@@ -736,10 +897,28 @@ export const FpsHud = memo(function FpsHud({
                 }`}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5, fontWeight: 900 }}>
-                  <span style={{ color: hud.boss.kind === 'archon' ? 'var(--bl-flesh)' : 'var(--bl-accent)' }}>
+                  <span
+                    style={{
+                      color:
+                        hud.boss.kind === 'archon'
+                          ? 'var(--bl-flesh)'
+                          : hud.boss.kind === 'tesseract'
+                            ? '#B388FF'
+                            : 'var(--bl-accent)',
+                    }}
+                  >
                     ☠ {hud.boss.name}
                   </span>
-                  {hud.boss.kind === 'archon' ? (
+                  {hud.boss.kind === 'tesseract' ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {hud.boss.overdrive && (
+                        <span className="boss-overdrive-badge">💥 裸核暴走 ×2.5!</span>
+                      )}
+                      <span className="bl-tabular" style={{ color: 'var(--bl-text-sec)', fontSize: 11 }}>
+                        🧊 魔方外甲 {hud.boss.partsAlive ?? 0}/{hud.boss.partsTotal ?? 8}
+                      </span>
+                    </div>
+                  ) : hud.boss.kind === 'archon' ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       {hud.boss.overdrive && (
                         <span className="boss-overdrive-badge">🔥 猩红超载二阶段!</span>
@@ -757,6 +936,18 @@ export const FpsHud = memo(function FpsHud({
                     )
                   )}
                 </div>
+
+                {hud.boss.kind === 'tesseract' && (hud.boss.shieldPartsAlive ?? 0) > 0 && (
+                  <div className="boss-status-banner is-invuln bl-tabular">
+                    🛡 {hud.boss.shieldPartsAlive} 块护盾模块存活 — 核心减伤 75%，优先打爆青色外甲方块！
+                  </div>
+                )}
+
+                {hud.boss.kind === 'tesseract' && hud.boss.overdrive && (
+                  <div className="boss-status-banner is-overdrive bl-tabular">
+                    💥 外甲全碎！裸核暴露承受 2.5× 伤害，全火力轰击中心魔方！
+                  </div>
+                )}
 
                 {hud.boss.shieldInvuln && (
                   <div className="boss-status-banner is-invuln bl-tabular">
@@ -814,6 +1005,25 @@ export const FpsHud = memo(function FpsHud({
                     </div>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {hud.introCard && !hud.ffylActive && (
+              <div
+                className={`intro-briefing-card ${hud.introCard.kind === 'boss' ? 'is-boss' : 'is-stage'}`}
+                style={{
+                  '--brief-accent': hud.introCard.accentHex,
+                  opacity: Math.min(1, hud.introCard.timeLeft / 0.7),
+                } as CSSProperties}
+                role="status"
+                aria-live="polite"
+              >
+                <div className="intro-briefing-head">
+                  <span className="intro-briefing-kicker">{hud.introCard.kicker}</span>
+                  <span className="intro-briefing-title">{hud.introCard.title}</span>
+                </div>
+                <div className="intro-briefing-summary">{hud.introCard.summary}</div>
+                <div className="intro-briefing-tips">{hud.introCard.tips}</div>
               </div>
             )}
           </div>
@@ -936,6 +1146,18 @@ export const FpsHud = memo(function FpsHud({
                       )}
                       <button
                         type="button"
+                        className={`slot-dot-btn is-emote-slot ${hud.jiahaoEmoteKind === 'thumbs-down' ? 'is-active' : ''}`}
+                        style={{ '--dot-color': '#FF4D6D' } as CSSProperties}
+                        onClick={() => onTriggerJiahaoEmote?.('thumbs-down')}
+                        title={`[${slotLabels[1]}] 威龙专属动作：往下竖大拇指（纯观赏，随时可开火打断）`}
+                        aria-label="威龙动作 2 往下竖大拇指"
+                      >
+                        <span className="slot-dot-pip" />
+                        {!touchActive && <span>{slotLabels[1]}</span>}
+                        <span className="slot-role-tag is-emote-thumb">倒赞</span>
+                      </button>
+                      <button
+                        type="button"
                         className={`slot-dot-btn is-knife-slot ${hud.isKnifeActive ? 'is-active' : ''}`}
                         style={{ '--dot-color': knifeCol } as CSSProperties}
                         onClick={() => {
@@ -951,6 +1173,18 @@ export const FpsHud = memo(function FpsHud({
                         <span className="slot-dot-pip" />
                         {!touchActive && <span>{slotLabels[2]}</span>}
                         <span className="slot-role-tag is-knife">{touchActive ? '刀·弹反' : '刀 · 仅弹反'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`slot-dot-btn is-emote-slot ${hud.jiahaoEmoteKind === 'iced-tea-shot' ? 'is-active' : ''}`}
+                        style={{ '--dot-color': '#FFD614' } as CSSProperties}
+                        onClick={() => onTriggerJiahaoEmote?.('iced-tea-shot')}
+                        title={`[${slotLabels[3]}] 威龙专属动作：喝冰红茶并压腕投篮抛瓶（纯观赏，随时可开火打断）`}
+                        aria-label="威龙动作 4 喝冰红茶投篮"
+                      >
+                        <span className="slot-dot-pip" />
+                        {!touchActive && <span>{slotLabels[3]}</span>}
+                        <span className="slot-role-tag is-emote-tea">冰红茶</span>
                       </button>
                     </>
                   ) : (
@@ -1088,6 +1322,40 @@ export const FpsHud = memo(function FpsHud({
                       style={{ width: `${Math.max(0, Math.min(100, Math.round(hud.awmBoltPct * 100)))}%` }}
                     />
                   </div>
+                </div>
+              )}
+
+              {!hud.isKnifeActive && heldGun && !touchActive && (
+                <div className="ammo-tactical-strip bl-tabular" aria-label="战术据枪与镭射状态">
+                  {heldGun.isAwm && (
+                    <span className={`ammo-tac-pill ${hud.awmScopeZoom === 7 ? 'is-active' : 'is-armed'}`}>
+                      ◎ {hud.awmScopeZoom}×镜 [滚轮/Shift]
+                    </span>
+                  )}
+                  <span
+                    className={`ammo-tac-pill ${
+                      hud.tacticalStanceActive
+                        ? 'is-active'
+                        : hud.controlPrefs.tacticalStanceMode === 'scope-toggle' && hud.tacticalStancePreferred
+                          ? 'is-armed'
+                          : ''
+                    }`}
+                  >
+                    {hud.tacticalStanceActive
+                      ? `◉ 战术据枪 [${kTac}]`
+                      : hud.controlPrefs.tacticalStanceMode === 'scope-toggle'
+                        ? hud.tacticalStancePreferred
+                          ? `◎ 右键据枪 [${kTac}切倍镜]`
+                          : `◎ 常规倍镜 [${kTac}切据枪]`
+                        : `[${kTac}] 战术据枪`}
+                  </span>
+                  <span
+                    className={`ammo-tac-pill ${hud.laserEnabled || hud.tacticalStanceActive ? 'is-laser-on' : 'is-laser-off'}`}
+                  >
+                    {hud.laserEnabled || hud.tacticalStanceActive
+                      ? `⚡ [${kLaser}] 镭射`
+                      : `○ [${kLaser}] 镭射关`}
+                  </span>
                 </div>
               )}
             </div>

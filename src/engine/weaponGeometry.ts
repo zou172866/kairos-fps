@@ -3,12 +3,28 @@ import type { WeaponItem } from '../game/types';
 import type { Vec3 } from './math3d';
 import { MeshBuilder, type BuiltMesh } from './meshBuilder';
 
+export const WEAPON_VM_SCALE_RIFLE = 0.202;
+export const WEAPON_VM_SCALE_SIDEARM = 0.212;
+
+export function isScopedOpticWeapon(
+  weapon: Pick<WeaponItem, 'isAwm' | 'optic' | 'archetype'> | null | undefined
+): boolean {
+  if (!weapon) return false;
+  return Boolean(weapon.isAwm || weapon.optic === 'thermal' || weapon.archetype === 'rail');
+}
+
 export interface WeaponMeshBundle {
   mesh: BuiltMesh;
   muzzleLocalPos: Vec3;
   ejectLocalPos: Vec3;
-  /** Optional custom ADS viewmodel translation [tx, ty, tz] aligned to optic centerline */
-  adsOffset?: Vec3;
+  /** Local-space emitter aperture for the 3D tactical PEQ laser beam */
+  laserEmitterLocalPos: Vec3;
+  /** Local-space tip of the short gun-attached laser stub (parallel to +X barrel) */
+  laserEndLocalPos: Vec3;
+  /** Exact local-space Y centerline of the weapon's optic/iron sight picture */
+  opticSightY: number;
+  /** ADS viewmodel translation [tx, ty, tz] aligning opticSightY directly to screen center (0, 0) */
+  adsOffset: Vec3;
 }
 
 const DARK_STEEL: Vec3 = [0.14, 0.17, 0.23];
@@ -25,6 +41,39 @@ const AWM_CHEEK_PAD: Vec3 = [0.14, 0.16, 0.18];
 const AWM_BOLT_STEEL: Vec3 = [0.64, 0.69, 0.75];
 const AWM_BRASS: Vec3 = [0.78, 0.62, 0.26];
 const AWM_LENS_EMERALD: Vec3 = [0.15, 0.9, 0.65];
+const TACTICAL_LASER_GREEN: Vec3 = [0.13, 1.0, 0.54];
+
+/**
+ * Modular PEQ-15 / DBAL rail-mounted tactical laser module (closed positive-volume primitives).
+ * Mounted on the weapon's -Z (left) rail so it is prominently visible in FPS hip-fire & canted Tactical Stance.
+ * Returns the exact local-space laser aperture coordinate along +X.
+ */
+function addPeqLaserModule(
+  mb: MeshBuilder,
+  x: number,
+  y: number,
+  z: number,
+  housingCol: Vec3 = DARK_STEEL
+): Vec3 {
+  // Rail clamp bridge attaching PEQ box cleanly to the left forend rail
+  mb.addBox(0.22, 0.064, 0.048, GUNMETAL, { pos: [x - 0.01, y - 0.008, z + 0.036] });
+  // Compact chamfered PEQ-15 tactical housing body
+  mb.addChamferBeamX(0.34, 0.092, 0.09, 0.018, housingCol, { pos: [x, y, z] });
+  // Top mode selector turret & zeroing dial
+  mb.addCylinder(0.024, 0.026, 0.032, 8, 'y', GUNMETAL, { pos: [x - 0.04, y + 0.056, z] });
+  mb.addBox(0.085, 0.022, 0.052, RUBBER_GRIP, { pos: [x + 0.06, y + 0.052, z] });
+  // Side activation pressure-switch rib facing player
+  mb.addBox(0.18, 0.03, 0.018, GUNMETAL, { pos: [x - 0.02, y, z - 0.05] });
+  // Rear emerald armed indicator LED (-X face visible to FPS shooter)
+  mb.addBox(0.016, 0.022, 0.022, TACTICAL_LASER_GREEN, { pos: [x - 0.172, y + 0.018, z], emissive: 1.0 });
+  // Front emitter bezel & glowing emerald laser diode lens (+X face)
+  mb.addCylinder(0.032, 0.034, 0.048, 10, 'x', GUNMETAL, { pos: [x + 0.172, y, z] });
+  mb.addCylinder(0.022, 0.022, 0.018, 8, 'x', TACTICAL_LASER_GREEN, {
+    pos: [x + 0.198, y, z],
+    emissive: 1.0,
+  });
+  return [x + 0.21, y, z];
+}
 
 // V12.2 Tactical C4 charge palette
 const C4_PACK_OLIVE: Vec3 = [0.23, 0.28, 0.21];
@@ -143,37 +192,59 @@ function buildSidearmMesh(
   mb.addBox(0.08, 0.18, 0.175, isMaliwan ? GUNMETAL : mutedTrim, { pos: [1.26, 0.115, 0] });
   mb.addBox(0.045, 0.075, 0.182, isMaliwan ? trimCol : elemCol, { pos: [1.34, 0.115, 0], emissive: 0.85 });
 
-  // Under-barrel tactical laser / neon energy rail + glowing front lens
+  // Under-barrel tactical laser module + glowing emerald front diode lens & left activation paddle
   mb.addChamferBeamX(0.62, 0.092, 0.135, 0.024, DARK_STEEL, { pos: [0.82, -0.045, 0] });
   mb.addBox(0.52, 0.032, 0.15, isMaliwan ? GUNMETAL : elemCol, {
     pos: [0.82, -0.045, 0],
     emissive: isMaliwan ? 0 : 1.0,
   });
-  mb.addCylinder(0.028, 0.032, 0.09, 8, 'x', isMaliwan ? trimCol : elemCol, { pos: [1.15, -0.045, 0], emissive: 0.92 });
+  mb.addBox(0.14, 0.036, 0.022, GUNMETAL, { pos: [0.68, -0.045, -0.08] });
+  mb.addBox(0.018, 0.022, 0.022, TACTICAL_LASER_GREEN, { pos: [0.505, -0.045, -0.042], emissive: 1.0 });
+  mb.addCylinder(0.034, 0.036, 0.06, 8, 'x', GUNMETAL, { pos: [1.14, -0.045, 0] });
+  mb.addCylinder(0.022, 0.022, 0.022, 8, 'x', TACTICAL_LASER_GREEN, { pos: [1.178, -0.045, 0], emissive: 1.0 });
 
-  // 5. COMPACT OPEN-CENTER PISTOL MICRO-OPTIC (zero crosshair occlusion!)
+  // 5. TRUE-SIGHTLINE SLIM PISTOL MICRO-OPTIC (ultra-thin bezel, centered cleanly on screen (0,0) during ADS!)
+  let opticSightY = 0.285;
+  let adsTargetZ = -0.325;
   if (weapon.optic === 'reflex') {
-    mb.addBox(0.28, 0.035, 0.15, DARK_STEEL, { pos: [0.14, 0.245, 0] });
-    mb.addBox(0.16, 0.072, 0.022, bodyLight, { pos: [0.14, 0.295, 0.095] });
-    mb.addBox(0.16, 0.072, 0.022, bodyLight, { pos: [0.14, 0.295, -0.095] });
-    mb.addBox(0.042, 0.022, 0.026, elemCol, { pos: [0.14, 0.332, 0.095], emissive: 1.0 });
-    mb.addBox(0.042, 0.022, 0.026, elemCol, { pos: [0.14, 0.332, -0.095], emissive: 1.0 });
+    // Ultra-slim RMR-style micro-reflex frame (shallow depth + razor-thin 0.008 bezel, wide clear aperture)
+    mb.addBox(0.15, 0.018, 0.16, DARK_STEEL, { pos: [0.08, 0.241, 0] });
+    mb.addBox(0.022, 0.007, 0.022, elemCol, { pos: [0.04, 0.252, 0], emissive: 1.0 });
+    mb.addBox(0.036, 0.118, 0.008, bodyLight, { pos: [0.08, 0.309, 0.104] });
+    mb.addBox(0.036, 0.118, 0.008, bodyLight, { pos: [0.08, 0.309, -0.104] });
+    mb.addBox(0.036, 0.008, 0.216, DARK_STEEL, { pos: [0.08, 0.372, 0] });
+    mb.addBox(0.038, 0.008, 0.01, elemCol, { pos: [0.08, 0.372, 0.104], emissive: 1.0 });
+    mb.addBox(0.038, 0.008, 0.01, elemCol, { pos: [0.08, 0.372, -0.104], emissive: 1.0 });
+    opticSightY = 0.309;
+    adsTargetZ = -0.31;
   } else if (weapon.optic === 'vault') {
-    mb.addBox(0.30, 0.035, 0.16, DARK_STEEL, { pos: [0.14, 0.245, 0] });
-    mb.addHoop(0.056, 0.012, 10, 'yz', isMaliwan ? trimCol : rarityCol, { pos: [0.16, 0.30, 0.115], emissive: 1.0 });
-    mb.addHoop(0.056, 0.012, 10, 'yz', elemCol, { pos: [0.16, 0.30, -0.115], emissive: 1.0 });
+    // Ultra-slim open-top panoramic Vault micro-holo sight
+    mb.addBox(0.17, 0.018, 0.17, DARK_STEEL, { pos: [0.08, 0.242, 0] });
+    mb.addBox(0.036, 0.006, 0.088, elemCol, { pos: [0.08, 0.253, 0], emissive: 1.0 });
+    mb.addBox(0.038, 0.118, 0.008, DARK_STEEL, { pos: [0.08, 0.31, 0.108] });
+    mb.addBox(0.038, 0.118, 0.008, DARK_STEEL, { pos: [0.08, 0.31, -0.108] });
+    mb.addBox(0.038, 0.008, 0.048, mutedTrim, { pos: [0.08, 0.369, 0.086], rot: [0.16, 0, 0] });
+    mb.addBox(0.038, 0.008, 0.048, mutedTrim, { pos: [0.08, 0.369, -0.086], rot: [-0.16, 0, 0] });
+    mb.addBox(0.04, 0.062, 0.006, isMaliwan ? trimCol : rarityCol, { pos: [0.08, 0.31, 0.114], emissive: 1.0 });
+    mb.addBox(0.04, 0.062, 0.006, elemCol, { pos: [0.08, 0.31, -0.114], emissive: 1.0 });
+    opticSightY = 0.31;
+    adsTargetZ = -0.31;
   } else if (weapon.optic === 'thermal') {
     mb.addBox(0.08, 0.06, 0.11, DARK_STEEL, { pos: [0.06, 0.255, 0] });
     mb.addBox(0.08, 0.06, 0.11, DARK_STEEL, { pos: [0.34, 0.255, 0] });
     mb.addCylinder(0.048, 0.048, 0.52, 10, 'x', bodyDark, { pos: [0.22, 0.31, 0] });
     mb.addCylinder(0.056, 0.056, 0.022, 10, 'x', elemCol, { pos: [0.49, 0.31, 0], emissive: 1.0 });
+    opticSightY = 0.31;
+    adsTargetZ = -0.25;
   } else {
-    // Crisp high-visibility pistol combat iron sights (twin rear tritium ears + glowing front blade)
-    mb.addBox(0.08, 0.052, 0.026, mutedTrim, { pos: [-0.22, 0.265, 0.068] });
-    mb.addBox(0.08, 0.052, 0.026, mutedTrim, { pos: [-0.22, 0.265, -0.068] });
-    mb.addBox(0.03, 0.022, 0.028, elemCol, { pos: [-0.25, 0.28, 0.068], emissive: 1.0 });
-    mb.addBox(0.03, 0.022, 0.028, elemCol, { pos: [-0.25, 0.28, -0.068], emissive: 1.0 });
-    mb.addBox(0.075, 0.062, 0.028, elemCol, { pos: [1.14, 0.255, 0], emissive: 1.0 });
+    // Sleek 3-dot fiber-optic pistol combat iron sights (slim rear notch + crisp glowing front blade)
+    mb.addBox(0.048, 0.054, 0.014, mutedTrim, { pos: [-0.22, 0.264, 0.054] });
+    mb.addBox(0.048, 0.054, 0.014, mutedTrim, { pos: [-0.22, 0.264, -0.054] });
+    mb.addBox(0.012, 0.014, 0.014, elemCol, { pos: [-0.246, 0.278, 0.054], emissive: 1.0 });
+    mb.addBox(0.012, 0.014, 0.014, elemCol, { pos: [-0.246, 0.278, -0.054], emissive: 1.0 });
+    mb.addBox(0.055, 0.056, 0.014, elemCol, { pos: [1.14, 0.258, 0], emissive: 1.0 });
+    opticSightY = 0.285;
+    adsTargetZ = -0.325;
   }
 
   // 6. LEFT-FLANK (-Z) ELEMENTAL REACTOR CELL & RARITY CREST (directly visible to FPS player!)
@@ -183,10 +254,15 @@ function buildSidearmMesh(
   mb.addBox(isMaliwan ? 0.15 : 0.24, 0.038, 0.042, sideCrestCol, { pos: [-0.14, 0.02, -0.125], emissive: 0.9 });
   mb.addBox(isMaliwan ? 0.15 : 0.24, 0.038, 0.042, sideCrestCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.9 });
 
+  const laserEmitterLocalPos: Vec3 = [1.195, -0.045, 0];
   return {
     mesh: mb.build(),
     muzzleLocalPos: [1.46, 0.115, 0],
     ejectLocalPos: [0.18, 0.145, 0.15],
+    laserEmitterLocalPos,
+    laserEndLocalPos: [1.56, -0.045, 0],
+    opticSightY,
+    adsOffset: [0.0, -opticSightY * WEAPON_VM_SCALE_SIDEARM, adsTargetZ],
   };
 }
 
@@ -345,11 +421,18 @@ function buildAwmMesh(_weapon: WeaponItem): WeaponMeshBundle {
   mb.addCylinder(0.042, 0.038, 0.076, 10, 'z', GUNMETAL, { pos: [0.1, 0.415, -0.096] });
   mb.addBox(0.022, 0.022, 0.014, AWM_LENS_EMERALD, { pos: [0.1, 0.415, -0.138], emissive: 0.9 });
 
+  // 6. V12.3 DELTA-FORCE STYLE LEFT-RAIL PEQ-15 TACTICAL LASER MODULE (clear of left-hand grip!)
+  const laserEmitterLocalPos = addPeqLaserModule(mb, 1.24, 0.035, -0.152, AWM_CHEEK_PAD);
+  const opticSightY = 0.415;
+
   return {
     mesh: mb.build(),
     muzzleLocalPos: [2.76, 0.105, 0],
     ejectLocalPos: [0.2, 0.135, 0.16],
-    adsOffset: [0.0, -0.172, -0.43],
+    laserEmitterLocalPos,
+    laserEndLocalPos: [2.62, laserEmitterLocalPos[1], laserEmitterLocalPos[2]],
+    opticSightY,
+    adsOffset: [0.0, -opticSightY * WEAPON_VM_SCALE_RIFLE, -0.24],
   };
 }
 
@@ -575,36 +658,62 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     });
   }
 
-  // 4. OPTIC ASSEMBLY (strictly low-profile & open-center so zero top attachments block crosshair)
+  // 4. TRUE-SIGHTLINE ULTRA-SLIM OPTIC ASSEMBLY (razor-thin bezel, panoramic window, aligned to (0,0)!)
+  let opticSightY = 0.404;
+  let adsTargetZ = -0.305;
   if (weapon.optic === 'reflex') {
-    mb.addBox(0.4, 0.04, 0.18, DARK_STEEL, { pos: [0.06, 0.32, 0] });
-    // Low-profile wide-spaced open U-brackets
-    mb.addBox(0.24, 0.09, 0.024, bodyLight, { pos: [0.08, 0.38, 0.125] });
-    mb.addBox(0.24, 0.09, 0.024, bodyLight, { pos: [0.08, 0.38, -0.125] });
-    mb.addBox(0.05, 0.025, 0.028, elemCol, { pos: [0.08, 0.425, 0.125], emissive: 1.0 });
-    mb.addBox(0.05, 0.025, 0.028, elemCol, { pos: [0.08, 0.425, -0.125], emissive: 1.0 });
-  } else if (weapon.optic === 'thermal') {
-    // Low-profile slim optic (hides smoothly during full ADS sniper view)
-    mb.addBox(0.1, 0.09, 0.14, DARK_STEEL, { pos: [-0.14, 0.34, 0] });
-    mb.addBox(0.1, 0.09, 0.14, DARK_STEEL, { pos: [0.28, 0.34, 0] });
-    mb.addCylinder(0.06, 0.06, 0.78, 12, 'x', bodyDark, { pos: [0.12, 0.41, 0] });
-    mb.addCylinder(0.082, 0.065, 0.24, 12, 'x', GUNMETAL, { pos: [0.58, 0.41, 0] });
-    mb.addCylinder(0.07, 0.06, 0.16, 12, 'x', DARK_STEEL, { pos: [-0.32, 0.41, 0] });
-    mb.addCylinder(0.072, 0.072, 0.025, 12, 'x', elemCol, { pos: [0.71, 0.41, 0], emissive: 1.0 });
+    // Razor-thin panoramic reflex red-dot frame (shallow 0.042 depth + 0.009 slim bezel walls, zero tunnel bulk!)
+    mb.addBox(0.16, 0.02, 0.19, DARK_STEEL, { pos: [-0.02, 0.324, 0] });
+    mb.addBox(0.028, 0.008, 0.028, elemCol, { pos: [-0.05, 0.337, 0], emissive: 1.0 });
+    mb.addBox(0.042, 0.14, 0.009, bodyLight, { pos: [-0.02, 0.404, 0.132] });
+    mb.addBox(0.042, 0.14, 0.009, bodyLight, { pos: [-0.02, 0.404, -0.132] });
+    mb.addBox(0.042, 0.009, 0.273, DARK_STEEL, { pos: [-0.02, 0.4785, 0] });
+    mb.addBox(0.044, 0.009, 0.011, elemCol, { pos: [-0.02, 0.4785, 0.132], emissive: 1.0 });
+    mb.addBox(0.044, 0.009, 0.011, elemCol, { pos: [-0.02, 0.4785, -0.132], emissive: 1.0 });
+    opticSightY = 0.404;
+    adsTargetZ = -0.305;
+  } else if (weapon.optic === 'thermal' || weapon.archetype === 'rail') {
+    // Precision telescopic sniper scope (raises straight to eye & snaps cleanly into full optical sniper scope!)
+    const isVaultSniper = weapon.optic === 'vault';
+    const scopeY = isVaultSniper ? 0.415 : 0.41;
+    mb.addBox(0.1, 0.095, 0.14, DARK_STEEL, { pos: [-0.14, 0.34, 0] });
+    mb.addBox(0.1, 0.095, 0.14, DARK_STEEL, { pos: [0.28, 0.34, 0] });
+    mb.addCylinder(0.06, 0.06, 0.78, 12, 'x', bodyDark, { pos: [0.12, scopeY, 0] });
+    mb.addCylinder(0.082, 0.065, 0.24, 12, 'x', GUNMETAL, { pos: [0.58, scopeY, 0] });
+    mb.addCylinder(0.07, 0.06, 0.16, 12, 'x', DARK_STEEL, { pos: [-0.32, scopeY, 0] });
+    mb.addCylinder(0.072, 0.072, 0.025, 12, 'x', elemCol, { pos: [0.71, scopeY, 0], emissive: 1.0 });
+    mb.addCylinder(0.056, 0.056, 0.016, 10, 'x', elemCol, { pos: [-0.405, scopeY, 0], emissive: 0.9 });
+    if (isVaultSniper) {
+      mb.addHoop(0.078, 0.012, 10, 'yz', isMaliwan ? trimCol : rarityCol, { pos: [0.06, scopeY, 0], emissive: 1.0 });
+      mb.addHoop(0.078, 0.012, 10, 'yz', elemCol, { pos: [0.42, scopeY, 0], emissive: 1.0 });
+    }
+    opticSightY = scopeY;
+    adsTargetZ = -0.24;
   } else if (weapon.optic === 'iron') {
-    // Open twin-ear combat iron sights with completely clear center channel
-    mb.addBox(0.14, 0.07, 0.16, DARK_STEEL, { pos: [-0.26, 0.33, 0] });
-    mb.addBox(0.07, 0.06, 0.028, mutedTrim, { pos: [-0.26, 0.38, 0.085] });
-    mb.addBox(0.07, 0.06, 0.028, mutedTrim, { pos: [-0.26, 0.38, -0.085] });
-    mb.addBox(0.06, 0.055, 0.025, elemCol, { pos: [0.56, 0.36, 0.075], emissive: 0.95 });
-    mb.addBox(0.06, 0.055, 0.025, elemCol, { pos: [0.56, 0.36, -0.075], emissive: 0.95 });
+    // Tactical 3D Ghost-Ring Peep Sight + Hooded Front Tritium Post (crisp thin ring sight picture on shotguns/rifles!)
+    mb.addBox(0.07, 0.022, 0.11, DARK_STEEL, { pos: [-0.14, 0.324, 0] });
+    mb.addHoop(0.072, 0.0075, 16, 'yz', DARK_STEEL, { pos: [-0.14, 0.405, 0] });
+    mb.addBox(0.012, 0.012, 0.012, elemCol, { pos: [-0.146, 0.405, 0.076], emissive: 1.0 });
+    mb.addBox(0.012, 0.012, 0.012, elemCol, { pos: [-0.146, 0.405, -0.076], emissive: 1.0 });
+    const frontX = weapon.barrel === 'scatter' ? 1.56 : 1.38;
+    mb.addBox(0.065, 0.13, 0.058, DARK_STEEL, { pos: [frontX, 0.285, 0] });
+    mb.addBox(0.045, 0.074, 0.009, GUNMETAL, { pos: [frontX, 0.382, 0.036] });
+    mb.addBox(0.045, 0.074, 0.009, GUNMETAL, { pos: [frontX, 0.382, -0.036] });
+    mb.addBox(0.032, 0.056, 0.011, elemCol, { pos: [frontX, 0.376, 0], emissive: 1.0 });
+    opticSightY = 0.405;
+    adsTargetZ = -0.3;
   } else {
-    // Legendary/Pearl/Seraph Vault Resonance Optic: twin side-flank glowing emitter wings (center 100% open!)
-    mb.addChamferBeamX(0.48, 0.05, 0.22, 0.02, DARK_STEEL, { pos: [0.08, 0.32, 0] });
-    mb.addBox(0.28, 0.045, 0.03, mutedTrim, { pos: [0.08, 0.36, 0.14] });
-    mb.addBox(0.28, 0.045, 0.03, mutedTrim, { pos: [0.08, 0.36, -0.14] });
-    mb.addHoop(0.072, 0.014, 10, 'yz', isMaliwan ? trimCol : rarityCol, { pos: [0.1, 0.39, 0.165], emissive: 1.0 });
-    mb.addHoop(0.072, 0.014, 10, 'yz', elemCol, { pos: [0.1, 0.39, -0.165], emissive: 1.0 });
+    // Legendary/Pearl/Seraph Vault Panoramic Open-Top Holographic Sight (razor-thin side shrouds + glowing deck!)
+    mb.addChamferBeamX(0.19, 0.022, 0.21, 0.008, DARK_STEEL, { pos: [-0.02, 0.326, 0] });
+    mb.addBox(0.045, 0.007, 0.11, elemCol, { pos: [-0.02, 0.339, 0], emissive: 1.0 });
+    mb.addBox(0.046, 0.136, 0.0085, DARK_STEEL, { pos: [-0.02, 0.405, 0.136] });
+    mb.addBox(0.046, 0.136, 0.0085, DARK_STEEL, { pos: [-0.02, 0.405, -0.136] });
+    mb.addBox(0.046, 0.0085, 0.064, mutedTrim, { pos: [-0.02, 0.473, 0.108], rot: [0.16, 0, 0] });
+    mb.addBox(0.046, 0.0085, 0.064, mutedTrim, { pos: [-0.02, 0.473, -0.108], rot: [-0.16, 0, 0] });
+    mb.addBox(0.048, 0.072, 0.006, isMaliwan ? trimCol : rarityCol, { pos: [-0.02, 0.405, 0.143], emissive: 1.0 });
+    mb.addBox(0.048, 0.072, 0.006, elemCol, { pos: [-0.02, 0.405, -0.143], emissive: 1.0 });
+    opticSightY = 0.405;
+    adsTargetZ = -0.305;
   }
 
   // 5. ELEMENTAL REACTOR CORE (left-flank -Z faces directly toward FPS camera!) & RARITY CREST
@@ -621,10 +730,22 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     emissive: isMaliwan ? 0 : 0.92,
   });
 
+  // 6. V12.3 MODULAR LEFT-RAIL PEQ TACTICAL LASER UNIT (mounted flush on every primary archetype)
+  const peqX = weapon.barrel === 'rail' ? 1.18 : weapon.barrel === 'twin' || weapon.barrel === 'seeker' ? 1.06 : 1.12;
+  const peqY = weapon.barrel === 'rail' || weapon.barrel === 'scatter' ? 0.14 : weapon.barrel === 'twin' ? 0.13 : 0.12;
+  const peqZ =
+    weapon.barrel === 'scatter' ? -0.195 : weapon.barrel === 'twin' ? -0.188 : weapon.barrel === 'seeker' ? -0.182 : -0.172;
+  const laserEmitterLocalPos = addPeqLaserModule(mb, peqX, peqY, peqZ, DARK_STEEL);
+  const laserEndX = Math.min(muzzleX + 0.05, laserEmitterLocalPos[0] + 0.92);
+
   return {
     mesh: mb.build(),
     muzzleLocalPos: [muzzleX, muzzleY, 0],
     ejectLocalPos: [0.28, 0.14, 0.18],
+    laserEmitterLocalPos,
+    laserEndLocalPos: [laserEndX, laserEmitterLocalPos[1], laserEmitterLocalPos[2]],
+    opticSightY,
+    adsOffset: [0.0, -opticSightY * WEAPON_VM_SCALE_RIFLE, adsTargetZ],
   };
 }
 

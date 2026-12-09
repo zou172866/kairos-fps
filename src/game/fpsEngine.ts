@@ -1,4 +1,4 @@
-import { KNIFE_SKIN_MAP } from '../engine/knifeGeometry';
+import { KNIFE_SKIN_MAP, KNIFE_SNAP_DRAW } from '../engine/knifeGeometry';
 import {
   cameraForward,
   cameraRight,
@@ -34,7 +34,10 @@ import {
   isArrowFallbackHeld,
   loadControlPrefs,
   matchesAction,
+  matchesCustomBindCode,
+  mouseButtonToCode,
   rebindAction,
+  rebindJiahaoJetKey,
   saveControlPrefs,
 } from './keybinds';
 import {
@@ -56,10 +59,17 @@ import {
   formatDurationClock,
   getDailySeedString,
   getDiscardSkillForArchetype,
+  getJiahaoAwmXpForTier,
+  getJiahaoMetaRankUpgradeCost,
+  getJiahaoSalvageXp,
   getMetaRankUpgradeCost,
   GRENADE_MOD_MAP,
   HUNTER_CLASSES,
   HUNTER_QUIPS,
+  JIAHAO_AWM_MAX_TIER,
+  JIAHAO_AWM_MILESTONES,
+  JIAHAO_META_RANK_DEFS,
+  JIAHAO_SALVAGE_XP_BY_RARITY,
   loadBulletTimePref,
   loadCampaignRecord,
   loadCrosshairPrefs,
@@ -110,6 +120,47 @@ import {
 import { getMusicTrackMeta } from './musicTracks';
 import { FpsSoundSynth } from './soundSynth';
 import {
+  cloneTriggerChip,
+  createTriggerChip,
+  getChipSalvageShards,
+  MAX_CHIP_CHAIN_DEPTH,
+  MAX_CHIP_INVENTORY,
+  MAX_EQUIPPED_CHIPS,
+  pickRandomTriggerChip,
+} from './v13Chips';
+import {
+  buildHordeOrbitalUpgradeDefs,
+  computeTowerLavaSpeed,
+  computeTowerMedal,
+  defaultHordeOrbitalRanks,
+  DELVE_EXTRACT_DURATION_SEC,
+  DELVE_MAX_DEPTH,
+  getDelveDepthConfig,
+  getHordeXpForLevel,
+  HORDE_DURATION_SEC,
+  HORDE_MAX_ENEMIES,
+  HORDE_MAX_XP_GEMS,
+  loadHordeBestKills,
+  loadTowerBestRecord,
+  ORBITAL_SUBWEAPON_META,
+  pickHordeEnemyKind,
+  saveHordeBestKills,
+  saveTowerBestRecord,
+  TOWER_ADRENALINE_MAX_SEC,
+  TOWER_FLOORS,
+  TOWER_LAVA_LOCK_Y,
+  TOWER_LAVA_START_Y,
+  TOWER_TARGET_HEIGHT_M,
+} from './v13Modes';
+import {
+  createStashChipEntry,
+  createStashWeaponEntry,
+  loadVaultStash,
+  pushToVaultStash,
+  removeStashEntry,
+  saveVaultStash,
+} from './v13Stash';
+import {
   ENEMY_SPECS,
   type ActionSkillId,
   type ActiveBarrier3D,
@@ -119,9 +170,13 @@ import {
   type ArenaBounds,
   type ArenaConfig,
   type ArenaId,
+  type AutoDrone3D,
+  type AwmScopeZoom,
   type BossCrystal3D,
   type BossLaserBeam3D,
+  type BriefingCardSnapshot,
   type CampaignStageSplit,
+  type ChipTriggerId,
   type ComicCallout,
   type ControlPrefs,
   type CrosshairPrefs,
@@ -144,13 +199,27 @@ import {
   type GroundLoot3D,
   type HazardPool3D,
   type HomingMissile3D,
+  type HordeOrbitalRanks,
   type HudSnapshot,
   type HunterClassDef,
   type HunterId,
+  type OrbitalBlade3D,
+  type OrbitalSubWeaponId,
+  type StashItemEntry,
+  type TesseractPart3D,
+  type TesseractPartKind,
+  type TriggerChipItem,
+  type VaultStashState,
+  type XpGem3D,
   type ImpactVictimPose,
   type InspectBannerInfo,
+  type JiahaoEmoteKind,
+  type JiahaoMetaRankField,
+  type JiahaoMissC4Stage,
+  type JiahaoMissPenaltyMode,
   type JumpPad3D,
   type KeyAction,
+  type TacticalStanceMode,
   type KnifeSkinId,
   type LeaderboardEntry,
   type LegendaryEffectId,
@@ -175,6 +244,7 @@ import {
   type RarityId,
   type RenderFrameState,
   type RiftPylon3D,
+  type SfxProfileId,
   type ShockwaveRing3D,
   type SingularityField3D,
   type SlotMachine3D,
@@ -187,6 +257,7 @@ import {
   type SwordWave3D,
   type TargetDamageAccum,
   type ThemeMode,
+  type ThrownIcedTeaBottle3D,
   type ThrownWeapon3D,
   type Tracer3D,
   type TrainLaserGate3D,
@@ -212,9 +283,26 @@ const KNIFE_SLOT = 3;
 const GRAVITY = -24.5;
 const JUMP_SPEED = 9.4;
 const BASE_FOV_DEG = 76;
+const AWM_SCOPE_FOV_3X = 32;
+const AWM_SCOPE_FOV_7X = 14.5;
 const SLIDE_DURATION = 0.48;
 const IMPACT_FRAME_DURATION = 0.016;
-const VALID_KNIFE_SKINS: readonly KnifeSkinId[] = ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe'];
+const VALID_KNIFE_SKINS: readonly KnifeSkinId[] = [
+  'butterfly',
+  'karambit',
+  'katana',
+  'phase',
+  'kunai',
+  'scythe',
+];
+
+/** V13.1 Smooth hyperbolic soft-cap preventing multiplicative damage/ROF inflation past `knee` toward `cap`. */
+export function compressMultiplier(raw: number, knee: number, cap: number): number {
+  if (raw <= knee) return raw;
+  const headroom = Math.max(0.05, cap - knee);
+  const excess = raw - knee;
+  return knee + headroom * (excess / (excess + headroom));
+}
 
 type KillSource = 'gun' | 'melee' | 'tediore' | 'grenade' | 'skill' | 'reaction' | 'dot' | 'coin' | 'parry';
 
@@ -299,6 +387,25 @@ function defaultMods(): PlayerMods {
     bodyDamageMult: 1,
     shieldLockedZero: false,
     chaosGlassCannon: false,
+    jhPierceDamageStep: 0,
+    jhHeadshotShieldHeal: 0,
+    jhTacticalFocusDmgMult: 1,
+    jhTacticalFocusCritMultAdd: 0,
+    jhJetCooldownMult: 1,
+    jhJetStateDmgMult: 1,
+    jhAirKillHealHp: 0,
+    jhAirKillHealShield: 0,
+    jhKineticShockwave: false,
+    jhKineticSpeedBonus: 0,
+    jhJetShrapnel: false,
+    jhC4CooldownMult: 1,
+    jhC4RadiusMult: 1,
+    jhC4DamageMult: 1,
+    jhC4Shockwave: false,
+    jhC4SnipeDetonate: false,
+    jhGamblerNerve: false,
+    jhDragonEvade: false,
+    jhParryMaster: false,
   };
 }
 
@@ -351,6 +458,7 @@ export class FpsGameEngine {
   public pointerLocked = false;
   public hunterId: HunterId = 'vex';
   public elapsed = 0;
+  private userSfxProfile: SfxProfileId = 'realistic';
 
   // Mayhem, Daily Seed & Meta Progression
   public mayhemLevel: MayhemLevel = 0;
@@ -393,25 +501,37 @@ export class FpsGameEngine {
   public isProne = false;
   private proneAlpha = 0;
   public dragonStepStreak = 0;
+  public jiahaoAutoDragonStep = true;
+  private autoDragonStepTimer = 0;
+  private autoDragonProneActive = false;
+  private autoDragonPhraseIdx = 0;
   private dragonStepDecayTimer = 0;
   private dragonLungeTimer = 0;
   private dragonDiveDipTimer = 0;
+  private jiahaoProneHoldTimer = 0;
   private dragonShoulderSign = 1;
   private lastDragonCancelKind: 'prone' | 'sprint' | null = null;
   private lastDragonCancelTime = -10;
   private prevKeyZHeld = false;
   private prevSprintHeld = false;
+  public jiahaoMissPenaltyMode: JiahaoMissPenaltyMode = 'escalating';
+  public jiahaoMissStreak = 0;
   public jiahaoFootC4Timer = 0;
-  private jiahaoFootC4BeepAccum = 0;
+  public jiahaoFootC4MaxTimer = 0.6;
+  public jiahaoFootC4Stage: JiahaoMissC4Stage | null = null;
   private inFootSelfC4Detonation = false;
   private jiahaoJetBoostTimer = 0;
-  private readonly jiahaoJetBoostDuration = 0.25;
+  private readonly jiahaoJetBoostDuration = 0.22;
   private jiahaoJetStallTimer = 0;
-  private readonly jiahaoJetStallDuration = 0.32;
+  private readonly jiahaoJetStallDuration = 0.24;
   private jiahaoJetLockTimer = 0;
-  private readonly jiahaoJetLockDuration = 0.22;
+  private readonly jiahaoJetLockDuration = 0.2;
   private jiahaoJetBufferedFireTimer = 0;
   private jiahaoJetStallHissPlayed = false;
+  private jiahaoJetArmedForLanding = false;
+  private jiahaoKineticBoostTimer = 0;
+  private readonly jiahaoKineticBoostDuration = 3.0;
+  private jiahaoAirPeakY = 0;
   private awmBoltDelayTimer = 0;
   private awmBoltTimer = 0;
   private awmBoltCurDuration = 0.94;
@@ -419,6 +539,12 @@ export class FpsGameEngine {
   private awmBoltSoundPlayed = false;
   private awmBoltShellEjected = false;
   private stickyC4BeepAccum = new Map<number, number>();
+  // V12.4 Hunter Jiahao Exclusive In-Run AWM Evolution & Combat Stacks
+  public jiahaoAwmTier = 1;
+  public jiahaoAwmXp = 0;
+  public jiahaoAwmOverclocks = 0;
+  public jiahaoPrecisionStacks = 0;
+  public jiahaoParryEmpoweredShots = 0;
   public dashCooldown = 0;
   public dashMaxCooldown = 1.1;
   public dashTimer = 0;
@@ -474,6 +600,15 @@ export class FpsGameEngine {
   private swapDuration = 0.24;
   private pendingSlot: number | null = null;
   public adsAlpha = 0;
+  public tacticalStanceAlpha = 0;
+  public tacticalStancePreferred = false;
+  public laserEnabled = true;
+  public awmScopeZoom: AwmScopeZoom = 3;
+  private awmScopeZoomAlpha = 0;
+  private laserHitPosBuf: Vec3 = [0, 0, 0];
+  private laserHitValid = false;
+  private laserHitDist = 45;
+  private laserHitEnemy = false;
   private fovDeg = BASE_FOV_DEG;
 
   // Inspect, Knife Draw Flourish, Melee Swing & Maliwan Element Switch Timers
@@ -482,8 +617,34 @@ export class FpsGameEngine {
   private inspectKind: 'none' | 'weapon' | KnifeSkinId = 'none';
   private inspectBanner: InspectBannerInfo | null = null;
   private inspectChainCount = 0;
+  // V13.1 Hunter Jiahao pure-cosmetic emotes ([2] 1P Direct Thumbs-Down / [4] 3P Orbitable Iced Tea Jump-Shot)
+  private jiahaoEmoteKind: JiahaoEmoteKind = 'none';
+  private jiahaoEmoteTimer = 0;
+  private jiahaoEmoteDuration = 1.45;
+  private jiahaoEmoteSfxMask = 0;
+  private jiahaoEmoteBottleReleased = false;
+  private jiahaoEmoteBodyYaw = 0;
+  private jiahaoEmoteBodyPitch = 0;
+  private jiahaoEmoteCamYawOffset = 2.52;
+  private jiahaoEmoteCamPitch = -0.14;
+  private jiahaoEmoteCamDist = 3.35;
+  private unlockedOrbitDragging = false;
+  private unlockedOrbitDragged = false;
+  private unlockedOrbitLastX = 0;
+  private unlockedOrbitLastY = 0;
   private knifeDrawTimer = 0;
   private knifeDrawDuration = 0.56;
+  private knifeDrawVariant: 0 | 1 = 0;
+  private knifeDrawSeq = 0;
+  /** 'snap' = 枪→刀快拔（刀不离手）；'toss' = 换皮/非枪切入的抛接展示 */
+  private knifeDrawStyle: 'snap' | 'toss' = 'toss';
+  /** 快拔「咬合」时刻（秒，自拔刀开始计）；越过时补一记镜头微冲击，音画同帧 */
+  private knifeDrawLockSec = 0;
+  private knifeDrawLockPunched = true;
+  /** 枪→刀切换时若 LMB 仍按住（刚开完枪），须先松开才允许长按连砍，避免自动出刀打断拔刀 */
+  private meleeHoldArmed = true;
+  /** 开镜状态下切刀：下一帧 FOV 直接落到腰射值（CS 式瞬间退镜），不再 0.3~0.5s 慢回 */
+  private fovSnapPending = false;
   // V11.5.1 CS/Valorant rapid 3-1 quick-switch gun-twitch & smooth 1-way gun pullout state
   private knifeHolsterGraceTimer = 0;
   private knifeHolsterGraceDuration = 0.065;
@@ -498,6 +659,9 @@ export class FpsGameEngine {
   private meleeSwingTimer = 0;
   private meleeSwingDuration = 0.32;
   private meleeSwingHeavy = false;
+  private meleeComboStep: 0 | 1 | 2 = 0;
+  private meleeNextComboStep: 0 | 1 | 2 = 0;
+  private meleeComboResetTimer = 0;
   private elementSwitchTimer = 0;
 
   // ViewModel spring physics (V12.1 Dual-Layer Snappy Recoil: Fast Kick + Sustained Climb)
@@ -522,6 +686,8 @@ export class FpsGameEngine {
   private keys = new Set<string>();
   private fireHeld = false;
   private adsHeld = false;
+  private tacticalStanceHeld = false;
+  private tacticalStanceToggled = false;
 
   // Wave, Style Rank, Contracts, Score & Upgrades
   public wave = 1;
@@ -607,6 +773,9 @@ export class FpsGameEngine {
   private bulletTimeUsedThisRun = false;
   private skyBossSpawned = false;
   private skyReinforceTimer = 0;
+  private skyLastSafePos: Vec3 = [0, 2.0, 44.0];
+  private skyLastSafeYaw = 0;
+  public skyVoidRespawns = 0;
   private trainActivatedCars = new Set<number>();
   private trainEngineDestroyed = false;
   private trainAlarmTimer = 0;
@@ -633,12 +802,66 @@ export class FpsGameEngine {
   // V11.2 Speedrun Checkpoint & Stage-Preserving Respawn state
   private speedrunCheckpointPos: Vec3 = [0, 2.0, 12.0];
   private speedrunCheckpointYaw = 0;
+
+  // V13 Kinetic Trio (Vault Kick + Pogo Stomp + Airborne Recoil Rocket-Jump)
+  public kickCooldown = 0;
+  public kickMaxCooldown = 1.1;
+  private kickAnimTimer = 0;
+  public pogoStreak = 0;
+  public recoilJumpEnabled = true;
+  private recoilJumpDampTimer = 0;
+
+  // V13 Action Trigger Chips (3 active slots + 10-slot chip satchel + anti-recursion guard)
+  public equippedChips: TriggerChipItem[] = [];
+  public chipInventory: TriggerChipItem[] = [];
+  private chipFlashToast: string | null = null;
+  private chipFlashToastTimer = 0;
+  private chipChainDepth = 0;
+  private chipOverchargeTimer = 0;
+  private pendingChipChoices = new Map<string, TriggerChipItem>();
+
+  // V13 World 5: Vertical Escape Tower (Rising Lava + 10s Adrenaline + Summit Tesseract)
+  public towerLavaY = TOWER_LAVA_START_Y;
+  public towerHighestFloor = 1;
+  private towerBossSpawned = false;
+  public towerAdrenalineEnabled = true;
+  private towerLavaHurtCd = 0;
+  private towerBestCache: SpeedrunBestRecord | null = loadTowerBestRecord();
+  private bossRetrySettlementLocked = false;
+  private introCard: BriefingCardSnapshot | null = null;
+
+  // V13 World 6A: Extraction Delve (5-Depth Risk/Reward + 24-Slot Stash + 1-Slot Secure Case)
+  public delveDepth = 1;
+  public delveRoomCleared = false;
+  public delveExtractActive = false;
+  public delveExtractTimer = 0;
+  private delveExtractSpawnTimer = 0;
+  public secureCaseItem: StashItemEntry | null = null;
+  public stashState: VaultStashState = loadVaultStash();
+  public selectedStashLoadoutUids: string[] = [];
+
+  // V13 World 6B: Horde Bonk 3D (5-Min Survivor + Magnetic XP Gems + 4 Orbital Sub-Weapons)
+  public hordeTimeLeft = HORDE_DURATION_SEC;
+  public hordeLevel = 1;
+  public hordeXp = 0;
+  public hordeXpNext = getHordeXpForLevel(1);
+  private hordeSpawnTimer = 0;
+  public hordeOrbitalRanks: HordeOrbitalRanks = defaultHordeOrbitalRanks();
+  public xpGems: XpGem3D[] = [];
+  public orbitalBlades: OrbitalBlade3D[] = [];
+  public autoDrones: AutoDrone3D[] = [];
+  private hordeOrbitAngle = 0;
+  private hordeBladeHitCds = new Map<number, number>();
+  private hordeOrbitalStrikeTimer = 0;
+  private hordeBoss3MinSpawned = false;
+  private hordeBossFinalSpawned = false;
+  private hordeBestKills = loadHordeBestKills();
   public speedrunCheckpointIndex = 0;
   public speedrunCheckpointsTotal = 0;
   public speedrunRespawns = 0;
   private speedrunStageStartRushSec = 0;
-  // V11.3 Grand Campaign 11-Stage Seamless Marathon state
-  public campaignEnabled = false;
+  // V11.3 Grand Campaign 11-Stage Seamless Marathon state (default start-page mode)
+  public campaignEnabled = true;
   public campaignActive = false;
   public campaignStageIndex = 0;
   public campaignElapsedSec = 0;
@@ -664,6 +887,9 @@ export class FpsGameEngine {
     headshots: number;
     legendariesFound: number;
     maxStyleRankRun: StyleRankId;
+    jiahaoAwmTier: number;
+    jiahaoAwmXp: number;
+    jiahaoAwmOverclocks: number;
   } | null = null;
   private campaignPendingAdvance: {
     delay: number;
@@ -714,6 +940,7 @@ export class FpsGameEngine {
   };
   private nearbyTerminal: NearbyTerminalPrompt | null = null;
   private comicCallout: ComicCallout | null = null;
+  private killBroadcastEnabled = true;
   public activeBarrier: ActiveBarrier3D | null = null;
   public swordWaves: SwordWave3D[] = [];
   public energyOrbs: EnergyOrb3D[] = [];
@@ -721,6 +948,7 @@ export class FpsGameEngine {
   public bossLaser: BossLaserBeam3D | null = null;
   public mines: DashMine3D[] = [];
   public thrownWeapons: ThrownWeapon3D[] = [];
+  public thrownIcedTeaBottles: ThrownIcedTeaBottle3D[] = [];
   public loots: GroundLoot3D[] = [];
   public enemyProjectiles: EnemyProjectile3D[] = [];
   public tracers: Tracer3D[] = [];
@@ -790,6 +1018,7 @@ export class FpsGameEngine {
   constructor(onHud: (snap: HudSnapshot) => void) {
     this.onHud = onHud;
     this.controlPrefs = loadControlPrefs();
+    this.laserEnabled = this.controlPrefs.laserDefaultOn;
     this.meta = loadMetaProgression();
     if (typeof window !== 'undefined') {
       try {
@@ -798,6 +1027,9 @@ export class FpsGameEngine {
         const savedSkin = window.localStorage.getItem(KNIFE_SKIN_KEY) as KnifeSkinId | null;
         if (savedSkin && VALID_KNIFE_SKINS.includes(savedSkin)) {
           this.knifeSkin = savedSkin;
+        } else if (savedSkin) {
+          this.knifeSkin = 'butterfly';
+          window.localStorage.setItem(KNIFE_SKIN_KEY, 'butterfly');
         }
         const rawVol = window.localStorage.getItem(VOLUME_KEY);
         if (rawVol !== null && rawVol.trim() !== '') {
@@ -866,6 +1098,7 @@ export class FpsGameEngine {
       this.metaSnapCache = {
         ...this.meta,
         ranks: { ...this.meta.ranks },
+        jiahaoRanks: { ...this.meta.jiahaoRanks },
         discoveredLegendaries: [...this.meta.discoveredLegendaries],
         achievements: [...this.meta.achievements],
       };
@@ -918,10 +1151,13 @@ export class FpsGameEngine {
 
   private clearJiahaoDragonStepStance(): void {
     this.isProne = false;
+    this.autoDragonProneActive = false;
+    this.autoDragonStepTimer = 0;
     this.dragonStepStreak = 0;
     this.dragonStepDecayTimer = 0;
     this.dragonLungeTimer = 0;
     this.dragonDiveDipTimer = 0;
+    this.jiahaoProneHoldTimer = 0;
     this.dragonShoulderSign = 1;
     this.lastDragonCancelKind = null;
     this.lastDragonCancelTime = -10;
@@ -935,9 +1171,13 @@ export class FpsGameEngine {
     this.jiahaoJetLockTimer = 0;
     this.jiahaoJetBufferedFireTimer = 0;
     this.jiahaoJetStallHissPlayed = false;
+    this.jiahaoJetArmedForLanding = false;
   }
 
   private stepJiahaoJetTimers(dt: number): void {
+    if (this.jiahaoKineticBoostTimer > 0) {
+      this.jiahaoKineticBoostTimer = Math.max(0, this.jiahaoKineticBoostTimer - dt);
+    }
     if (this.jiahaoJetLockTimer > 0) {
       this.jiahaoJetLockTimer = Math.max(0, this.jiahaoJetLockTimer - dt);
     }
@@ -951,6 +1191,8 @@ export class FpsGameEngine {
         if (!this.grounded && this.hunterId === 'jiahao' && !this.ffylActive) {
           const overshoot = Math.max(0, dt - prevBoost);
           this.jiahaoJetStallTimer = Math.max(0, this.jiahaoJetStallDuration - overshoot);
+          // V12.2.5 Weilong Fluid Air-Brake (aligned to BV1EusE6jEqC ~0.60s rhythm): continuous aero drag, zero 1-frame velocity cliff or camera jolt!
+          this.slideSpeedLines = Math.min(this.slideSpeedLines, 0.45);
           if (!this.jiahaoJetStallHissPlayed) {
             this.jiahaoJetStallHissPlayed = true;
             this.sound.playJetStallBrake();
@@ -967,19 +1209,36 @@ export class FpsGameEngine {
   private resetJiahaoState(): void {
     this.clearJiahaoDragonStepStance();
     this.proneAlpha = 0;
+    this.jiahaoMissStreak = 0;
     this.jiahaoFootC4Timer = 0;
-    this.jiahaoFootC4BeepAccum = 0;
+    this.jiahaoFootC4MaxTimer = 0.6;
+    this.jiahaoFootC4Stage = null;
     this.inFootSelfC4Detonation = false;
     this.clearJiahaoJetFlightState();
+    this.jiahaoKineticBoostTimer = 0;
+    this.jiahaoAirPeakY = this.playerY;
     this.awmBoltDelayTimer = 0;
     this.awmBoltTimer = 0;
     this.awmBoltCurDuration = this.awmBoltDuration;
     this.awmBoltSoundPlayed = false;
     this.awmBoltShellEjected = false;
     this.stickyC4BeepAccum.clear();
+    this.jiahaoPrecisionStacks = 0;
+    this.jiahaoParryEmpoweredShots = 0;
+    this.jiahaoEmoteKind = 'none';
+    this.jiahaoEmoteTimer = 0;
+    this.jiahaoEmoteSfxMask = 0;
+    this.jiahaoEmoteBottleReleased = false;
+    this.jiahaoEmoteCamYawOffset = 2.52;
+    this.jiahaoEmoteCamPitch = -0.14;
+    this.jiahaoEmoteCamDist = 3.35;
+    this.unlockedOrbitDragging = false;
+    this.unlockedOrbitDragged = false;
+    this.thrownIcedTeaBottles = [];
   }
 
   private setJiahaoCallout(text: string, duration = 2.6): void {
+    if (!this.killBroadcastEnabled && !text.startsWith('⚠')) return;
     const def = this.getHunterDef();
     this.comicCallout = {
       hunterId: this.hunterId,
@@ -992,9 +1251,25 @@ export class FpsGameEngine {
     this.emitHud();
   }
 
+  private getJiahaoMetaRank(field: JiahaoMetaRankField): number {
+    if (this.hunterId !== 'jiahao') return 0;
+    return this.meta.jiahaoRanks?.[field] ?? 0;
+  }
+
+  private getEffectiveJiahaoKineticDuration(): number {
+    return (
+      this.jiahaoKineticBoostDuration +
+      this.getJiahaoMetaRank('jetDrive') * 0.3 +
+      (this.jiahaoAwmTier >= 2 ? 0.8 : 0)
+    );
+  }
+
   private getEffectiveActionSkillCooldown(): number {
     const def = this.getHunterDef();
-    if (def.actionSkillId === 'jiahao-jet') return def.actionSkillCooldown;
+    if (def.actionSkillId === 'jiahao-jet') {
+      const jetDriveMult = Math.max(0.55, 1 - this.getJiahaoMetaRank('jetDrive') * 0.05);
+      return Math.max(2.2, Number((def.actionSkillCooldown * jetDriveMult * this.mods.jhJetCooldownMult).toFixed(2)));
+    }
     const metaSkillBonus = 1 + this.meta.ranks.skill * 0.06;
     return Math.max(4, (def.actionSkillCooldown * this.mods.novaCooldownMult) / metaSkillBonus);
   }
@@ -1046,7 +1321,9 @@ export class FpsGameEngine {
   }
 
   private getEffectiveGrenadeCooldown(): number {
-    if (this.hunterId === 'jiahao') return 8.0;
+    if (this.hunterId === 'jiahao') {
+      return Math.max(2.5, Number((8.0 * this.mods.jhC4CooldownMult).toFixed(2)));
+    }
     const baseCd = GRENADE_MOD_MAP[this.grenadeMod].cooldown;
     const mayhemMult = this.getMayhemDef().grenadeCdMult;
     const metaSkillBonus = 1 + this.meta.ranks.skill * 0.06;
@@ -1055,6 +1332,9 @@ export class FpsGameEngine {
 
   private resetTitlePreview(): void {
     this.phase = 'title';
+    this.jiahaoAwmTier = 1;
+    this.jiahaoAwmXp = 0;
+    this.jiahaoAwmOverclocks = 0;
     this.resetJiahaoState();
     setActiveArena(this.arenaId);
     this.spawnCrates();
@@ -1117,6 +1397,10 @@ export class FpsGameEngine {
     this.sfxOnomatopoeiaCooldown = 0;
     this.camPunchPitch = 0;
     this.camPunchPitchVel = 0;
+    this.xpGems = [];
+    this.orbitalBlades = [];
+    this.autoDrones = [];
+    this.towerLavaY = TOWER_LAVA_START_Y;
     this.camPunchRoll = 0;
     this.camPunchRollVel = 0;
     this.fovKick = 0;
@@ -1170,6 +1454,9 @@ export class FpsGameEngine {
     this.runElapsedSec = 0;
     this.skyBossSpawned = false;
     this.skyReinforceTimer = 0;
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
+    this.skyVoidRespawns = 0;
     this.trainActivatedCars.clear();
     this.trainEngineDestroyed = false;
     this.trainEscapeActive = false;
@@ -1285,6 +1572,15 @@ export class FpsGameEngine {
     this.gameMode = mode;
     if (mode === 'sky-islands') {
       this.startArenaId = 'sky-islands';
+    } else if (mode === 'vertical-tower') {
+      this.startArenaId = 'vertical-tower';
+      this.towerBestCache = loadTowerBestRecord();
+    } else if (mode === 'extraction-delve') {
+      this.startArenaId = 'extraction-delve';
+      this.stashState = loadVaultStash();
+    } else if (mode === 'horde-bonk') {
+      this.startArenaId = 'horde-bonk';
+      this.hordeBestKills = loadHordeBestKills();
     } else if (mode === 'train-heist') {
       this.startArenaId = this.trainRouteId;
     } else if (mode === 'speedrun') {
@@ -1387,6 +1683,424 @@ export class FpsGameEngine {
     return true;
   }
 
+  public canRetryActiveBoss(): boolean {
+    if (this.phase === 'title' || this.phase === 'victory') return false;
+    if (this.gameMode === 'vertical-tower' && (this.towerBossSpawned || this.towerHighestFloor >= TOWER_FLOORS.length)) {
+      return true;
+    }
+    if (this.gameMode === 'sky-islands' && this.skyBossSpawned) {
+      return true;
+    }
+    if (this.gameMode === 'arena' && this.wave > 0 && this.wave % 5 === 0) {
+      return true;
+    }
+    if (this.gameMode === 'train-heist' && this.trainBossSpawned) {
+      return true;
+    }
+    if (this.gameMode === 'extraction-delve' && this.delveDepth >= DELVE_MAX_DEPTH && !this.delveRoomCleared) {
+      return true;
+    }
+    if (
+      this.gameMode === 'horde-bonk' &&
+      (this.hordeBossFinalSpawned || this.enemies.some((e) => !e.dead && (e.kind === 'archon' || e.kind === 'tesseract')))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * V13.2 Universal Direct Boss Rematch across ALL 6 Boss Modes:
+   * Vertical Escape Tower, Sky Islands, Arena (W5/W10/...), Train Heist (Car 5), Extraction Delve (Depth 5), & Horde Bonk (3m/5m).
+   * Preserves all earned weapons (refilled), backpack, trigger chips, upgrades, orbital ranks, mods & Jiahao AWM evolution.
+   */
+  public retryActiveBoss(): boolean {
+    if (!this.canRetryActiveBoss()) return false;
+    const arena = this.getArena();
+    const hordeHadFinalBoss = this.hordeBossFinalSpawned;
+
+    // Clear all transient combat entities, hazards & feedback without wiping earned build/weapons/chips!
+    this.enemies = [];
+    this.spawnQueue = [];
+    this.loots = [];
+    this.inspectedLootCache = null;
+    this.protectedRewardLootIds.clear();
+    this.vampiricProjectileOwner.clear();
+    this.mines = [];
+    this.thrownWeapons = [];
+    this.grappleBeam = null;
+    this.activeGrenades = [];
+    this.singularities = [];
+    this.singularityPulledIds.clear();
+    this.homingMissiles = [];
+    this.meteorStrikes = [];
+    this.activeBarrier = null;
+    this.swordWaves = [];
+    this.energyOrbs = [];
+    this.bossCrystals = [];
+    this.bossLaser = null;
+    this.bossCrystalsBrokenThisBoss = false;
+    this.bossInvulnTextCooldown = 0;
+    this.enemyProjectiles = [];
+    this.tracers = [];
+    this.rings = [];
+    this.particles = [];
+    this.floatingTexts = [];
+    this.targetDamageAccumMap.clear();
+    this.damageIndicators = [];
+    this.vaultCoins = [];
+    this.parriedProjectiles = [];
+    this.hazardPools = [];
+    this.microMissiles = [];
+    this.vaultPortal = null;
+    this.awaitingPortalWarp = false;
+    this.portalAutoEnterDelay = 0;
+    this.comicCallout = null;
+    this.archonSecondSalvoTimer = 0;
+    this.waveClearDelay = 0;
+    this.victorySummary = null;
+    this.lastRunRank = null;
+    this.anarchyStacks = 0;
+
+    // Refill magazines & reset combat cooldowns while preserving full build/chips/upgrades/Jiahao AWM tier
+    for (const w of this.weapons) {
+      w.ammo = w.magSize;
+    }
+    if (this.activeSlot !== KNIFE_SLOT && (this.activeSlot < 0 || this.activeSlot >= this.weapons.length)) {
+      this.activeSlot = 0;
+    }
+    this.hp = this.maxHp;
+    this.shield = this.mods.shieldLockedZero ? 0 : this.maxShield;
+    this.shieldRegenDelay = 0;
+    this.invulnTimer = 1.6;
+    this.ffylActive = false;
+    this.ffylTimeLeft = 0;
+    this.waveFfylCount = 0;
+    this.secondWindBuffTimer = 0;
+    this.daedalusBuffTimer = 0;
+    this.grappleAirKillWindow = 0;
+    this.grappleCooldown = 0;
+    this.dashCooldown = 0;
+    this.dashTimer = 0;
+    this.grenadeCooldown = 0;
+    this.novaCooldown = 0;
+    this.kickCooldown = 0;
+    this.kickAnimTimer = 0;
+    this.pogoStreak = 0;
+    this.actionSkillActive = false;
+    this.actionSkillRemaining = 0;
+    this.timeWarpAlpha = 0;
+    this.riftStormAlpha = 0;
+    this.ampCrosshairActive = false;
+    this.slashArcFlash = 0;
+    this.meleeCooldown = 0;
+    this.meleeSwingTimer = 0;
+    this.meleeComboStep = 0;
+    this.meleeNextComboStep = 0;
+    this.meleeComboResetTimer = 0;
+    this.coinCharges = this.coinMaxCharges;
+    this.coinRechargeTimer = 0;
+    this.reloading = false;
+    this.reloadTimer = 0;
+    this.activeReload = defaultActiveReload();
+    this.swapTimer = 0;
+    this.pendingSlot = null;
+    this.ripperHeat = 0;
+    this.orderCharge = 0;
+    this.cancelInspect();
+    this.resetJiahaoState();
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.playerVz = 0;
+    this.eyeHeight = PLAYER_EYE_STAND;
+    this.grounded = true;
+    this.doubleJumpAvailable = true;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.isSprinting = false;
+    this.isSliding = false;
+    this.isCrouching = false;
+    this.slideElapsed = 0;
+    this.sprintToggleActive = false;
+    this.crouchToggleActive = false;
+    this.prevCrouchHeld = false;
+    this.crouchBufferTimer = 0;
+    this.sprintAlpha = 0;
+    this.crouchAlpha = 0;
+    this.slideJumpBoostTimer = 0;
+    this.bhopGraceTimer = 0;
+    this.camStepOffsetY = 0;
+    this.playerCryoSlowTimer = 0;
+    this.keys.clear();
+    this.fireHeld = false;
+    this.adsHeld = false;
+    this.clearTriggerFlow();
+    this.clearTouchInputs();
+    this.clearCameraFeedback();
+
+    this.phase = 'playing';
+    this.spawnCrates();
+    this.spawnJumpPads();
+    this.spawnGrappleAnchors();
+
+    if (this.gameMode === 'vertical-tower') {
+      this.playerX = 0;
+      this.playerY = 102.2;
+      this.playerZ = 10.0;
+      this.yaw = 0;
+      this.pitch = 0;
+      this.towerHighestFloor = TOWER_FLOORS.length;
+      this.towerBossSpawned = true;
+      this.towerLavaY = TOWER_LAVA_LOCK_Y;
+      this.towerLavaHurtCd = 0;
+      if (this.towerAdrenalineEnabled) {
+        this.adrenalineTimer = TOWER_ADRENALINE_MAX_SEC;
+      }
+      this.spawnEnemy('tesseract', [...arena.bossSpawn]);
+      this.showBanner('🧊 塔顶重战！构筑与芯片已保留 · 直接再战魔方矩阵 Boss！', '#FF4D8D', 2.4);
+    } else if (this.gameMode === 'sky-islands') {
+      for (const n of this.objectiveNodes) {
+        if (n.kind === 'sky-core') {
+          n.completed = true;
+          n.hp = 0;
+        }
+      }
+      this.skyBossSpawned = true;
+      this.skyReinforceTimer = 999;
+      this.playerX = 0;
+      this.playerY = 3.6;
+      this.playerZ = 11.5;
+      this.yaw = 0;
+      this.pitch = 0.14;
+      this.skyLastSafePos = [0, 3.6, 11.5];
+      this.skyLastSafeYaw = 0;
+      const boss = this.spawnEnemy('archon', [0, 8.8, 0]);
+      const tierBossBoost = 1 + (this.worldTier - 1) * 0.35;
+      boss.maxShield = Math.round(boss.maxShield * 1.25 * tierBossBoost);
+      boss.shield = boss.maxShield;
+      boss.maxArmor = Math.round(boss.maxArmor * 1.25 * tierBossBoost);
+      boss.armor = boss.maxArmor;
+      boss.maxFlesh = Math.round(boss.maxFlesh * 1.25 * tierBossBoost);
+      boss.flesh = boss.maxFlesh;
+      this.spawnEnemy('drone', [-10, 10.5, 6], 'aegis');
+      this.spawnEnemy('drone', [10, 10.5, -6], 'berserk');
+      this.spawnRing(0, 5.0, 0, [1.0, 0.24, 0.22], 18);
+      this.showBanner(`🔥 空岛重战！构筑已保留 · 直接再战天穹巨像 T${this.worldTier}！`, '#FF3B30', 2.4);
+    } else if (this.gameMode === 'arena') {
+      this.playerX = arena.playerSpawn[0];
+      this.playerY = arena.playerSpawn[1];
+      this.playerZ = arena.playerSpawn[2];
+      this.yaw = 0;
+      this.pitch = 0;
+      this.startWave(this.wave);
+      // Spawn the Boss immediately on frame 1 of the rematch instead of waiting for spawnQueue delay
+      const bIdx = this.spawnQueue.indexOf(arena.bossKind);
+      if (bIdx >= 0) this.spawnQueue.splice(bIdx, 1);
+      this.spawnEnemy(arena.bossKind);
+      this.showBanner(
+        `⚔ W${this.wave} 重战！构筑已保留 · 直接再战${arena.bossKind === 'archon' ? '猩红执政官' : '时间守护者'}！`,
+        arena.bossKind === 'archon' ? '#FF3B30' : '#FFB900',
+        2.4
+      );
+    } else if (this.gameMode === 'train-heist') {
+      const c5Deck = arena.boxes.find((b) => b.walkableTop && b.id.endsWith('-c5-deck'));
+      this.playerX = 0;
+      this.playerY = (c5Deck?.maxY ?? 1.0) + 0.15;
+      this.playerZ = (c5Deck?.maxZ ?? -80.0) - 3.0;
+      this.yaw = 0;
+      this.pitch = this.arenaId === 'train-orbital' ? 0.14 : 0;
+      this.trainVaultUnlocked = true;
+      this.trainBossSpawned = true;
+      this.trainEngineDestroyed = false;
+      this.trainEscapeActive = false;
+      this.trainEscapeTimer = 0;
+      for (const n of this.objectiveNodes) {
+        if (n.kind === 'train-engine') {
+          n.active = true;
+          n.locked = false;
+          n.completed = false;
+          n.hp = n.maxHp;
+        }
+      }
+      this.trainActivatedCars.delete(5);
+      this.spawnTrainCarSquad(5);
+      this.showBanner(`🚂 5 车重战！构筑已保留 · 直接再战车头 Boss T${this.worldTier}！`, '#FFB900', 2.4);
+    } else if (this.gameMode === 'extraction-delve') {
+      this.initExtractionDelveDepth(DELVE_MAX_DEPTH);
+      this.showBanner('🔐 深潜第 5 层重战！构筑与芯片已保留 · 直接再战魔方矩阵 Boss！', '#FF4D6D', 2.4);
+    } else if (this.gameMode === 'horde-bonk') {
+      this.playerX = 0;
+      this.playerY = 0.6;
+      this.playerZ = 12.0;
+      this.yaw = 0;
+      this.pitch = 0;
+      this.xpGems = [];
+      this.hordeSpawnTimer = 2.0;
+      if (hordeHadFinalBoss) {
+        this.hordeTimeLeft = 0;
+        this.hordeBossFinalSpawned = true;
+        this.spawnEnemy('tesseract', [...arena.bossSpawn]);
+        this.showBanner('🧊 割草终战重开！轨道副武器全保留 · 直接再战魔方矩阵！', '#D875FF', 2.4);
+      } else {
+        this.hordeTimeLeft = Math.min(this.hordeTimeLeft, HORDE_DURATION_SEC - 180);
+        this.hordeBoss3MinSpawned = true;
+        this.spawnEnemy('archon', [...arena.bossSpawn]);
+        this.showBanner('🔥 割草节点重开！轨道副武器全保留 · 直接再战猩红执政官！', '#FF3B30', 2.4);
+      }
+    }
+
+    this.syncActiveMusicTrack(true);
+    this.sound.playPortalWarp();
+    this.spawnRing(this.playerX, this.playerY + 0.4, this.playerZ, [0.0, 0.9, 1.0], 6.0);
+    this.requestPointerLock();
+    this.emitHud(true);
+    return true;
+  }
+
+  private triggerStageIntroBriefing(): void {
+    // Never overwrite a freshly triggered Boss intro card from the same frame (e.g. Delve Depth 5)
+    if (this.introCard && this.introCard.kind === 'boss' && this.introCard.timeLeft > this.introCard.duration - 0.2) {
+      return;
+    }
+    const arena = this.getArena();
+    const campStage = this.campaignActive ? CAMPAIGN_STAGES[this.campaignStageIndex] : null;
+    const kicker = campStage
+      ? `战役 ${campStage.index}/${CAMPAIGN_STAGES.length} · 关卡简报`
+      : 'STAGE BRIEFING // 关卡简报';
+    let title = arena.name;
+    let summary = arena.subtitle;
+    let tips = '善用滑铲跳、飞索与爆头压制敌群。';
+    let accentHex = '#00E5FF';
+
+    if (this.gameMode === 'arena') {
+      if (this.arenaId === 'citadel') {
+        title = '第二幕 · 轨道红堡';
+        summary = '360° 环形二层要塞配周期低重力脉冲，高台狙击手与裂隙术士交错施压。';
+        tips = '抢占环形高地清波发育，第 10 波迎战猩红执政官。';
+        accentHex = '#FF4D6D';
+      } else {
+        title = '第一幕 · 凯罗斯秘藏广场';
+        summary = '经典四方对称竞技场，东西双高台、跳板与中枢高台提供立体拉扯空间。';
+        tips = '连杀叠高风格评级拿强力构筑，第 5 波决战时间守护者。';
+        accentHex = '#00E5FF';
+      }
+    } else if (this.gameMode === 'sky-islands') {
+      title = `浮空群岛 · 天穹游猎 T${this.worldTier}`;
+      summary = '9 座悬空浮岛围合中央圣坛，岛间藏有秘藏祭坛、宝藏怪与 5 枚据点核心。';
+      tips = '用 [V] 飞索与跳板飞跃浮岛击破 5 核召唤天穹巨像（Boss 战阵亡可直接重战）。';
+      accentHex = '#00D2FF';
+    } else if (this.gameMode === 'train-heist') {
+      if (this.arenaId === 'train-orbital') {
+        title = `轨道磁浮特快 · 线路 T${this.worldTier}`;
+        summary = '高空磁浮装甲列车共 5 节车厢，4 车设双裂隙尖塔防线并由轨道执政官坐镇车头。';
+        tips = '逐节突破激光闸门、击毁车头引擎后 35 秒内全速撤离。';
+        accentHex = '#B66CFF';
+      } else if (this.arenaId === 'train-foundry') {
+        title = `熔炉重工专列 · 线路 T${this.worldTier}`;
+        summary = '重装甲双核心工业货列，狭窄车厢火力密集且车头布防重型典狱长。';
+        tips = '巧用掩体与飞踢破阵，摧毁双引擎并完成 35 秒逃生冲刺。';
+        accentHex = '#FF6A2A';
+      } else {
+        title = `荒漠劫案特快 · 线路 T${this.worldTier}`;
+        summary = '高速疾驰的 5 节凯罗斯武装专列，3 车藏有强化保险库、5 车锁定机车引擎。';
+        tips = '激活 3 车信标拿强化后冲向车头击溃典狱长，毁引擎后 35 秒逃离。';
+        accentHex = '#FFB900';
+      }
+    } else if (this.gameMode === 'vertical-tower') {
+      title = '垂直逃生塔 · 深渊熔炉竖井';
+      summary = '102m 顺时针螺旋攀升竖井，脚下熔岩持续上涨，击杀敌人或登层续满 10s 多巴胺。';
+      tips = '顺着青色跳板箭头一路盘旋冲顶，102m 决战魔方矩阵（Boss 战阵亡可直接重战）。';
+      accentHex = '#FF6A2A';
+    } else if (this.gameMode === 'extraction-delve') {
+      const dCfg = getDelveDepthConfig(this.delveDepth);
+      title = dCfg.title;
+      summary = `5 层高危搜打撤金库（第 ${dCfg.depth}/${DELVE_MAX_DEPTH} 层），层数越深红字与芯片爆率越高。`;
+      tips = dCfg.hasBoss
+        ? '终层坐镇魔方矩阵 Boss！清场后前往西侧绿舱 15s 安全撤离带走全套神装。'
+        : '清场后二选一：西侧【绿舱】15s 安全撤离入保险库，或东侧【红门】深潜搏双倍爆率。';
+      accentHex = dCfg.hasBoss ? '#FF4D6D' : '#35F2A1';
+    } else if (this.gameMode === 'horde-bonk') {
+      title = '3D 割草潮汐 · 5 分钟核弹狂潮';
+      summary = '开阔滑铲竞技碗内潮水敌群不断涌来，击杀掉落磁吸经验晶块极速升级。';
+      tips = '优先拉满 4 大自动轨道副武器，第 3 分钟迎击执政官、第 5 分钟收割魔方矩阵。';
+      accentHex = '#D875FF';
+    } else if (this.gameMode === 'speedrun') {
+      const courseMeta = SPEEDRUN_COURSE_MAP[this.speedrunCourseId];
+      const targetsCount = arena.speedrunTargets?.length ?? 0;
+      title = this.speedrunRushActive
+        ? `连闯 RUSH ${this.speedrunRushStageIndex + 1}/${SPEEDRUN_COURSES.length} · ${courseMeta.name}`
+        : `速通挑战 · ${courseMeta.name}`;
+      summary = `全速肃清赛道内 ${targetsCount} 名目标后冲穿金色终点门（ACE 标线 ${arena.speedrunPar?.aceSec ?? 18}s）。`;
+      tips = '善用跳板、滑铲跳、钩索与 [G] 弃枪爆发衔接捷径，全程不掉速。';
+      accentHex = courseMeta.accentHex;
+    }
+
+    const duration = 4.6;
+    this.introCard = {
+      kind: 'stage',
+      kicker,
+      title,
+      summary,
+      tips,
+      accentHex,
+      timeLeft: duration,
+      duration,
+    };
+  }
+
+  private triggerBossIntroBriefing(kind: 'boss' | 'archon' | 'tesseract'): void {
+    const duration = 5.4;
+    if (kind === 'tesseract') {
+      const locTag =
+        this.gameMode === 'vertical-tower'
+          ? '塔顶 102m 终极领主'
+          : this.gameMode === 'extraction-delve'
+            ? '深潜终层金库守卫'
+            : this.gameMode === 'horde-bonk'
+              ? '5 分钟收割终极领主'
+              : '模块化立体领主';
+      this.introCard = {
+        kind: 'boss',
+        kicker: `BOSS WARNING // ${locTag}`,
+        title: '魔方矩阵 // MATRIX TESSERACT',
+        summary: '由 8 块可破坏外甲方块环绕供能的立体核心，涵盖青色护盾块、紫色炮塔块与橙色雷击块。',
+        tips: '打法：先打爆青色护盾块解除 75% 核心减伤，8/8 全碎后裸核暴走承受 2.5× 巨额伤害！',
+        accentHex: '#B388FF',
+        timeLeft: duration,
+        duration,
+      };
+    } else if (kind === 'archon') {
+      const locTag =
+        this.gameMode === 'sky-islands'
+          ? `空岛天穹巨像 T${this.worldTier}`
+          : this.gameMode === 'train-heist'
+            ? '列车车头空中统领'
+            : '高空悬浮统领';
+      this.introCard = {
+        kind: 'boss',
+        kicker: `BOSS WARNING // ${locTag}`,
+        title: '猩红执政官 // CRIMSON ARCHON',
+        summary: '高速悬浮机动领主，擅长齐射追踪飞弹、定点猩红陨石轰炸与二阶段无敌水晶护盾。',
+        tips: '打法：优先点射空中拦截飞弹并移出红色落点圈，护盾无敌时击碎高空悬浮水晶破防！',
+        accentHex: '#FF3B30',
+        timeLeft: duration,
+        duration,
+      };
+    } else {
+      const locTag = this.gameMode === 'train-heist' ? '列车 5 车重装典狱长' : '凯罗斯重甲主宰';
+      this.introCard = {
+        kind: 'boss',
+        kicker: `BOSS WARNING // ${locTag}`,
+        title: '时间守护者 // TIMEKEEPER',
+        summary: '重装三层血条统帅，可释放五向扇面能量弹幕、12 球环状新星与扫射激光束。',
+        tips: '打法：电破蓝盾 / 酸融黄甲 / 火烧红血并瞄准王冠爆头，二阶段无敌时打爆高空水晶！',
+        accentHex: '#FFB900',
+        timeLeft: duration,
+        duration,
+      };
+    }
+  }
+
   private captureCampaignStageSnapshot(): void {
     this.campaignStageEntrySnapshot = {
       weapons: this.weapons.map((w) => ({ ...w })),
@@ -1406,6 +2120,9 @@ export class FpsGameEngine {
       headshots: this.headshots,
       legendariesFound: this.legendariesFound,
       maxStyleRankRun: this.maxStyleRankRun,
+      jiahaoAwmTier: this.jiahaoAwmTier,
+      jiahaoAwmXp: this.jiahaoAwmXp,
+      jiahaoAwmOverclocks: this.jiahaoAwmOverclocks,
     };
   }
 
@@ -1425,6 +2142,11 @@ export class FpsGameEngine {
     this.headshots = snap.headshots;
     this.legendariesFound = snap.legendariesFound;
     this.maxStyleRankRun = snap.maxStyleRankRun;
+    this.jiahaoAwmTier = snap.jiahaoAwmTier;
+    this.jiahaoAwmXp = snap.jiahaoAwmXp;
+    this.jiahaoAwmOverclocks = snap.jiahaoAwmOverclocks;
+    this.jiahaoPrecisionStacks = 0;
+    this.jiahaoParryEmpoweredShots = 0;
     this.combo = 0;
     this.comboTimer = 0;
     this.styleScore = 0;
@@ -1471,6 +2193,8 @@ export class FpsGameEngine {
     this.playerX = arena.playerSpawn[0];
     this.playerY = arena.playerSpawn[1];
     this.playerZ = arena.playerSpawn[2];
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
     this.playerVx = 0;
     this.playerVy = 0;
     this.playerVz = 0;
@@ -1518,6 +2242,10 @@ export class FpsGameEngine {
     this.bossCrystals = [];
     this.bossLaser = null;
     this.bossCrystalsBrokenThisBoss = false;
+    if (!isRetry) {
+      this.bossRetrySettlementLocked = false;
+    }
+    this.introCard = null;
     this.enemyProjectiles = [];
     this.tracers = [];
     this.rings = [];
@@ -1542,6 +2270,9 @@ export class FpsGameEngine {
     this.trainLasers = [];
     this.skyBossSpawned = false;
     this.skyReinforceTimer = 0;
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
+    this.skyVoidRespawns = 0;
     this.trainActivatedCars.clear();
     this.trainEngineDestroyed = false;
     this.trainEscapeActive = false;
@@ -1610,6 +2341,13 @@ export class FpsGameEngine {
     this.meleeCooldown = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingHeavy = false;
+    this.meleeComboStep = 0;
+    this.meleeNextComboStep = 0;
+    this.meleeComboResetTimer = 0;
+    this.knifeDrawVariant = 0;
+    this.knifeDrawStyle = 'toss';
+    this.knifeDrawLockPunched = true;
+    this.meleeHoldArmed = true;
     this.elementSwitchTimer = 0;
     this.resetJiahaoState();
     this.coinCharges = this.coinMaxCharges;
@@ -1661,6 +2399,7 @@ export class FpsGameEngine {
       }
     }
     this.syncActiveMusicTrack(true);
+    this.triggerStageIntroBriefing();
 
     this.sound.playPortalWarp();
     this.spawnRing(this.playerX, this.playerY + 0.4, this.playerZ, [1.0, 0.78, 0.1], 6.5);
@@ -1794,6 +2533,8 @@ export class FpsGameEngine {
       this.keys.clear();
       this.fireHeld = false;
       this.adsHeld = false;
+      this.tacticalStanceHeld = false;
+      this.tacticalStanceToggled = false;
       this.clearTriggerFlow();
       this.ffylActive = false;
       this.ffylTimeLeft = 0;
@@ -1919,6 +2660,173 @@ export class FpsGameEngine {
     return true;
   }
 
+  /** Checks whether (x, y, z) stands safely inside a walkable sky-island platform/dais away from razor edges & solid pillars */
+  private isSafeSkyIslandStandPoint(
+    x: number,
+    y: number,
+    z: number,
+    arena: ArenaConfig,
+    margin = 1.15
+  ): boolean {
+    let onWalkable = false;
+    for (const box of arena.boxes) {
+      if (!box.walkableTop || (box.kind !== 'platform' && box.kind !== 'dais')) continue;
+      const effMargin = Math.min(margin, (box.maxX - box.minX) * 0.25, (box.maxZ - box.minZ) * 0.25);
+      if (
+        x >= box.minX + effMargin &&
+        x <= box.maxX - effMargin &&
+        z >= box.minZ + effMargin &&
+        z <= box.maxZ - effMargin &&
+        Math.abs(y - box.maxY) <= 0.48
+      ) {
+        onWalkable = true;
+        break;
+      }
+    }
+    if (!onWalkable) return false;
+    const pad = PLAYER_RADIUS + 0.35;
+    for (const box of arena.boxes) {
+      if (box.maxY <= y + 0.45) continue;
+      if (box.minY >= y + PLAYER_HEIGHT) continue;
+      if (x >= box.minX - pad && x <= box.maxX + pad && z >= box.minZ - pad && z <= box.maxZ + pad) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private findSafeSkyIslandRespawnPos(arena: ArenaConfig): { pos: Vec3; yaw: number } {
+    if (
+      this.isSafeSkyIslandStandPoint(
+        this.skyLastSafePos[0],
+        this.skyLastSafePos[1],
+        this.skyLastSafePos[2],
+        arena,
+        0.85
+      )
+    ) {
+      return {
+        pos: [this.skyLastSafePos[0], this.skyLastSafePos[1] + 0.15, this.skyLastSafePos[2]],
+        yaw: this.skyLastSafeYaw,
+      };
+    }
+
+    const platforms = arena.boxes
+      .filter((b) => b.kind === 'platform' && b.walkableTop)
+      .map((b) => {
+        const cx = (b.minX + b.maxX) * 0.5;
+        const cz = (b.minZ + b.maxZ) * 0.5;
+        return { box: b, cx, cz, dist: Math.hypot(cx - this.playerX, cz - this.playerZ) };
+      })
+      .sort((a, b) => a.dist - b.dist);
+
+    for (const entry of platforms) {
+      const b = entry.box;
+      const clampedX = clamp(this.playerX, b.minX + 2.2, b.maxX - 2.2);
+      const clampedZ = clamp(this.playerZ, b.minZ + 2.2, b.maxZ - 2.2);
+      const candidates: ReadonlyArray<readonly [number, number]> = [
+        [clampedX, clampedZ],
+        [entry.cx, entry.cz],
+        [b.minX + 2.5, b.minZ + 2.5],
+        [b.maxX - 2.5, b.minZ + 2.5],
+        [b.minX + 2.5, b.maxZ - 2.5],
+        [b.maxX - 2.5, b.maxZ - 2.5],
+      ];
+      for (const [tx, tz] of candidates) {
+        if (this.isSafeSkyIslandStandPoint(tx, b.maxY, tz, arena, 0.85)) {
+          return {
+            pos: [tx, b.maxY + 0.15, tz],
+            yaw: Math.atan2(-tx, -tz),
+          };
+        }
+      }
+    }
+
+    return {
+      pos: [arena.playerSpawn[0], arena.playerSpawn[1] + 0.15, arena.playerSpawn[2]],
+      yaw: 0,
+    };
+  }
+
+  /**
+   * V12.4 Sky Islands Safe-Island Void Respawn:
+   * Falling into the void teleports cleanly back onto the last safe floating island surface
+   * (zeroing fall velocity, resetting jump/grapple/jet recovery, granting 1.2s invulnerability,
+   * applying a light non-lethal shield/HP penalty with 1 HP floor, and preserving all core/Boss progress).
+   */
+  public respawnOnSkyIsland(): boolean {
+    if (this.gameMode !== 'sky-islands' || this.phase !== 'playing') return false;
+    const arena = this.getArena();
+    const { pos, yaw } = this.findSafeSkyIslandRespawnPos(arena);
+
+    this.skyVoidRespawns += 1;
+    this.playerX = pos[0];
+    this.playerY = pos[1];
+    this.playerZ = pos[2];
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.playerVz = 0;
+    this.yaw = yaw;
+    this.pitch = 0;
+    this.eyeHeight = this.ffylActive ? PLAYER_EYE_FFYL : PLAYER_EYE_STAND;
+    this.grounded = true;
+    this.doubleJumpAvailable = true;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.isSliding = false;
+    this.isCrouching = false;
+    this.crouchToggleActive = false;
+    this.touchCrouchHeld = false;
+    this.slideJumpBoostTimer = 0;
+    this.bhopGraceTimer = 0;
+    this.camStepOffsetY = 0;
+    this.slideSpeedLines = 0;
+    this.grappleBeam = null;
+    this.grappleCooldown = 0;
+    this.dashCooldown = 0;
+    this.dashTimer = 0;
+    this.clearJiahaoJetFlightState();
+    this.clearJiahaoDragonStepStance();
+    this.jiahaoKineticBoostTimer = 0;
+    this.jiahaoAirPeakY = this.playerY;
+    if (this.hunterId === 'jiahao') {
+      this.novaCooldown = 0;
+    }
+    this.invulnTimer = Math.max(this.invulnTimer, 1.2);
+
+    if (!this.ffylActive) {
+      let pen = 18;
+      if (!this.mods.shieldLockedZero && this.shield > 0) {
+        const absorbed = Math.min(this.shield, pen);
+        this.shield = Math.max(0, this.shield - absorbed);
+        pen -= absorbed;
+      }
+      if (pen > 0) {
+        this.hp = Math.max(1, this.hp - pen);
+      }
+      this.shieldRegenDelay = Math.max(this.shieldRegenDelay, 2.5);
+    }
+
+    this.sound.playUpdraftBoost();
+    this.spawnRing(this.playerX, this.playerY + 0.25, this.playerZ, [0.0, 0.9, 1.0], 5.0);
+    this.spawnBurst(this.playerX, this.playerY + 0.65, this.playerZ, [0.0, 0.9, 1.0], 22);
+    this.pushText(
+      this.playerX,
+      this.playerY + 1.85,
+      this.playerZ,
+      '🏝 浮岛紧急重生!',
+      '#00E5FF',
+      22,
+      true,
+      false,
+      undefined,
+      'callout'
+    );
+    this.showBanner('🏝 坠落虚空 · 已瞬移重生至安全浮岛（1.2s 无敌 · 进度已保留）', '#00E5FF', 1.9);
+    this.emitHud(true);
+    return true;
+  }
+
   public launchNextSpeedrunCourse(): void {
     const idx = SPEEDRUN_COURSES.findIndex((c) => c.id === this.speedrunCourseId);
     const nextCourse = SPEEDRUN_COURSES[(idx + 1) % SPEEDRUN_COURSES.length]?.id ?? 'speedrun-1';
@@ -1938,6 +2846,10 @@ export class FpsGameEngine {
     this.shakeMag = 0;
     this.camPunchPitch = 0;
     this.camPunchPitchVel = 0;
+    this.xpGems = [];
+    this.orbitalBlades = [];
+    this.autoDrones = [];
+    this.towerLavaY = TOWER_LAVA_START_Y;
     this.camPunchRoll = 0;
     this.camPunchRollVel = 0;
     this.fovKick = 0;
@@ -1968,7 +2880,7 @@ export class FpsGameEngine {
     this.upgradeTitle = title;
     this.pendingExtraUpgrades = 0;
     this.routeChoices = [];
-    this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng);
+    this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng, this.hunterId);
     this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
     this.shield = this.mods.shieldLockedZero ? 0 : this.maxShield;
     this.ffylActive = false;
@@ -2342,6 +3254,9 @@ export class FpsGameEngine {
         this.novaCooldown = Math.max(0, this.novaCooldown - 4.0);
         const coreShards = 5 * this.worldTier;
         this.grantVaultShards(coreShards);
+        if (this.hunterId === 'jiahao') {
+          this.grantJiahaoAwmXp(35, '破核淬炼');
+        }
         this.addStylePoints('sky-core', '空岛核击破!', 36, '#00E5FF');
         const cores = this.objectiveNodes.filter((n) => n.kind === 'sky-core');
         const broken = cores.filter((n) => n.completed).length;
@@ -2927,7 +3842,159 @@ export class FpsGameEngine {
     }
 
     // speedrun mode (single course or 5-stage RUSH MARATHON)
+    if (this.gameMode === 'vertical-tower') {
+      this.initVerticalTowerRun();
+      return;
+    }
+    if (this.gameMode === 'extraction-delve') {
+      this.initExtractionDelveDepth(1);
+      return;
+    }
+    if (this.gameMode === 'horde-bonk') {
+      this.initHordeBonkRun();
+      return;
+    }
     this.initSpeedrunStageEntities(false);
+  }
+
+  private initVerticalTowerRun(): void {
+    this.wave = 1;
+    this.towerLavaY = TOWER_LAVA_START_Y;
+    this.towerHighestFloor = 1;
+    this.towerBossSpawned = false;
+    this.towerLavaHurtCd = 0;
+    this.bossRetrySettlementLocked = false;
+    this.introCard = null;
+    this.towerBestCache = loadTowerBestRecord();
+    this.waveMode = this.towerAdrenalineEnabled ? 'adrenaline' : 'exterminate';
+    this.adrenalineTimer = this.towerAdrenalineEnabled ? TOWER_ADRENALINE_MAX_SEC : 0;
+
+    const arena = this.getArena();
+    this.objectiveNodes = (arena.objectiveSpots ?? []).map((spot) => ({
+      id: spot.id,
+      kind: spot.kind,
+      label: spot.label,
+      x: spot.pos[0],
+      y: spot.pos[1],
+      z: spot.pos[2],
+      radius: 1.6,
+      height: 3.2,
+      hp: 9999,
+      maxHp: 9999,
+      flash: 0,
+      active: true,
+      completed: false,
+      pulse: 0,
+    }));
+    // Populate initial guards across the lower tower tiers (y = 4.5m..44m)
+    const lowerPads = arena.enemySpawnPads.filter((p) => p[1] <= 46);
+    for (let i = 0; i < lowerPads.length; i++) {
+      const p = lowerPads[i];
+      const kind: EnemyKind = i % 4 === 0 ? 'drone' : i % 3 === 0 ? 'trooper' : 'raider';
+      this.spawnEnemy(kind, [p[0], kind === 'drone' ? p[1] + 2.6 : p[1], p[2]]);
+    }
+    this.showBanner(
+      this.towerAdrenalineEnabled
+        ? '🌋 逃生塔启动！3 秒后熔岩上升 · 10s 击杀续命 · 冲上 102m 塔顶！'
+        : '🌋 逃生塔启动！3 秒后熔岩上升 · 靠飞索/踩头/飞踢冲上 102m 塔顶！',
+      '#FF6A2A',
+      2.6
+    );
+  }
+
+  private initExtractionDelveDepth(depth: number): void {
+    const cfg = getDelveDepthConfig(depth);
+    this.delveDepth = cfg.depth;
+    this.wave = cfg.depth * 2 - 1;
+    this.delveRoomCleared = false;
+    this.delveExtractActive = false;
+    this.delveExtractTimer = 0;
+    this.delveExtractSpawnTimer = 0;
+    this.enemies = [];
+    this.enemyProjectiles = [];
+    this.homingMissiles = [];
+    this.meteorStrikes = [];
+    this.bossCrystals = [];
+    this.bossLaser = null;
+    this.loots = [];
+
+    const arena = this.getArena();
+    this.playerX = arena.playerSpawn[0];
+    this.playerY = arena.playerSpawn[1];
+    this.playerZ = arena.playerSpawn[2];
+    this.playerVx = 0;
+    this.playerVy = 0;
+    this.playerVz = 0;
+    this.invulnTimer = 1.2;
+
+    this.objectiveNodes = (arena.objectiveSpots ?? []).map((spot) => ({
+      id: spot.id,
+      kind: spot.kind,
+      label: spot.label,
+      x: spot.pos[0],
+      y: spot.pos[1],
+      z: spot.pos[2],
+      radius: 1.5,
+      height: 3.6,
+      hp: 9999,
+      maxHp: 9999,
+      flash: 0,
+      active: false,
+      completed: false,
+      pulse: 0,
+      locked: true,
+    }));
+
+    const pads = arena.enemySpawnPads;
+    for (let i = 0; i < cfg.enemyCount; i++) {
+      const p = pads[i % pads.length] ?? [0, 0, -18];
+      const roll = this.rng();
+      const kind: EnemyKind =
+        roll < 0.25 ? 'raider' : roll < 0.5 ? 'trooper' : roll < 0.7 ? 'loader' : roll < 0.86 ? 'stalker' : 'weaver';
+      const affix: EliteAffixId | undefined =
+        this.rng() < cfg.eliteChance
+          ? ELITE_AFFIX_LIST[Math.floor(this.rng() * ELITE_AFFIX_LIST.length) % ELITE_AFFIX_LIST.length]
+          : undefined;
+      this.spawnEnemy(kind, [p[0] + (this.rng() - 0.5) * 2.2, p[1], p[2] + (this.rng() - 0.5) * 2.2], affix);
+    }
+    this.triggerStageIntroBriefing();
+    if (cfg.hasBoss && cfg.bossKind) {
+      this.spawnEnemy(cfg.bossKind, [...arena.bossSpawn]);
+    }
+    this.showBanner(
+      `🔐 ${cfg.title} · 清场后抉择【绿舱撤离】或【红门深潜】`,
+      cfg.hasBoss ? '#FF4D6D' : '#35F2A1',
+      2.5
+    );
+  }
+
+  private initHordeBonkRun(): void {
+    this.wave = 1;
+    this.hordeTimeLeft = HORDE_DURATION_SEC;
+    this.hordeLevel = 1;
+    this.hordeXp = 0;
+    this.hordeXpNext = getHordeXpForLevel(1);
+    this.hordeSpawnTimer = 0.2;
+    this.hordeOrbitalRanks = defaultHordeOrbitalRanks();
+    this.hordeOrbitalRanks['orbit-blades'] = 1; // Instant taste of orbital blades from second 1!
+    this.xpGems = [];
+    this.orbitalBlades = [];
+    this.autoDrones = [];
+    this.hordeOrbitAngle = 0;
+    this.hordeBladeHitCds.clear();
+    this.hordeOrbitalStrikeTimer = 3.0;
+    this.hordeBoss3MinSpawned = false;
+    this.hordeBossFinalSpawned = false;
+    this.hordeBestKills = loadHordeBestKills();
+    this.syncHordeOrbitals();
+
+    // Seed initial pack around perimeter
+    const pads = this.getArena().enemySpawnPads;
+    for (let i = 0; i < 8; i++) {
+      const p = pads[i % pads.length] ?? [0, 0, -24];
+      this.spawnEnemy(i % 3 === 0 ? 'trooper' : 'raider', [p[0], p[1], p[2]]);
+    }
+    this.showBanner('⚡ 3D 割草潮汐开战！5 分钟生存 · 吃经验晶块进化 4 大自动副武器！', '#D875FF', 2.5);
   }
 
   private initSpeedrunStageEntities(isRushTransition: boolean): void {
@@ -3029,11 +4096,11 @@ export class FpsGameEngine {
     for (const t of targets) {
       const e = this.spawnEnemy(t.kind, t.pos, t.eliteAffix);
       // Crisp arcade speedrun HP tuning so rapid soul-gun chains & headshots achieve ACE / DEV par smoothly!
-      e.shield = Math.round(e.shield * 0.62);
+      e.shield = Math.round(e.shield * 0.5);
       e.maxShield = e.shield;
-      e.armor = Math.round(e.armor * 0.62);
+      e.armor = Math.round(e.armor * 0.5);
       e.maxArmor = e.armor;
-      e.flesh = Math.max(45, Math.round(e.flesh * 0.7));
+      e.flesh = Math.max(45, Math.round(e.flesh * 0.56));
       e.maxFlesh = e.flesh;
     }
 
@@ -3083,6 +4150,7 @@ export class FpsGameEngine {
         2.0
       );
     }
+    this.triggerStageIntroBriefing();
   }
 
   /** V11/V11.2 Endless Tier Escalation for Sky Islands & Train Heist (Train automatically rotates to next distinct Express Route!) */
@@ -3101,6 +4169,8 @@ export class FpsGameEngine {
     this.playerX = arena.playerSpawn[0];
     this.playerY = arena.playerSpawn[1];
     this.playerZ = arena.playerSpawn[2];
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
     this.playerVx = 0;
     this.playerVy = 0;
     this.playerVz = 0;
@@ -3166,6 +4236,8 @@ export class FpsGameEngine {
     this.fireHeld = false;
     this.clearTriggerFlow();
     this.adsHeld = false;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
     // Refill magazines cleanly
     for (const w of this.weapons) {
       w.ammo = w.magSize;
@@ -3174,11 +4246,14 @@ export class FpsGameEngine {
     this.reloadTimer = 0;
 
     this.phase = 'playing';
+    this.bossRetrySettlementLocked = false;
+    this.introCard = null;
     this.spawnCrates();
     this.spawnJumpPads();
     this.spawnGrappleAnchors();
     this.initTerminals();
     this.initWorldModeRun();
+    this.triggerStageIntroBriefing();
     this.sound.playStyleRankUp();
     this.requestPointerLock();
     this.emitHud(true);
@@ -3231,6 +4306,90 @@ export class FpsGameEngine {
       }
     }
     this.emitHud(true);
+  }
+
+  public setJiahaoVoicesEnabled(enabled: boolean): void {
+    this.sound.setJiahaoVoicesEnabled(Boolean(enabled));
+  }
+
+  private syncEffectiveSfxProfile(): void {
+    // Keep Hunter Jiahao on the 'realistic' SFX profile (AWM room reverb, C4 filter/reverb & combat feel)
+    // while standard hunters default to 'realistic' (V13.3 4-mic CC0 firearms) and follow user Audio settings.
+    this.sound.setSfxProfile(this.hunterId === 'jiahao' ? 'realistic' : this.userSfxProfile);
+  }
+
+  public setSfxProfile(profile: SfxProfileId): void {
+    this.userSfxProfile = profile === 'realistic' ? 'realistic' : 'classic';
+    this.syncEffectiveSfxProfile();
+  }
+
+  public getSfxProfile(): SfxProfileId {
+    return this.sound.getSfxProfile();
+  }
+
+  /** Instant audio preview when switching SFX profile in Audio settings */
+  public previewSfxProfile(profile: SfxProfileId): void {
+    this.userSfxProfile = profile === 'realistic' ? 'realistic' : 'classic';
+    this.sound.setSfxProfile(this.userSfxProfile);
+    this.sound.unlock();
+    this.sound.playShoot('carbine', 'kinetic');
+    this.syncEffectiveSfxProfile();
+  }
+
+  public setJiahaoAutoDragonStep(enabled: boolean): void {
+    const next = Boolean(enabled);
+    this.jiahaoAutoDragonStep = next;
+    this.autoDragonStepTimer = 0;
+    if (!next && this.autoDragonProneActive) {
+      this.isProne = false;
+      this.autoDragonProneActive = false;
+      this.jiahaoProneHoldTimer = 0;
+    }
+    this.emitHud(true);
+  }
+
+  public toggleJiahaoAutoDragonStep(): boolean {
+    const next = !this.jiahaoAutoDragonStep;
+    this.setJiahaoAutoDragonStep(next);
+    if (this.hunterId === 'jiahao' && this.phase === 'playing') {
+      this.showBanner(
+        next ? '🐉 龙游步自动走路：开 [Alt]' : '🚶 龙游步自动走路：关 [Alt]',
+        next ? '#22E58A' : '#A6ADC8',
+        1.15
+      );
+    }
+    return next;
+  }
+
+  public setJiahaoMissPenaltyMode(mode: JiahaoMissPenaltyMode): void {
+    if (mode !== 'off' && mode !== 'light' && mode !== 'escalating' && mode !== 'classic') return;
+    this.jiahaoMissPenaltyMode = mode;
+    if (mode !== 'escalating') {
+      this.jiahaoMissStreak = 0;
+    }
+    if (mode === 'off') {
+      this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
+      this.syncJiahaoFootC4Summary();
+    }
+    this.emitHud(true);
+  }
+
+  public setKillBroadcastEnabled(enabled: boolean): void {
+    this.killBroadcastEnabled = Boolean(enabled);
+    if (!this.killBroadcastEnabled) {
+      if (this.comicCallout && !this.comicCallout.text.startsWith('⚠')) {
+        this.comicCallout = null;
+      }
+      if (
+        this.bannerTimer > 0 &&
+        this.bannerText &&
+        /DOUBLE KILL|TRIPLE KILL|MEGA KILL|ULTRA KILL|VAULT GODLIKE/.test(this.bannerText)
+      ) {
+        this.bannerTimer = 0;
+        this.bannerText = null;
+      }
+      this.emitHud(true);
+    }
   }
 
   public setMusicVolume(vol: number): void {
@@ -3336,6 +4495,164 @@ export class FpsGameEngine {
     this.emitHud(true);
   }
 
+  public upgradeJiahaoMetaRank(field: JiahaoMetaRankField): boolean {
+    const def = JIAHAO_META_RANK_DEFS.find((d) => d.field === field);
+    if (!def) return false;
+    const curLvl = this.meta.jiahaoRanks?.[field] ?? 0;
+    if (curLvl >= def.maxLevel) return false;
+    const cost = getJiahaoMetaRankUpgradeCost(field, curLvl);
+    if (this.meta.vaultShards < cost) return false;
+
+    this.meta.vaultShards -= cost;
+    this.meta.jiahaoRanks[field] = curLvl + 1;
+    this.persistMeta();
+    this.sound.playSalvage();
+    this.emitHud(true);
+    return true;
+  }
+
+  public resetJiahaoMetaRanks(): void {
+    let refunded = 0;
+    for (const def of JIAHAO_META_RANK_DEFS) {
+      const curLvl = this.meta.jiahaoRanks?.[def.field] ?? 0;
+      for (let l = 0; l < curLvl; l++) {
+        refunded += getJiahaoMetaRankUpgradeCost(def.field, l);
+      }
+      this.meta.jiahaoRanks[def.field] = 0;
+    }
+    if (refunded > 0) {
+      this.meta.vaultShards += refunded;
+      this.persistMeta();
+      this.sound.playSwap();
+    }
+    this.emitHud(true);
+  }
+
+  private recomputeJiahaoAwmScore(w: WeaponItem): void {
+    const rarityMeta = RARITY_TABLE[w.rarity];
+    w.itemScore = Math.round(
+      w.damage * w.pellets * w.fireRate * (1 + w.critChance * (w.critMult - 1)) * 0.45 +
+        rarityMeta.pips * 52 +
+        55 +
+        (this.jiahaoAwmTier - 1) * 18 +
+        this.jiahaoAwmOverclocks * 24
+    );
+  }
+
+  /** V12.4 Hunter Jiahao In-Run AWM Evolution: salvage weapons, headshot kills, boss/core breaks & parries evolve AWM Tier 1..10 + Overclocks! */
+  public grantJiahaoAwmXp(rawXp: number, sourceLabel?: string): boolean {
+    if (this.hunterId !== 'jiahao' || this.gameMode === 'speedrun' || rawXp <= 0) return false;
+    const dragonRank = this.getJiahaoMetaRank('dragonParry');
+    const gain = Math.max(1, Math.round(rawXp * (1 + dragonRank * 0.08)));
+    this.jiahaoAwmXp += gain;
+
+    let evolved = false;
+    let latestMilestone = null as (typeof JIAHAO_AWM_MILESTONES)[number] | null;
+    let overclocksAdded = 0;
+
+    while (this.jiahaoAwmXp >= getJiahaoAwmXpForTier(this.jiahaoAwmTier)) {
+      const need = getJiahaoAwmXpForTier(this.jiahaoAwmTier);
+      this.jiahaoAwmXp -= need;
+      const awm = this.weapons[0];
+      if (this.jiahaoAwmTier < JIAHAO_AWM_MAX_TIER) {
+        this.jiahaoAwmTier += 1;
+        evolved = true;
+        if (awm && awm.isAwm) {
+          awm.level = Math.max(awm.level, this.jiahaoAwmTier);
+          // V13.1 Controlled linear tier scaling (T1=245 -> T8=494 -> T10=565) instead of compounding 1.12^k blowup!
+          awm.damage = Math.max(awm.damage + 14, Math.round(245 * (1 + (this.jiahaoAwmTier - 1) * 0.145)));
+          awm.critChance = Math.min(0.55, Number((awm.critChance + 0.012).toFixed(3)));
+          awm.fireRate = Math.min(1.22, Number((0.95 + (this.jiahaoAwmTier - 1) * 0.025).toFixed(2)));
+          if (this.jiahaoAwmTier === 2) {
+            awm.pierce += 1;
+          }
+          awm.magSize = 999;
+          awm.ammo = 999;
+          this.recomputeJiahaoAwmScore(awm);
+        }
+        const ms = JIAHAO_AWM_MILESTONES.find((m) => m.tier === this.jiahaoAwmTier);
+        if (ms) {
+          latestMilestone = ms;
+        }
+      } else {
+        this.jiahaoAwmOverclocks += 1;
+        overclocksAdded += 1;
+        evolved = true;
+        if (awm && awm.isAwm) {
+          // V13.1 Capped linear overclock (+16/stack up to 725 ceiling, zero infinite exponential bloat)
+          awm.damage = Math.min(725, awm.damage + 16);
+          awm.magSize = 999;
+          awm.ammo = 999;
+          this.recomputeJiahaoAwmScore(awm);
+        }
+      }
+    }
+
+    if (evolved && this.phase === 'playing') {
+      const awm = this.weapons[0];
+      this.sound.playWeaponForge();
+      this.spawnRing(this.playerX, this.playerY + 0.4, this.playerZ, [0.13, 0.94, 0.58], 4.8);
+      this.spawnBurst(this.playerX, this.playerY + 1.1, this.playerZ, [0.13, 0.94, 0.58], 24);
+      if (latestMilestone) {
+        this.pushText(
+          this.playerX,
+          this.playerY + 2.0,
+          this.playerZ,
+          `🐉 AWM ${latestMilestone.code}!`,
+          '#22E58A',
+          22,
+          true,
+          false,
+          undefined,
+          'callout'
+        );
+        this.showBanner(
+          `🐉 AWM 淬炼升至 T${this.jiahaoAwmTier} · 解锁【${latestMilestone.name}】：${latestMilestone.desc}`,
+          '#22E58A',
+          3.2
+        );
+      } else if (overclocksAdded > 0) {
+        this.pushText(
+          this.playerX,
+          this.playerY + 2.0,
+          this.playerZ,
+          `🐉 AWM 超频 +${this.jiahaoAwmOverclocks}!`,
+          '#22E58A',
+          22,
+          true,
+          false,
+          undefined,
+          'callout'
+        );
+        this.showBanner(
+          `🐉 AWM 超频淬炼 +${this.jiahaoAwmOverclocks}（当前单发伤害 ${awm?.damage ?? 0}）!`,
+          '#22E58A',
+          2.4
+        );
+      } else {
+        this.pushText(
+          this.playerX,
+          this.playerY + 1.9,
+          this.playerZ,
+          `🐉 AWM 升阶 T${this.jiahaoAwmTier}!`,
+          '#22E58A',
+          21,
+          true,
+          false,
+          undefined,
+          'callout'
+        );
+        this.showBanner(
+          `🐉 AWM 游龙淬炼升至 T${this.jiahaoAwmTier}${sourceLabel ? `（${sourceLabel}）` : ''} · 伤害 ${awm?.damage ?? 0} · 射速 ${awm?.fireRate ?? 0}/s`,
+          '#22E58A',
+          2.3
+        );
+      }
+      this.emitHud();
+    }
+    return evolved;
+  }
+
   private grantVaultShards(amount: number): void {
     const routeMult =
       this.phase === 'playing' && this.activeWaveRoute?.bonus === 'double-shards' ? 2 : 1;
@@ -3388,7 +4705,8 @@ export class FpsGameEngine {
     }
   }
 
-  private getKnifeDrawDuration(skin: KnifeSkinId): number {
+  private getKnifeDrawDuration(skin: KnifeSkinId, style: 'snap' | 'toss' = 'toss'): number {
+    if (style === 'snap') return KNIFE_SNAP_DRAW[skin].duration;
     switch (skin) {
       case 'butterfly':
         return 0.72;
@@ -3405,20 +4723,44 @@ export class FpsGameEngine {
     }
   }
 
-  private startKnifeDrawFlourish(skin: KnifeSkinId = this.knifeSkin, playAudio = true): void {
-    const dur = this.getKnifeDrawDuration(skin);
+  private startKnifeDrawFlourish(
+    skin: KnifeSkinId = this.knifeSkin,
+    playAudio = true,
+    style: 'snap' | 'toss' = 'toss'
+  ): void {
+    this.knifeDrawSeq = (this.knifeDrawSeq + 1) % 10000;
+    this.knifeDrawVariant = this.knifeDrawSeq % 2 === 0 ? 1 : 0;
+    this.knifeDrawStyle = style;
+    const dur = this.getKnifeDrawDuration(skin, style);
+    // toss：抛接落手点在 p≈0.74；snap：查表的咬合时刻
+    this.knifeDrawLockSec = style === 'snap' ? KNIFE_SNAP_DRAW[skin].lockSec : dur * 0.74;
+    this.knifeDrawLockPunched = false;
     this.knifeHolsterGraceTimer = 0;
     this.knifeDrawDuration = dur;
     this.knifeDrawTimer = dur;
+    this.meleeSwingTimer = 0;
+    this.meleeSwingHeavy = false;
+    this.meleeComboStep = 0;
+    this.meleeNextComboStep = 0;
+    this.meleeComboResetTimer = 0;
     this.camPunchRoll = clamp(this.camPunchRoll + 0.003, -0.055, 0.055);
     if (playAudio) {
-      this.sound.playKnifeDraw(skin);
+      this.sound.playKnifeDraw(skin, this.knifeDrawVariant, style, this.knifeDrawLockSec);
     }
   }
 
   public setKnifeSkin(skin: KnifeSkinId, playSwapDip = true): void {
     if (!VALID_KNIFE_SKINS.includes(skin)) return;
     this.knifeSkin = skin;
+    this.meleeSwingTimer = 0;
+    this.meleeSwingHeavy = false;
+    this.meleeComboStep = 0;
+    this.meleeNextComboStep = 0;
+    this.meleeComboResetTimer = 0;
+    this.knifeDrawTimer = 0;
+    if (this.inspectKind !== 'weapon') {
+      this.cancelInspect();
+    }
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(KNIFE_SKIN_KEY, skin);
@@ -3462,12 +4804,87 @@ export class FpsGameEngine {
       this.inspectBanner = null;
       this.inspectChainCount = 0;
     }
+    this.cancelJiahaoEmote();
+  }
+
+  /** V13.1 Pure-cosmetic Jiahao emote cancel (zero combat interruption delay) */
+  public cancelJiahaoEmote(): void {
+    if (this.jiahaoEmoteKind !== 'none' || this.jiahaoEmoteTimer > 0) {
+      this.jiahaoEmoteKind = 'none';
+      this.jiahaoEmoteTimer = 0;
+      this.jiahaoEmoteSfxMask = 0;
+      this.jiahaoEmoteBottleReleased = false;
+      this.unlockedOrbitDragging = false;
+      this.unlockedOrbitDragged = false;
+      this.emitHud();
+    }
+  }
+
+  /** V13.1 Orbit third-person camera around Weilong without altering true player aim yaw/pitch */
+  public orbitJiahaoEmoteCamera(dx: number, dy: number, sensMult = 1.15): boolean {
+    if (this.phase !== 'playing' || this.jiahaoEmoteKind !== 'iced-tea-shot' || this.jiahaoEmoteTimer <= 0) {
+      return false;
+    }
+    const cdx = clamp(Number.isFinite(dx) ? dx : 0, -180, 180);
+    const cdy = clamp(Number.isFinite(dy) ? dy : 0, -180, 180);
+    const sens = this.sensitivity * sensMult;
+    this.jiahaoEmoteCamYawOffset += cdx * sens;
+    this.jiahaoEmoteCamPitch = clamp(this.jiahaoEmoteCamPitch - cdy * sens, -0.82, 0.38);
+    return true;
+  }
+
+  /**
+   * V13.1 Hunter Jiahao (威龙) Pure-Cosmetic Emotes:
+   * - 'thumbs-down' ([2] slot2): direct 1st-person downward thumb stamp (no upward flip) + double downward jab + comic '逊!'
+   * - 'iced-tea-shot' ([4] slot4): 360-deg orbitable 3rd-person Weilong chug + athletic jump-shot tossing a real 3D bouncing PET bottle
+   * Strictly cosmetic: zero HP/shield/speed/damage/style/voice mutation, and never alters activeSlot.
+   */
+  public triggerJiahaoEmote(kind: Exclude<JiahaoEmoteKind, 'none'>): boolean {
+    if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive) {
+      return false;
+    }
+    if (this.swapTimer > 0 || this.meleeSwingTimer > 0) {
+      return false;
+    }
+    // Clear inspect & exit sniper scope/tactical stance so the full animation reads cleanly
+    if (this.inspectTimer > 0 || this.inspectBanner || this.inspectChainCount > 0) {
+      this.inspectTimer = 0;
+      this.inspectKind = 'none';
+      this.inspectBanner = null;
+      this.inspectChainCount = 0;
+    }
+    this.adsHeld = false;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
+    this.knifeHolsterGraceTimer = 0;
+    this.knifeDrawTimer = 0;
+    this.weaponTwitchTimer = 0;
+    this.weaponDrawTimer = 0;
+
+    this.jiahaoEmoteKind = kind;
+    this.jiahaoEmoteDuration = kind === 'thumbs-down' ? 1.45 : 3.15;
+    this.jiahaoEmoteTimer = this.jiahaoEmoteDuration;
+    this.jiahaoEmoteSfxMask = 0;
+    this.jiahaoEmoteBottleReleased = false;
+    this.unlockedOrbitDragging = false;
+    this.unlockedOrbitDragged = false;
+    if (kind === 'iced-tea-shot') {
+      this.jiahaoEmoteBodyYaw = this.yaw;
+      this.jiahaoEmoteBodyPitch = clamp(this.pitch, -0.45, 0.55);
+      // Hero front-right 3/4 starting angle so player sees Weilong's visor, chug & jump-shot immediately!
+      this.jiahaoEmoteCamYawOffset = 2.52;
+      this.jiahaoEmoteCamPitch = -0.14;
+      this.jiahaoEmoteCamDist = 3.35;
+    }
+    this.emitHud();
+    return true;
   }
 
   public triggerInspect(): boolean {
     if (this.phase !== 'playing' || this.reloading || this.swapTimer > 0 || this.meleeSwingTimer > 0) {
       return false;
     }
+    this.cancelJiahaoEmote();
     this.knifeHolsterGraceTimer = 0;
     this.knifeDrawTimer = 0;
     this.weaponTwitchTimer = 0;
@@ -3481,7 +4898,7 @@ export class FpsGameEngine {
       this.inspectTimer = this.inspectDuration;
       this.inspectBanner = {
         title: meta.name,
-        subtitle: `${meta.code} · ${meta.inspectStyle}`,
+        subtitle: `${meta.code} · ${meta.combat.combatTag} · ${meta.inspectStyle}`,
         color: meta.accentHex,
         redText: meta.flavor,
         chainCount: this.inspectChainCount,
@@ -3623,6 +5040,185 @@ export class FpsGameEngine {
     this.keys.clear();
     this.sprintToggleActive = false;
     this.crouchToggleActive = false;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
+    this.tacticalStancePreferred = false;
+    this.laserEnabled = this.controlPrefs.laserDefaultOn;
+    this.emitHud(true);
+  }
+
+  public rebindJiahaoJetKey(newCode: string): void {
+    this.controlPrefs = rebindJiahaoJetKey(this.controlPrefs, newCode);
+    this.controlPrefsSnapDirty = true;
+    saveControlPrefs(this.controlPrefs);
+    this.keys.clear();
+    this.emitHud(true);
+  }
+
+  public setTacticalStanceMode(mode: TacticalStanceMode): void {
+    if (mode !== 'dedicated' && mode !== 'scope-toggle') return;
+    this.controlPrefs = {
+      ...cloneControlPrefs(this.controlPrefs),
+      tacticalStanceMode: mode,
+    };
+    this.controlPrefsSnapDirty = true;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
+    saveControlPrefs(this.controlPrefs);
+    this.emitHud(true);
+  }
+
+  public setTacticalStanceToggle(toggle: boolean): void {
+    this.controlPrefs = {
+      ...cloneControlPrefs(this.controlPrefs),
+      tacticalStanceToggle: Boolean(toggle),
+    };
+    this.controlPrefsSnapDirty = true;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
+    saveControlPrefs(this.controlPrefs);
+    this.emitHud(true);
+  }
+
+  public setLaserDefaultOn(enabled: boolean): void {
+    this.controlPrefs = {
+      ...cloneControlPrefs(this.controlPrefs),
+      laserDefaultOn: Boolean(enabled),
+    };
+    this.laserEnabled = Boolean(enabled);
+    this.controlPrefsSnapDirty = true;
+    saveControlPrefs(this.controlPrefs);
+    this.emitHud(true);
+  }
+
+  public applyJiahaoQuickSetup(opts: {
+    tacticalStanceMode: TacticalStanceMode;
+    tacticalStanceToggle: boolean;
+    tacticalStanceKey: string;
+    jiahaoJetKey: string;
+  }): void {
+    let next = cloneControlPrefs(this.controlPrefs);
+    next.tacticalStanceMode = opts.tacticalStanceMode;
+    next.tacticalStanceToggle = Boolean(opts.tacticalStanceToggle);
+    next = rebindAction(next, 'tacticalStance', opts.tacticalStanceKey);
+    next = rebindJiahaoJetKey(next, opts.jiahaoJetKey);
+    next.jiahaoSetupCompleted = true;
+    this.controlPrefs = next;
+    this.controlPrefsSnapDirty = true;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
+    this.tacticalStancePreferred = false;
+    saveControlPrefs(this.controlPrefs);
+    this.keys.clear();
+    this.emitHud(true);
+  }
+
+  public markJiahaoSetupCompleted(): void {
+    if (this.controlPrefs.jiahaoSetupCompleted) return;
+    this.controlPrefs = {
+      ...cloneControlPrefs(this.controlPrefs),
+      jiahaoSetupCompleted: true,
+    };
+    this.controlPrefsSnapDirty = true;
+    saveControlPrefs(this.controlPrefs);
+    this.emitHud(true);
+  }
+
+  public setAwmScopeZoom(zoom: AwmScopeZoom): void {
+    const next: AwmScopeZoom = zoom === 7 ? 7 : 3;
+    if (this.awmScopeZoom === next) return;
+    this.awmScopeZoom = next;
+    this.sound.playTacticalStanceToggle(next === 7);
+    this.emitHud(true);
+  }
+
+  public toggleAwmScopeZoom(): void {
+    if (this.phase !== 'playing' || this.isKnifeActive() || !this.getActiveWeapon()?.isAwm) return;
+    this.setAwmScopeZoom(this.awmScopeZoom === 3 ? 7 : 3);
+  }
+
+  public toggleLaser(): void {
+    if (this.phase !== 'playing' || this.isKnifeActive() || !this.getActiveWeapon()) return;
+    this.laserEnabled = !this.laserEnabled;
+    this.sound.playLaserToggle(this.laserEnabled);
+    this.showBanner(
+      this.laserEnabled ? '⚡ 战术镭射已开启（腰射收紧）' : '⚡ 战术镭射已关闭',
+      this.laserEnabled ? '#22E58A' : '#A6B4C8',
+      1.2
+    );
+    this.emitHud(true);
+  }
+
+  public triggerTacticalStancePress(): void {
+    if (this.phase !== 'playing' || this.isKnifeActive() || !this.getActiveWeapon()) return;
+    if (this.controlPrefs.tacticalStanceMode === 'scope-toggle') {
+      this.tacticalStancePreferred = !this.tacticalStancePreferred;
+      this.sound.playTacticalStanceToggle(this.tacticalStancePreferred);
+      if (!this.adsHeld) {
+        this.showBanner(
+          this.tacticalStancePreferred ? '◉ 右键开镜模式：战术据枪' : '◎ 右键开镜模式：常规倍镜',
+          this.tacticalStancePreferred ? '#22E58A' : '#00D2FF',
+          1.25
+        );
+      }
+      this.emitHud(true);
+      return;
+    }
+    // Dedicated key mode
+    if (this.controlPrefs.tacticalStanceToggle) {
+      if (this.adsHeld) return;
+      this.tacticalStanceToggled = !this.tacticalStanceToggled;
+      if (this.tacticalStanceToggled) {
+        this.cancelInspect();
+      }
+      this.sound.playTacticalStanceToggle(this.tacticalStanceToggled);
+      this.emitHud(true);
+    } else {
+      if (!this.tacticalStanceHeld) {
+        this.tacticalStanceHeld = true;
+        if (!this.adsHeld) {
+          this.cancelInspect();
+          this.sound.playTacticalStanceToggle(true);
+        }
+        this.emitHud(true);
+      }
+    }
+  }
+
+  public releaseTacticalStanceHold(): void {
+    if (!this.tacticalStanceHeld) return;
+    this.tacticalStanceHeld = false;
+    if (this.controlPrefs.tacticalStanceMode === 'dedicated' && !this.controlPrefs.tacticalStanceToggle) {
+      if (!this.adsHeld && this.phase === 'playing') {
+        this.sound.playTacticalStanceToggle(false);
+      }
+      this.emitHud(true);
+    }
+  }
+
+  public toggleTouchTacticalStance(): void {
+    if (this.phase !== 'playing') return;
+    if (this.isKnifeActive() || !this.getActiveWeapon()) return;
+    this.sound.unlock();
+    if (this.controlPrefs.tacticalStanceMode === 'scope-toggle') {
+      if (this.adsHeld) {
+        this.tacticalStancePreferred = !this.tacticalStancePreferred;
+        this.sound.playTacticalStanceToggle(this.tacticalStancePreferred);
+      } else {
+        this.tacticalStancePreferred = true;
+        this.adsHeld = true;
+        this.cancelInspect();
+        this.sound.playTacticalStanceToggle(true);
+      }
+      this.emitHud(true);
+      return;
+    }
+    const next = !this.tacticalStanceToggled;
+    this.adsHeld = false;
+    this.tacticalStanceToggled = next;
+    this.tacticalStanceHeld = false;
+    if (next) this.cancelInspect();
+    this.sound.playTacticalStanceToggle(next);
     this.emitHud(true);
   }
 
@@ -3653,6 +5249,7 @@ export class FpsGameEngine {
 
   public selectHunter(hunterId: HunterId): void {
     this.hunterId = hunterId;
+    this.syncEffectiveSfxProfile();
     const def = this.getHunterDef();
     this.actionSkillDuration = def.actionSkillDuration;
     this.novaMaxCooldown = def.actionSkillCooldown;
@@ -3701,7 +5298,17 @@ export class FpsGameEngine {
     const dy = clamp(this.pendingMouseDy, -180, 180);
     this.pendingMouseDx = 0;
     this.pendingMouseDy = 0;
-    const adsSensMult = lerp(1.0, 0.62, this.adsAlpha);
+    if (this.jiahaoEmoteKind === 'iced-tea-shot' && this.jiahaoEmoteTimer > 0) {
+      this.orbitJiahaoEmoteCamera(dx, dy, 1.15);
+      this.bulletTimeLookDelta += Math.abs(dx) + Math.abs(dy);
+      return;
+    }
+    const fovRatio = clamp(
+      Math.tan((this.fovDeg * Math.PI) / 360) / Math.tan((BASE_FOV_DEG * Math.PI) / 360),
+      0.16,
+      1.0
+    );
+    const adsSensMult = lerp(1.0, Math.max(0.19, fovRatio * 1.15), this.adsAlpha);
     this.yaw += dx * this.sensitivity * adsSensMult;
     this.pitch = clamp(this.pitch - dy * this.sensitivity * adsSensMult, -1.43, 1.43);
     this.bulletTimeLookDelta += Math.abs(dx) + Math.abs(dy);
@@ -3749,6 +5356,11 @@ export class FpsGameEngine {
     if (this.phase !== 'playing') return;
     const cdx = clamp(Number.isFinite(dx) ? dx : 0, -90, 90);
     const cdy = clamp(Number.isFinite(dy) ? dy : 0, -90, 90);
+    if (this.jiahaoEmoteKind === 'iced-tea-shot' && this.jiahaoEmoteTimer > 0) {
+      this.orbitJiahaoEmoteCamera(cdx, cdy, 1.55);
+      this.bulletTimeLookDelta += Math.abs(cdx) + Math.abs(cdy);
+      return;
+    }
     const sens = this.sensitivity * 1.45 * lerp(1.0, 0.62, this.adsAlpha);
     this.yaw += cdx * sens;
     this.pitch = clamp(this.pitch - cdy * sens, -1.43, 1.43);
@@ -3768,6 +5380,7 @@ export class FpsGameEngine {
       this.fireHeld = true;
       this.fireTriggerFresh = true;
       if (this.isKnifeActive()) {
+        this.meleeHoldArmed = true;
         this.triggerMeleeAttack(false);
       } else if (this.hunterId === 'jiahao' && this.jiahaoJetLockTimer > 0) {
         this.jiahaoJetBufferedFireTimer = Math.max(
@@ -3795,6 +5408,9 @@ export class FpsGameEngine {
     }
     this.adsHeld = Boolean(held);
     if (this.adsHeld) {
+      if (this.controlPrefs.tacticalStanceMode === 'dedicated') {
+        this.tacticalStanceToggled = false;
+      }
       this.cancelInspect();
     }
   }
@@ -3808,6 +5424,9 @@ export class FpsGameEngine {
     }
     this.adsHeld = !this.adsHeld;
     if (this.adsHeld) {
+      if (this.controlPrefs.tacticalStanceMode === 'dedicated') {
+        this.tacticalStanceToggled = false;
+      }
       this.cancelInspect();
     }
     this.emitHud();
@@ -3870,6 +5489,10 @@ export class FpsGameEngine {
   public triggerTouchInteract(): void {
     if (this.phase !== 'playing') return;
     this.sound.unlock();
+    if (this.hunterId === 'jiahao') {
+      this.triggerJiahaoJet();
+      return;
+    }
     this.handleInteractPress();
   }
 
@@ -3901,6 +5524,8 @@ export class FpsGameEngine {
     this.touchSlideTimer = 0;
     this.fireHeld = false;
     this.adsHeld = false;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
     this.jiahaoJetBufferedFireTimer = 0;
     this.clearTriggerFlow();
   }
@@ -3911,6 +5536,13 @@ export class FpsGameEngine {
     const onMouseDown = (e: MouseEvent) => {
       if (this.phase !== 'playing') return;
       if (document.pointerLockElement !== canvas) {
+        if (this.jiahaoEmoteKind === 'iced-tea-shot' && (e.button === 0 || e.button === 2)) {
+          this.unlockedOrbitDragging = true;
+          this.unlockedOrbitDragged = false;
+          this.unlockedOrbitLastX = e.clientX;
+          this.unlockedOrbitLastY = e.clientY;
+          return;
+        }
         this.requestPointerLock();
         return;
       }
@@ -3918,6 +5550,7 @@ export class FpsGameEngine {
         this.fireHeld = true;
         this.fireTriggerFresh = true;
         if (this.isKnifeActive()) {
+          this.meleeHoldArmed = true;
           this.triggerMeleeAttack(false);
         } else if (this.hunterId === 'jiahao' && this.jiahaoJetLockTimer > 0) {
           this.jiahaoJetBufferedFireTimer = Math.max(
@@ -3929,18 +5562,50 @@ export class FpsGameEngine {
         if (this.isKnifeActive()) {
           this.triggerMeleeAttack(true);
         } else {
+          if (this.controlPrefs.tacticalStanceMode === 'dedicated') {
+            this.tacticalStanceToggled = false;
+          }
           this.adsHeld = true;
           this.cancelInspect();
+        }
+      } else {
+        const mCode = mouseButtonToCode(e.button);
+        if (mCode) {
+          e.preventDefault();
+          this.keys.add(mCode);
+          this.pressControlCode(mCode);
         }
       }
     };
 
     const onMouseUp = (e: MouseEvent) => {
+      if (this.unlockedOrbitDragging) {
+        const wasDragged = this.unlockedOrbitDragged;
+        this.unlockedOrbitDragging = false;
+        this.unlockedOrbitDragged = false;
+        if (!wasDragged && e.button === 0 && this.phase === 'playing' && document.pointerLockElement !== canvas) {
+          this.requestPointerLock();
+        }
+        return;
+      }
       if (e.button === 0) {
         this.fireHeld = false;
         this.clearTriggerFlow();
+      } else if (e.button === 2) {
+        this.adsHeld = false;
+      } else {
+        const mCode = mouseButtonToCode(e.button);
+        if (mCode) {
+          this.keys.delete(mCode);
+          this.releaseControlCode(mCode);
+        }
       }
-      if (e.button === 2) this.adsHeld = false;
+    };
+
+    const onAuxClick = (e: MouseEvent) => {
+      if (this.phase === 'playing' && mouseButtonToCode(e.button)) {
+        e.preventDefault();
+      }
     };
 
     const onContextMenu = (e: MouseEvent) => {
@@ -3948,7 +5613,21 @@ export class FpsGameEngine {
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      if (this.phase !== 'playing' || document.pointerLockElement !== canvas) return;
+      if (this.phase !== 'playing') return;
+      if (document.pointerLockElement !== canvas) {
+        if (this.unlockedOrbitDragging && this.jiahaoEmoteKind === 'iced-tea-shot') {
+          const ddx = clamp(e.clientX - this.unlockedOrbitLastX, -90, 90);
+          const ddy = clamp(e.clientY - this.unlockedOrbitLastY, -90, 90);
+          this.unlockedOrbitLastX = e.clientX;
+          this.unlockedOrbitLastY = e.clientY;
+          if (Math.abs(ddx) > 1 || Math.abs(ddy) > 1) {
+            this.unlockedOrbitDragged = true;
+          }
+          this.pendingMouseDx += ddx * 1.4;
+          this.pendingMouseDy += ddy * 1.4;
+        }
+        return;
+      }
       // Filter Chromium Windows Pointer Lock single-frame telemetry glitch spikes (>260px jump)
       if (Math.abs(e.movementX) > 260 || Math.abs(e.movementY) > 260) return;
       const dx = clamp(e.movementX, -90, 90);
@@ -3990,12 +5669,17 @@ export class FpsGameEngine {
 
       if (this.phase !== 'playing') return;
 
+      const isJiahaoJetBound =
+        this.hunterId === 'jiahao' &&
+        matchesCustomBindCode(code, this.controlPrefs.jiahaoJetKey, kb);
+
       if (
         code === 'Space' ||
         code === 'Tab' ||
         code === 'ArrowUp' ||
         code === 'ArrowDown' ||
-        (code === 'KeyZ' && this.hunterId === 'jiahao') ||
+        ((code === 'KeyZ' || code === 'AltLeft' || code === 'AltRight') && this.hunterId === 'jiahao') ||
+        isJiahaoJetBound ||
         e.ctrlKey ||
         isAnyBoundCode(code, kb)
       ) {
@@ -4006,88 +5690,19 @@ export class FpsGameEngine {
 
       if (e.repeat) return;
 
-      if (code === 'KeyZ' && this.hunterId === 'jiahao') {
-        this.prevKeyZHeld = true;
-        this.triggerJiahaoPronePress();
-      } else if (matchesAction(code, 'jump', kb)) {
-        this.jumpBufferTimer = 0.14;
-      } else if (matchesAction(code, 'sprint', kb)) {
-        this.prevSprintHeld = true;
-        if (this.hunterId === 'jiahao' && this.isProne) {
-          this.triggerJiahaoSprintCancelProne();
-        }
-        if (this.controlPrefs.sprintToggle) {
-          this.sprintToggleActive = !this.sprintToggleActive;
-        }
-      } else if (matchesAction(code, 'crouch', kb)) {
-        this.handleCrouchPress();
-      } else if (matchesAction(code, 'reload', kb)) {
-        if (this.gameMode === 'speedrun' && !this.reloading) {
-          const activeW = this.getActiveWeapon();
-          if (this.isKnifeActive() || !activeW || activeW.ammo >= activeW.magSize) {
-            this.restartSpeedrun();
-            return;
-          }
-        }
-        if (this.reloading) {
-          this.attemptActiveReload();
-        } else {
-          this.startReload();
-        }
-      } else if (matchesAction(code, 'interact', kb)) {
-        this.handleInteractPress();
-      } else if (matchesAction(code, 'salvage', kb)) {
-        if (this.hunterId === 'jiahao') {
-          if (this.computeNearbyTerminal()) {
-            this.interactNearbyTerminal();
-          } else if (this.gameMode !== 'speedrun') {
-            this.salvageInspectedLoot();
-          }
-        } else if (this.gameMode === 'speedrun') {
-          this.triggerDiscardSkill();
-        } else {
-          this.salvageInspectedLoot();
-        }
-      } else if (matchesAction(code, 'nova', kb)) {
-        this.triggerActionSkill();
-      } else if (matchesAction(code, 'grenade', kb)) {
-        this.triggerGrenade();
-      } else if (matchesAction(code, 'grapple', kb)) {
-        this.triggerGrapple();
-      } else if (matchesAction(code, 'tossCoin', kb)) {
-        this.tossVaultCoin();
-      } else if (matchesAction(code, 'inspect', kb)) {
-        this.triggerInspect();
-      } else if (matchesAction(code, 'switchElement', kb)) {
-        if (this.hunterId === 'jiahao') {
-          // V12.2.2 Convenience alias (BV1mKbk6gENe 01:05): [C] can also sprint-cancel prone for Z <-> C left/right rhythm!
-          if (this.isProne) {
-            this.triggerJiahaoSprintCancelProne();
-          }
-        } else {
-          this.toggleWeaponElement();
-        }
-      } else if (matchesAction(code, 'cycleKnife', kb)) {
-        this.cycleKnifeSkin();
-      } else if (matchesAction(code, 'slot1', kb)) {
-        this.pressSlotKey('slot1');
-      } else if (matchesAction(code, 'slot2', kb)) {
-        this.pressSlotKey('slot2');
-      } else if (matchesAction(code, 'slot3', kb)) {
-        this.pressSlotKey('slot3');
-      } else if (matchesAction(code, 'slot4', kb)) {
-        this.pressSlotKey('slot4');
-      }
+      this.pressControlCode(code);
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
+      if (
+        (e.code === 'AltLeft' || e.code === 'AltRight') &&
+        this.hunterId === 'jiahao' &&
+        this.phase === 'playing'
+      ) {
+        e.preventDefault();
+      }
       this.keys.delete(e.code);
-      if (e.code === 'KeyZ') {
-        this.prevKeyZHeld = false;
-      }
-      if (matchesAction(e.code, 'sprint', this.controlPrefs.keybinds)) {
-        this.prevSprintHeld = false;
-      }
+      this.releaseControlCode(e.code);
     };
 
     const onPointerLockChange = () => {
@@ -4113,6 +5728,8 @@ export class FpsGameEngine {
       this.jiahaoJetBufferedFireTimer = 0;
       this.clearTriggerFlow();
       this.adsHeld = false;
+      this.tacticalStanceHeld = false;
+      this.tacticalStanceToggled = false;
       this.sprintToggleActive = false;
       this.crouchToggleActive = false;
       this.prevCrouchHeld = false;
@@ -4124,6 +5741,7 @@ export class FpsGameEngine {
 
     canvas.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('auxclick', onAuxClick);
     canvas.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('mousemove', onMouseMove);
     canvas.addEventListener('wheel', onWheel, { passive: true });
@@ -4135,6 +5753,7 @@ export class FpsGameEngine {
     return () => {
       canvas.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('auxclick', onAuxClick);
       canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('wheel', onWheel);
@@ -4149,10 +5768,132 @@ export class FpsGameEngine {
     };
   }
 
+  /** Unified keyboard + mouse-aux key dispatch (used by DOM listeners and headless tests) */
+  public pressControlCode(code: string): void {
+    if (this.phase !== 'playing') return;
+    const kb = this.controlPrefs.keybinds;
+
+    if (
+      this.hunterId === 'jiahao' &&
+      matchesCustomBindCode(code, this.controlPrefs.jiahaoJetKey, kb)
+    ) {
+      this.triggerJiahaoJet();
+      return;
+    }
+
+    if (code === 'KeyZ' && this.hunterId === 'jiahao') {
+      this.prevKeyZHeld = true;
+      this.triggerJiahaoPronePress(false);
+    } else if (
+      (code === 'AltLeft' || code === 'AltRight') &&
+      this.hunterId === 'jiahao' &&
+      !isAnyBoundCode(code, kb)
+    ) {
+      this.toggleJiahaoAutoDragonStep();
+    } else if (matchesAction(code, 'tacticalStance', kb)) {
+      this.triggerTacticalStancePress();
+    } else if (matchesAction(code, 'toggleLaser', kb)) {
+      this.toggleLaser();
+    } else if (matchesAction(code, 'jump', kb)) {
+      this.jumpBufferTimer = 0.14;
+    } else if (matchesAction(code, 'sprint', kb)) {
+      this.prevSprintHeld = true;
+      if (this.hunterId === 'jiahao' && this.isProne) {
+        this.triggerJiahaoSprintCancelProne();
+      } else if (
+        this.hunterId === 'jiahao' &&
+        !this.isKnifeActive() &&
+        this.getActiveWeapon()?.isAwm &&
+        (this.adsHeld || this.adsAlpha > 0.35) &&
+        this.tacticalStanceAlpha < 0.35
+      ) {
+        this.toggleAwmScopeZoom();
+        return;
+      }
+      if (this.controlPrefs.sprintToggle) {
+        this.sprintToggleActive = !this.sprintToggleActive;
+      }
+    } else if (matchesAction(code, 'crouch', kb)) {
+      this.handleCrouchPress();
+    } else if (matchesAction(code, 'reload', kb)) {
+      if (this.gameMode === 'speedrun' && !this.reloading) {
+        const activeW = this.getActiveWeapon();
+        if (this.isKnifeActive() || !activeW || activeW.ammo >= activeW.magSize) {
+          this.restartSpeedrun();
+          return;
+        }
+      }
+      if (this.reloading) {
+        this.attemptActiveReload();
+      } else {
+        this.startReload();
+      }
+    } else if (matchesAction(code, 'interact', kb)) {
+      this.handleInteractPress();
+    } else if (matchesAction(code, 'salvage', kb)) {
+      if (this.hunterId === 'jiahao') {
+        if (this.computeNearbyTerminal()) {
+          this.interactNearbyTerminal();
+        } else if (this.gameMode !== 'speedrun') {
+          this.salvageInspectedLoot();
+        }
+      } else if (this.gameMode === 'speedrun') {
+        this.triggerDiscardSkill();
+      } else {
+        this.salvageInspectedLoot();
+      }
+    } else if (matchesAction(code, 'nova', kb)) {
+      this.triggerActionSkill();
+    } else if (matchesAction(code, 'grenade', kb)) {
+      this.triggerGrenade();
+    } else if (matchesAction(code, 'grapple', kb)) {
+      this.triggerGrapple();
+    } else if (matchesAction(code, 'tossCoin', kb)) {
+      this.tossVaultCoin();
+    } else if (matchesAction(code, 'kick', kb) || (code === 'MouseMiddle' && !isAnyBoundCode('MouseMiddle', kb))) {
+      this.triggerKick();
+    } else if (matchesAction(code, 'inspect', kb)) {
+      this.triggerInspect();
+    } else if (matchesAction(code, 'switchElement', kb)) {
+      if (this.hunterId === 'jiahao') {
+        // V12.2.2 Convenience alias (BV1mKbk6gENe 01:05): [C] can also sprint-cancel prone for Z <-> C left/right rhythm!
+        if (this.isProne) {
+          this.triggerJiahaoSprintCancelProne();
+        }
+      } else {
+        this.toggleWeaponElement();
+      }
+    } else if (matchesAction(code, 'cycleKnife', kb)) {
+      this.cycleKnifeSkin();
+    } else if (matchesAction(code, 'slot1', kb)) {
+      this.pressSlotKey('slot1');
+    } else if (matchesAction(code, 'slot2', kb)) {
+      this.pressSlotKey('slot2');
+    } else if (matchesAction(code, 'slot3', kb)) {
+      this.pressSlotKey('slot3');
+    } else if (matchesAction(code, 'slot4', kb)) {
+      this.pressSlotKey('slot4');
+    }
+  }
+
+  public releaseControlCode(code: string): void {
+    const kb = this.controlPrefs.keybinds;
+    if (code === 'KeyZ') {
+      this.prevKeyZHeld = false;
+    }
+    if (matchesAction(code, 'sprint', kb)) {
+      this.prevSprintHeld = false;
+    }
+    if (matchesAction(code, 'tacticalStance', kb)) {
+      this.releaseTacticalStanceHold();
+    }
+  }
+
   public startNewRun(hunterId?: HunterId): void {
     this.pendingMouseDx = 0;
     this.pendingMouseDy = 0;
     if (hunterId) this.hunterId = hunterId;
+    this.syncEffectiveSfxProfile();
     const def = this.getHunterDef();
 
     // Daily Seed PRNG setup
@@ -4173,6 +5914,16 @@ export class FpsGameEngine {
     this.mods.fireRateMult = def.fireRateMult;
     this.mods.reloadSpeedMult = def.reloadSpeedMult;
     this.mods.shieldNova = def.shieldNovaOnBreak;
+    if (this.hunterId === 'jiahao') {
+      const awmBoltRank = this.meta.jiahaoRanks?.awmBolt ?? 0;
+      if (awmBoltRank > 0) {
+        this.mods.damageMult *= 1 + awmBoltRank * 0.05;
+        this.mods.fireRateMult *= 1 + awmBoltRank * 0.03;
+      }
+    }
+    this.jiahaoAwmTier = 1;
+    this.jiahaoAwmXp = 0;
+    this.jiahaoAwmOverclocks = 0;
 
     if (this.campaignEnabled) {
       const firstStage = CAMPAIGN_STAGES[0];
@@ -4208,6 +5959,8 @@ export class FpsGameEngine {
     this.playerX = arena.playerSpawn[0];
     this.playerY = arena.playerSpawn[1];
     this.playerZ = arena.playerSpawn[2];
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
     this.playerVx = 0;
     this.playerVy = 0;
     this.playerVz = 0;
@@ -4292,6 +6045,9 @@ export class FpsGameEngine {
     this.trainLasers = [];
     this.skyBossSpawned = false;
     this.skyReinforceTimer = 0;
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
+    this.skyVoidRespawns = 0;
     this.trainActivatedCars.clear();
     this.trainEngineDestroyed = false;
     this.trainEscapeActive = false;
@@ -4332,6 +6088,44 @@ export class FpsGameEngine {
     this.campaignBestCache = loadCampaignRecord();
     this.campaignStageEntrySnapshot = null;
     this.campaignPendingAdvance = null;
+    // V13 run-level reset
+    this.kickCooldown = 0;
+    this.kickAnimTimer = 0;
+    this.pogoStreak = 0;
+    this.recoilJumpDampTimer = 0;
+    this.equippedChips = [];
+    this.chipInventory = [];
+    this.chipFlashToast = null;
+    this.chipFlashToastTimer = 0;
+    this.chipChainDepth = 0;
+    this.chipOverchargeTimer = 0;
+    this.pendingChipChoices.clear();
+    this.towerLavaY = TOWER_LAVA_START_Y;
+    this.towerHighestFloor = 1;
+    this.towerBossSpawned = false;
+    this.towerLavaHurtCd = 0;
+    this.bossRetrySettlementLocked = false;
+    this.introCard = null;
+    this.delveDepth = 1;
+    this.delveRoomCleared = false;
+    this.delveExtractActive = false;
+    this.delveExtractTimer = 0;
+    this.delveExtractSpawnTimer = 0;
+    this.secureCaseItem = null;
+    this.stashState = loadVaultStash();
+    this.hordeTimeLeft = HORDE_DURATION_SEC;
+    this.hordeLevel = 1;
+    this.hordeXp = 0;
+    this.hordeXpNext = getHordeXpForLevel(1);
+    this.hordeSpawnTimer = 0;
+    this.hordeOrbitalRanks = defaultHordeOrbitalRanks();
+    this.xpGems = [];
+    this.orbitalBlades = [];
+    this.autoDrones = [];
+    this.hordeBladeHitCds.clear();
+    this.hordeOrbitalStrikeTimer = 4.0;
+    this.hordeBoss3MinSpawned = false;
+    this.hordeBossFinalSpawned = false;
 
     const baseLoadout = createStarterLoadout(this.hunterId, this.rng);
     this.weapons =
@@ -4339,6 +6133,27 @@ export class FpsGameEngine {
         ? baseLoadout.map((w) => upgradeWeaponToWave(w, startWave).weapon)
         : baseLoadout;
     this.backpack = [];
+    // V13 Starter Trigger Chip (non-speedrun) + Optional Vault Stash Bring-In!
+    if (this.gameMode !== 'speedrun') {
+      const starterChip =
+        this.hunterId === 'jiahao'
+          ? createTriggerChip('on-parry-or-kick', 'micro-missile-salvo', 'rare')
+          : createTriggerChip('on-slide', 'auto-toss-coin', 'rare');
+      this.equippedChips.push(starterChip);
+      if (this.selectedStashLoadoutUids.length > 0 && this.hunterId !== 'jiahao') {
+        let broughtSlot = 0;
+        for (const uid of this.selectedStashLoadoutUids) {
+          const entry = this.stashState.items.find((it) => it.uid === uid);
+          if (!entry) continue;
+          if (entry.kind === 'weapon' && broughtSlot < 2) {
+            this.weapons[broughtSlot] = { ...entry.weapon, ammo: entry.weapon.magSize };
+            broughtSlot += 1;
+          } else if (entry.kind === 'chip') {
+            this.grantTriggerChip(cloneTriggerChip(entry.chip), true);
+          }
+        }
+      }
+    }
     this.activeSlot = 0;
     this.lastGunSlot = 0;
     this.grenadeCooldown = 0;
@@ -4363,7 +6178,16 @@ export class FpsGameEngine {
     this.swapTimer = 0;
     this.pendingSlot = null;
     this.adsAlpha = 0;
+    this.tacticalStanceAlpha = 0;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
+    this.laserEnabled = this.controlPrefs.laserDefaultOn;
+    this.awmScopeZoom = 3;
+    this.awmScopeZoomAlpha = 0;
+    this.laserHitValid = false;
+    this.laserHitEnemy = false;
     this.fovDeg = BASE_FOV_DEG;
+    this.fovSnapPending = false;
     this.inspectTimer = 0;
     this.inspectKind = 'none';
     this.inspectBanner = null;
@@ -4377,6 +6201,13 @@ export class FpsGameEngine {
     this.meleeCooldown = 0;
     this.meleeSwingTimer = 0;
     this.meleeSwingHeavy = false;
+    this.meleeComboStep = 0;
+    this.meleeNextComboStep = 0;
+    this.meleeComboResetTimer = 0;
+    this.knifeDrawVariant = 0;
+    this.knifeDrawStyle = 'toss';
+    this.knifeDrawLockPunched = true;
+    this.meleeHoldArmed = true;
     this.elementSwitchTimer = 0;
     this.lastRunRank = null;
     this.hitMarkerTimer = 0;
@@ -4389,6 +6220,10 @@ export class FpsGameEngine {
     this.killFlashTimer = 0;
     this.camPunchPitch = 0;
     this.camPunchPitchVel = 0;
+    this.xpGems = [];
+    this.orbitalBlades = [];
+    this.autoDrones = [];
+    this.towerLavaY = TOWER_LAVA_START_Y;
     this.camPunchRoll = 0;
     this.camPunchRollVel = 0;
     this.fovKick = 0;
@@ -4477,6 +6312,7 @@ export class FpsGameEngine {
     } else {
       this.initWorldModeRun();
     }
+    this.triggerStageIntroBriefing();
     this.syncActiveMusicTrack(false);
     this.requestPointerLock();
     this.emitHud(true);
@@ -4574,9 +6410,13 @@ export class FpsGameEngine {
   public pressSlotKey(action: 'slot1' | 'slot2' | 'slot3' | 'slot4'): void {
     if (this.phase !== 'playing') return;
     if (this.hunterId === 'jiahao' && (action === 'slot2' || action === 'slot4')) {
+      this.triggerJiahaoEmote(action === 'slot2' ? 'thumbs-down' : 'iced-tea-shot');
       return;
     }
     if (action === 'slot1') {
+      if (this.hunterId === 'jiahao' && this.jiahaoEmoteKind !== 'none' && this.activeSlot === 0 && this.pendingSlot === null) {
+        this.cancelJiahaoEmote();
+      }
       this.switchSlot(0);
     } else if (action === 'slot2') {
       this.switchSlot(1);
@@ -4592,9 +6432,30 @@ export class FpsGameEngine {
     }
   }
 
-  /** V11.5 Wheel cycle order: [0 (主1), 1 (主2), KNIFE_SLOT (3 刀), 2 (副4)] */
+  /** V11.5 Wheel cycle order: [0 (主1), 1 (主2), KNIFE_SLOT (3 刀), 2 (副4)] — or AWM 3x/7x zoom / 3P orbit zoom! */
   public cycleWeaponWheel(deltaY: number): void {
     if (this.phase !== 'playing') return;
+    if (this.jiahaoEmoteKind === 'iced-tea-shot' && this.jiahaoEmoteTimer > 0) {
+      this.jiahaoEmoteCamDist = clamp(
+        this.jiahaoEmoteCamDist + (deltaY > 0 ? 0.28 : -0.28),
+        2.2,
+        4.6
+      );
+      return;
+    }
+    if (
+      !this.isKnifeActive() &&
+      this.getActiveWeapon()?.isAwm &&
+      (this.adsHeld || this.adsAlpha > 0.25) &&
+      this.tacticalStanceAlpha < 0.35
+    ) {
+      if (deltaY < 0) {
+        this.setAwmScopeZoom(7);
+      } else if (deltaY > 0) {
+        this.setAwmScopeZoom(3);
+      }
+      return;
+    }
     const slots = [0, 1, KNIFE_SLOT, 2].filter((s) => s === KNIFE_SLOT || s < this.weapons.length);
     if (slots.length <= 1) return;
     const current = this.pendingSlot ?? this.activeSlot;
@@ -4629,14 +6490,28 @@ export class FpsGameEngine {
     this.resetViewModelRecoil();
     this.cancelInspect();
     this.meleeSwingTimer = 0;
+    this.meleeSwingHeavy = false;
+    this.meleeComboStep = 0;
+    this.meleeNextComboStep = 0;
+    this.meleeComboResetTimer = 0;
 
     if (idx === KNIFE_SLOT) {
       this.adsHeld = false;
+      this.tacticalStanceHeld = false;
+      this.tacticalStanceToggled = false;
       this.activeSlot = KNIFE_SLOT;
       this.pendingSlot = null;
       this.swapTimer = 0;
       this.weaponDrawTimer = 0;
       this.weaponTwitchTimer = 0;
+      // 刚开完枪仍按着 LMB：先松开才允许长按连砍（新按下仍立即出刀）
+      this.meleeHoldArmed = !this.fireHeld;
+      if (prevWasGun) {
+        // 开镜切刀 = 瞬间退镜：ADS/战术姿态归零，FOV 下一帧直接落腰射
+        if (this.adsAlpha > 0.02 || this.tacticalStanceAlpha > 0.02) this.fovSnapPending = true;
+        this.adsAlpha = 0;
+        this.tacticalStanceAlpha = 0;
+      }
       if (this.phase === 'inventory' || this.phase === 'paused') {
         this.knifeHolsterGraceTimer = 0;
         this.knifeDrawTimer = 0;
@@ -4699,6 +6574,23 @@ export class FpsGameEngine {
     if (this.phase !== 'upgrade') return;
     this.appliedUpgrades.push(upgradeId);
 
+    // V13 Horde Bonk Orbital Sub-Weapons & Trigger Chip Draft Picks
+    if (upgradeId.startsWith('horde-')) {
+      const subId = upgradeId.slice(6) as OrbitalSubWeaponId;
+      if (subId in this.hordeOrbitalRanks) {
+        const meta = ORBITAL_SUBWEAPON_META[subId];
+        this.hordeOrbitalRanks[subId] = Math.min(meta.maxRank, (this.hordeOrbitalRanks[subId] ?? 0) + 1);
+        this.syncHordeOrbitals();
+        this.showBanner(`⚡ ${meta.name} 升至 Lv.${this.hordeOrbitalRanks[subId]}!`, meta.accentHex, 1.8);
+      }
+    } else if (upgradeId.startsWith('v13-chip-')) {
+      const chip = this.pendingChipChoices.get(upgradeId);
+      if (chip) {
+        this.pendingChipChoices.delete(upgradeId);
+        this.grantTriggerChip(chip, true);
+      }
+    }
+
     switch (upgradeId) {
       case 'crit-ricochet':
         this.mods.critChanceBonus += 0.1;
@@ -4716,8 +6608,8 @@ export class FpsGameEngine {
         this.mods.dashMines = true;
         break;
       case 'overclock-rof':
-        this.mods.fireRateMult *= 1.22;
-        this.mods.damageMult *= 1.12;
+        this.mods.fireRateMult *= 1.16;
+        this.mods.damageMult *= 1.08;
         break;
       case 'quick-hands':
         this.mods.reloadSpeedMult *= 1.35;
@@ -4743,16 +6635,16 @@ export class FpsGameEngine {
         this.mods.vampHealShield += 16;
         break;
       case 'heavy-caliber':
-        this.mods.damageMult *= 1.26;
+        this.mods.damageMult *= 1.16;
         this.mods.pierceBonus += 1;
         break;
       case 'orbital-echo':
-        this.mods.novaCooldownMult *= 0.7;
-        this.mods.novaPowerMult *= 1.4;
+        this.mods.novaCooldownMult *= 0.72;
+        this.mods.novaPowerMult *= 1.32;
         break;
       case 'second-wind-pro':
         this.mods.ffylBonusTime += 3;
-        this.mods.critMultBonus += 0.35;
+        this.mods.critMultBonus += 0.25;
         break;
       case 'lucky-vault': {
         this.mods.luckyLoot += 1.4;
@@ -4767,12 +6659,12 @@ export class FpsGameEngine {
         break;
       }
       case 'cryo-shatter':
-        this.mods.critMultBonus += 0.5;
+        this.mods.critMultBonus += 0.32;
         this.mods.critChanceBonus += 0.08;
         break;
       // V4 Build Archetype & Chaos Upgrades
       case 'shadow-backstab':
-        this.mods.backstabCritMult *= 1.85;
+        this.mods.backstabCritMult *= 1.65;
         this.mods.backstabResetsSlide = true;
         break;
       case 'blade-vortex':
@@ -4783,32 +6675,32 @@ export class FpsGameEngine {
         this.mods.styleScaling = true;
         break;
       case 'aerial-gunsmith':
-        this.mods.aerialDamageMult *= 1.6;
+        this.mods.aerialDamageMult *= 1.52;
         this.mods.aerialSpreadMult *= 0.6;
         break;
       case 'perfect-reload-pro':
-        this.mods.perfectReloadDmgMult = Math.max(this.mods.perfectReloadDmgMult, 1.55);
+        this.mods.perfectReloadDmgMult = Math.max(this.mods.perfectReloadDmgMult, 1.42);
         this.mods.perfectReloadShield += 20;
         break;
       case 'elemental-catalyst':
-        this.mods.reactionDamageMult *= 1.65;
-        this.mods.reactionRadiusMult *= 1.35;
+        this.mods.reactionDamageMult *= 1.52;
+        this.mods.reactionRadiusMult *= 1.3;
         break;
       case 'tediore-cluster':
         this.mods.tedioreCluster = true;
         break;
       case 'chaos-glass-cannon':
         this.mods.chaosGlassCannon = true;
-        this.mods.damageMult *= 1.75;
-        this.mods.novaPowerMult *= 1.35;
+        this.mods.damageMult *= 1.42;
+        this.mods.novaPowerMult *= 1.25;
         if (!this.mods.shieldLockedZero) {
           this.maxShield = Math.max(10, Math.round(this.maxShield * 0.65));
           this.shield = Math.min(this.shield, this.maxShield);
         }
         break;
       case 'chaos-headhunter':
-        this.mods.critMultBonus += 1.1;
-        this.mods.bodyDamageMult *= 0.8;
+        this.mods.critMultBonus += 0.65;
+        this.mods.bodyDamageMult *= 0.72;
         break;
       case 'chaos-blood-pact':
         this.maxHp += 110;
@@ -4818,6 +6710,82 @@ export class FpsGameEngine {
         this.mods.shieldLockedZero = true;
         this.maxShield = 0;
         this.shield = 0;
+        break;
+      // V12.4 Hunter Jiahao Exclusive 16-Card Build Pool (V13.1 anti-inflation tuned)
+      case 'jh-quick-bolt':
+        this.mods.fireRateMult *= 1.14;
+        this.mods.damageMult *= 1.07;
+        break;
+      case 'jh-dragon-pierce':
+        this.mods.damageMult *= 1.14;
+        this.mods.pierceBonus += 2;
+        this.mods.jhPierceDamageStep += 0.12;
+        break;
+      case 'jh-headshot-ricochet':
+        this.mods.critChanceBonus += 0.1;
+        this.mods.critRicochet = true;
+        this.mods.jhHeadshotShieldHeal += 15;
+        break;
+      case 'jh-tactical-focus':
+        this.mods.jhTacticalFocusDmgMult *= 1.16;
+        this.mods.jhTacticalFocusCritMultAdd += 0.3;
+        break;
+      case 'jh-jet-overdrive':
+        this.mods.jhJetCooldownMult *= 0.78;
+        this.mods.jhJetStateDmgMult *= 1.2;
+        this.novaMaxCooldown = this.getEffectiveActionSkillCooldown();
+        this.dashMaxCooldown = this.novaMaxCooldown;
+        break;
+      case 'jh-apex-sniper':
+        this.mods.aerialDamageMult *= 1.32;
+        this.mods.aerialSpreadMult *= 0.55;
+        this.mods.jhAirKillHealHp += 16;
+        this.mods.jhAirKillHealShield += 22;
+        break;
+      case 'jh-kinetic-surge':
+        this.mods.jhKineticShockwave = true;
+        this.mods.jhKineticSpeedBonus += 0.12;
+        break;
+      case 'jh-jet-shrapnel':
+        this.mods.jhJetShrapnel = true;
+        break;
+      case 'jh-c4-twin':
+        this.mods.jhC4CooldownMult *= 0.78;
+        this.mods.jhC4DamageMult *= 1.28;
+        this.mods.jhC4RadiusMult *= 1.25;
+        this.grenadeMaxCooldown = this.getEffectiveGrenadeCooldown();
+        break;
+      case 'jh-c4-shockwave':
+        this.mods.jhC4Shockwave = true;
+        break;
+      case 'jh-c4-snipe-detonate':
+        this.mods.jhC4SnipeDetonate = true;
+        break;
+      case 'jh-gambler-nerve':
+        this.mods.jhGamblerNerve = true;
+        break;
+      case 'jh-dragon-evade':
+        this.mods.jhDragonEvade = true;
+        break;
+      case 'jh-parry-master':
+        this.mods.jhParryMaster = true;
+        break;
+      case 'jh-chaos-one-shot':
+        this.mods.damageMult *= 1.4;
+        this.mods.critMultBonus += 0.55;
+        this.mods.bodyDamageMult *= 0.65;
+        if (!this.mods.shieldLockedZero) {
+          this.maxShield = Math.max(10, Math.round(this.maxShield * 0.65));
+          this.shield = Math.min(this.shield, this.maxShield);
+        }
+        break;
+      case 'jh-chaos-zero-miss':
+        this.mods.fireRateMult *= 1.22;
+        this.moveSpeed = Number((this.moveSpeed * 1.16).toFixed(2));
+        this.mods.vampHealHp += 18;
+        this.mods.vampHealShield += 20;
+        this.maxHp = Math.max(40, Math.round(this.maxHp * 0.75));
+        this.hp = Math.min(this.hp, this.maxHp);
         break;
     }
 
@@ -4831,7 +6799,7 @@ export class FpsGameEngine {
     // V9 Extra Upgrade Route Bonus: stay in 'upgrade' phase for 2nd card selection!
     if (this.pendingExtraUpgrades > 0) {
       this.pendingExtraUpgrades -= 1;
-      this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng);
+      this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng, this.hunterId);
       this.emitHud(true);
       return;
     }
@@ -5049,7 +7017,7 @@ export class FpsGameEngine {
     this.vampiricProjectileOwner.clear();
     this.bossCrystalsBrokenThisBoss = false;
     this.slotMachine.usesThisWave = 0;
-    this.eliteQuota = waveNum >= 2 ? Math.min(3, Math.floor(waveNum / 2)) : 0;
+    this.eliteQuota = waveNum >= 2 ? Math.min(4, Math.floor((waveNum + 1) / 2)) : 0;
 
     // V9.2 Per-Wave transient reset — pure Exterminate wave flow (no route gates, timers, beacons, or pylons)
     this.vaultCoins = [];
@@ -5212,65 +7180,81 @@ export class FpsGameEngine {
       sy = spec.isAerial ? Math.max(bestPad[1], sampleDropFloorHeight(sx, sz)) + 2.4 + this.rng() * 1.1 : sampleDropFloorHeight(sx, sz);
     }
 
-    const scale = (1 + (this.wave - 1) * 0.28) * mayhem.enemyHpMult;
+    // V13.1 Stronger, more engaging enemy durability & agility scaling (prevents passive shooting-gallery fights)
+    const scale = (1 + (this.wave - 1) * 0.34) * mayhem.enemyHpMult;
+    const speedScale = 1 + Math.min(0.28, (this.wave - 1) * 0.032);
     let maxShield = 0;
     let maxArmor = 0;
-    let maxFlesh = Math.round(102 * scale);
-    let speed = 5.4;
+    let maxFlesh = Math.round(145 * scale);
+    let speed = 6.0;
     let scoreValue = 120;
 
     if (kind === 'raider') {
-      maxFlesh = Math.round(113 * scale);
-      speed = 6.2;
+      maxFlesh = Math.round(155 * scale);
+      speed = 6.7 * speedScale;
       scoreValue = 110;
     } else if (kind === 'trooper') {
-      maxShield = Math.round(108 * scale);
-      maxFlesh = Math.round(94 * scale);
-      speed = 4.9;
+      maxShield = Math.round(155 * scale);
+      maxFlesh = Math.round(135 * scale);
+      speed = 5.7 * speedScale;
       scoreValue = 165;
     } else if (kind === 'loader') {
-      maxArmor = Math.round(242 * scale);
-      maxFlesh = Math.round(127 * scale);
-      speed = 3.7;
+      maxArmor = Math.round(360 * scale);
+      maxFlesh = Math.round(185 * scale);
+      speed = 4.3 * speedScale;
       scoreValue = 280;
     } else if (kind === 'drone') {
-      maxShield = Math.round(66 * scale);
-      maxArmor = Math.round(62 * scale);
+      maxShield = Math.round(95 * scale);
+      maxArmor = Math.round(85 * scale);
       maxFlesh = 0;
-      speed = 7.4;
+      speed = 8.4 * speedScale;
       scoreValue = 190;
     } else if (kind === 'goblin') {
-      maxShield = Math.round(127 * scale);
-      maxFlesh = Math.round(186 * scale);
-      speed = 7.6;
+      maxShield = Math.round(195 * scale);
+      maxFlesh = Math.round(265 * scale);
+      speed = 8.2 * speedScale;
       scoreValue = 650;
     } else if (kind === 'stalker') {
-      maxShield = Math.round(88 * scale);
-      maxFlesh = Math.round(108 * scale);
-      speed = 5.2;
+      maxShield = Math.round(135 * scale);
+      maxFlesh = Math.round(155 * scale);
+      speed = 6.0 * speedScale;
       scoreValue = 260;
     } else if (kind === 'weaver') {
-      maxShield = Math.round(159 * scale);
-      maxFlesh = Math.round(117 * scale);
-      speed = 4.6;
+      maxShield = Math.round(230 * scale);
+      maxFlesh = Math.round(165 * scale);
+      speed = 5.4 * speedScale;
       scoreValue = 300;
     } else if (kind === 'archon') {
-      maxShield = Math.round(718 * scale);
-      maxArmor = Math.round(718 * scale);
-      maxFlesh = Math.round(800 * scale);
-      speed = 5.6;
+      maxShield = Math.round(1300 * scale);
+      maxArmor = Math.round(1300 * scale);
+      maxFlesh = Math.round(1450 * scale);
+      speed = 6.3 * speedScale;
       scoreValue = 2600;
+    } else if (kind === 'tesseract') {
+      maxShield = Math.round(980 * scale);
+      maxArmor = Math.round(1050 * scale);
+      maxFlesh = Math.round(1750 * scale);
+      speed = 4.8 * speedScale;
+      scoreValue = 3200;
     } else {
-      maxShield = Math.round(635 * scale);
-      maxArmor = Math.round(662 * scale);
-      maxFlesh = Math.round(718 * scale);
-      speed = 4.4;
+      maxShield = Math.round(1150 * scale);
+      maxArmor = Math.round(1200 * scale);
+      maxFlesh = Math.round(1350 * scale);
+      speed = 4.9 * speedScale;
       scoreValue = 1500;
     }
 
     // V7 4-Affix Elite Promotion
     let eliteAffix: EliteAffixId | undefined = forcedEliteAffix;
-    if (!eliteAffix && !customPos && kind !== 'boss' && kind !== 'archon' && kind !== 'goblin' && this.eliteQuota > 0) {
+    if (
+      !eliteAffix &&
+      !customPos &&
+      kind !== 'boss' &&
+      kind !== 'archon' &&
+      kind !== 'tesseract' &&
+      kind !== 'goblin' &&
+      this.eliteQuota > 0
+    ) {
       this.eliteQuota -= 1;
       eliteAffix = ELITE_AFFIX_LIST[Math.floor(this.rng() * ELITE_AFFIX_LIST.length) % ELITE_AFFIX_LIST.length];
     }
@@ -5352,9 +7336,22 @@ export class FpsGameEngine {
             missileCooldown: 5.2,
           }
         : {}),
+      ...(kind === 'tesseract'
+        ? {
+            phase2Triggered: false,
+            laserCooldown: 5.0,
+            missileCooldown: 4.4,
+            meteorCooldown: 6.0,
+            modularOrbitAngle: 0,
+            modularParts: this.createTesseractParts(sx, sy + headOffsetY, sz, scale),
+          }
+        : {}),
     };
 
     this.enemies.push(e);
+    if (kind === 'boss' || kind === 'archon' || kind === 'tesseract') {
+      this.triggerBossIntroBriefing(kind);
+    }
     if (kind === 'goblin' && arena.hasGroundPlane !== false) {
       this.sound.playGoblinLaugh();
       this.showBanner('💎 黄金狂徒出没 · 22s 内击杀掉红字神装!', '#FFB900', 2.2);
@@ -6304,6 +8301,7 @@ export class FpsGameEngine {
       }
       this.sound.playPerfectReload();
       this.addStylePoints('perfect-reload', '完美换弹!', 20, '#FFD700');
+      this.emitChipTrigger('on-perfect-reload');
       this.evaluateAchievements();
       this.emitHud();
       return 'perfect';
@@ -6513,39 +8511,54 @@ export class FpsGameEngine {
     this.knifeHolsterGraceTimer = 0;
     this.knifeDrawTimer = 0;
     this.pulseBulletTime(0.24);
+    const skinMeta = KNIFE_SKIN_MAP[this.knifeSkin];
+    const combat = skinMeta.combat;
+    let activeComboStep: 0 | 1 | 2 = 0;
+    if (heavy) {
+      this.meleeComboStep = 0;
+      this.meleeNextComboStep = 0;
+      this.meleeComboResetTimer = 0;
+    } else {
+      activeComboStep = this.meleeComboResetTimer > 0 ? this.meleeNextComboStep : 0;
+      this.meleeComboStep = activeComboStep;
+      this.meleeNextComboStep = ((activeComboStep + 1) % 3) as 0 | 1 | 2;
+      this.meleeComboResetTimer = combat.lightCooldowns[activeComboStep] + 0.72;
+    }
     this.meleeSwingHeavy = heavy;
-    this.meleeSwingDuration = heavy ? 0.42 : 0.28;
+    this.meleeSwingDuration = heavy ? combat.heavyDuration : combat.lightDurations[activeComboStep];
     this.meleeSwingTimer = this.meleeSwingDuration;
-    this.meleeCooldown = heavy ? 0.72 : 0.38;
-    this.sound.playKnifeSwing(heavy);
-    this.shakeMag = Math.max(this.shakeMag, heavy ? 0.34 : 0.16);
-    // V8 Melee camera whip spring impulse
-    const whipSign = heavy ? -1 : 1;
-    this.camPunchRollVel += whipSign * (heavy ? 0.85 : 0.58);
-    this.camPunchPitchVel += heavy ? 0.34 : -0.16;
-    this.fovKickVel += heavy ? 34 : 18;
-    this.camPunchRoll = clamp(this.camPunchRoll + whipSign * (heavy ? 0.016 : 0.01), -0.055, 0.055);
-    this.fovKick = clamp(this.fovKick + (heavy ? 0.65 : 0.32), -3.2, 4.2);
+    this.meleeCooldown = heavy ? combat.heavyCooldown : combat.lightCooldowns[activeComboStep];
+    this.sound.playKnifeSwing(heavy, this.knifeSkin, activeComboStep);
+    const finisherBoost = !heavy && activeComboStep === 2 ? 1.28 : 1.0;
+    this.shakeMag = Math.max(this.shakeMag, heavy ? 0.34 : 0.16 * finisherBoost);
+    // V8 Melee camera whip spring impulse (alternates roll direction across 3-hit light combo!)
+    const whipSign = heavy ? -1 : activeComboStep === 1 ? -1 : 1;
+    this.camPunchRollVel += whipSign * (heavy ? 0.85 : 0.56 * finisherBoost);
+    this.camPunchPitchVel += heavy ? 0.34 : activeComboStep === 2 ? 0.24 : -0.16;
+    this.fovKickVel += heavy ? 34 : 18 * finisherBoost;
+    this.camPunchRoll = clamp(this.camPunchRoll + whipSign * (heavy ? 0.016 : 0.01 * finisherBoost), -0.055, 0.055);
+    this.fovKick = clamp(this.fovKick + (heavy ? 0.65 : 0.32 * finisherBoost), -3.2, 4.2);
 
     const eye = this.getEyePos();
     const fwd = cameraForward(this.yaw, this.pitch);
     const right = cameraRight(this.yaw);
     const up = cameraUp(this.yaw, this.pitch);
-    const skinMeta = KNIFE_SKIN_MAP[this.knifeSkin];
     const inBladeStorm = this.isActionSkillActiveFor('rift-blade-storm');
 
-    // Visual slash arc tracer in front of camera
-    const slashSpan = heavy ? 0.38 : 0.85;
-    const slashDist = heavy ? 2.15 : 1.75;
+    // Visual slash arc tracer in front of camera (mirrors direction on backhand step 1)
+    const slashSpan = heavy ? 0.34 : activeComboStep === 1 ? -0.88 : 0.85;
+    const slashDist = heavy ? 2.15 : 1.72 + (combat.lightReaches[activeComboStep] - 3.3) * 0.28;
+    const yStart = heavy ? -0.25 : activeComboStep === 1 ? -0.18 : 0.22;
+    const yEnd = heavy ? 0.05 : activeComboStep === 1 ? 0.26 : -0.26;
     const p0: Vec3 = [
-      eye[0] + fwd[0] * slashDist - right[0] * slashSpan + up[0] * (heavy ? -0.25 : 0.22),
-      eye[1] + fwd[1] * slashDist - right[1] * slashSpan + up[1] * (heavy ? -0.25 : 0.22),
-      eye[2] + fwd[2] * slashDist - right[2] * slashSpan + up[2] * (heavy ? -0.25 : 0.22),
+      eye[0] + fwd[0] * slashDist - right[0] * slashSpan + up[0] * yStart,
+      eye[1] + fwd[1] * slashDist - right[1] * slashSpan + up[1] * yStart,
+      eye[2] + fwd[2] * slashDist - right[2] * slashSpan + up[2] * yStart,
     ];
     const p1: Vec3 = [
-      eye[0] + fwd[0] * (slashDist + (heavy ? 0.8 : 0.1)) + right[0] * slashSpan - up[0] * (heavy ? -0.05 : 0.26),
-      eye[1] + fwd[1] * (slashDist + (heavy ? 0.8 : 0.1)) + right[1] * slashSpan - up[1] * (heavy ? -0.05 : 0.26),
-      eye[2] + fwd[2] * (slashDist + (heavy ? 0.8 : 0.1)) + right[2] * slashSpan - up[2] * (heavy ? -0.05 : 0.26),
+      eye[0] + fwd[0] * (slashDist + (heavy ? 0.8 : 0.14)) + right[0] * slashSpan + up[0] * yEnd,
+      eye[1] + fwd[1] * (slashDist + (heavy ? 0.8 : 0.14)) + right[1] * slashSpan + up[1] * yEnd,
+      eye[2] + fwd[2] * (slashDist + (heavy ? 0.8 : 0.14)) + right[2] * slashSpan + up[2] * yEnd,
     ];
     this.tracers.push({
       x0: p0[0],
@@ -6557,16 +8570,17 @@ export class FpsGameEngine {
       rgb: inBladeStorm ? [1.0, 0.22, 0.45] : skinMeta.glowRgb,
       life: heavy ? 0.16 : 0.11,
       maxLife: heavy ? 0.16 : 0.11,
-      width: heavy ? 0.062 : 0.044,
+      width: heavy ? 0.062 : activeComboStep === 2 ? 0.052 : 0.044,
     });
 
-    const reach = (heavy ? 3.85 : 3.3) * this.mods.meleeRangeMult;
+    const reach = (heavy ? combat.heavyReach : combat.lightReaches[activeComboStep]) * this.mods.meleeRangeMult;
     const coneMinDot = heavy ? 0.72 : 0.52;
     const aerialMult = this.isAirborne() ? this.mods.aerialDamageMult : 1;
     const styleDmgMult = this.getStyleDamageMult();
     const onBeatMelee = this.checkRhythmAction();
+    const rawKnifeDmg = heavy ? 128 * combat.heavyDmgMult : 74 * combat.lightDmgMults[activeComboStep];
     const baseDmg = Math.round(
-      (heavy ? 128 : 74) *
+      rawKnifeDmg *
         (1 + (this.wave - 1) * 0.22) *
         this.mods.damageMult *
         aerialMult *
@@ -6574,16 +8588,7 @@ export class FpsGameEngine {
         styleDmgMult *
         (onBeatMelee ? 1.35 : 1.0)
     );
-    const meleeElem: ElementId =
-      this.knifeSkin === 'karambit'
-        ? 'cryo'
-        : this.knifeSkin === 'katana' || this.knifeSkin === 'scythe'
-          ? 'incendiary'
-          : this.knifeSkin === 'phase'
-            ? 'shock'
-            : this.knifeSkin === 'kunai'
-              ? 'corrosive'
-              : 'kinetic';
+    const meleeElem: ElementId = combat.element;
 
     // V9 4th-Slot Knife Projectile Parry (4.2m cone, 65deg): reflect enemy shots & homing missiles at >=48 m/s!
     const parryCos = Math.cos((65 * Math.PI) / 180);
@@ -6614,7 +8619,13 @@ export class FpsGameEngine {
         dir = vec3Normalize([bestTargetPos[0] - ox, bestTargetPos[1] - oy, bestTargetPos[2] - oz]);
       }
       const speed = Math.max(48, origSpd * 3.0);
-      const parryDmg = Math.max(165, Math.round((135 + this.wave * 28) * this.mods.damageMult * styleDmgMult));
+      const jhParryRank = this.getJiahaoMetaRank('dragonParry');
+      const jhParryDmgMult =
+        (1 + jhParryRank * 0.08) * (this.hunterId === 'jiahao' && this.mods.jhParryMaster ? 2.0 : 1.0);
+      const parryDmg = Math.max(
+        165,
+        Math.round((135 + this.wave * 28) * this.mods.damageMult * styleDmgMult * jhParryDmgMult)
+      );
       this.parriedProjectiles.push({
         id: this.nextEntityId++,
         x: ox,
@@ -6631,15 +8642,21 @@ export class FpsGameEngine {
       });
     };
 
+    const jhParryRangeMult =
+      (1 + this.getJiahaoMetaRank('dragonParry') * 0.08) *
+      (this.hunterId === 'jiahao' && this.mods.jhParryMaster ? 1.45 : 1.0);
+    const parryDistMax = 4.2 * jhParryRangeMult;
+    const parryCloseDist = 1.25 * jhParryRangeMult;
+
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const pr = this.enemyProjectiles[i];
       const dx = pr.x - eye[0];
       const dy = pr.y - eye[1];
       const dz = pr.z - eye[2];
       const dist = Math.hypot(dx, dy, dz);
-      if (dist <= 4.2) {
+      if (dist <= parryDistMax) {
         const dot = dist > 0.01 ? (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / dist : 1;
-        if (dot >= parryCos || dist <= 1.25) {
+        if (dot >= parryCos || dist <= parryCloseDist) {
           const origSpd = Math.hypot(pr.vx, pr.vy, pr.vz);
           this.vampiricProjectileOwner.delete(pr.id);
           this.enemyProjectiles.splice(i, 1);
@@ -6654,9 +8671,9 @@ export class FpsGameEngine {
       const dy = ms.y - eye[1];
       const dz = ms.z - eye[2];
       const dist = Math.hypot(dx, dy, dz);
-      if (dist <= 4.2) {
+      if (dist <= parryDistMax) {
         const dot = dist > 0.01 ? (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / dist : 1;
-        if (dot >= parryCos || dist <= 1.25) {
+        if (dot >= parryCos || dist <= parryCloseDist) {
           const origSpd = Math.hypot(ms.vx, ms.vy, ms.vz);
           this.homingMissiles.splice(i, 1);
           spawnReflectedOrb(ms.x, ms.y, ms.z, origSpd);
@@ -6686,6 +8703,28 @@ export class FpsGameEngine {
       this.pushText(px, py + 0.35, pz, '⚡ 弹反 PARRY!!', '#FFB900', 25, true, true, undefined, 'callout');
       this.emitComicSfx(px, py + 0.62, pz, '叮!', '#FFF3A1');
       this.addStylePoints('parry', '极光弹反!', 45, '#FFB900');
+      this.emitChipTrigger('on-parry-or-kick', [px, py, pz]);
+      if (this.hunterId === 'jiahao') {
+        this.grantJiahaoAwmXp(18 * parriedCount, '极光弹反');
+        if (this.mods.jhParryMaster) {
+          this.novaCooldown = 0;
+          this.dashCooldown = 0;
+          this.grenadeCooldown = 0;
+          this.jiahaoParryEmpoweredShots = Math.min(3, this.jiahaoParryEmpoweredShots + 1);
+          this.pushText(
+            px,
+            py + 0.75,
+            pz,
+            '⚡ 弹反充能 · 下发 AWM +60%!',
+            '#22E58A',
+            20,
+            true,
+            false,
+            undefined,
+            'callout'
+          );
+        }
+      }
       this.emitHud();
     }
 
@@ -6853,7 +8892,7 @@ export class FpsGameEngine {
         e.flesh > 0 &&
         e.flesh <= e.maxFlesh * 0.35;
       const isCrit = heavy || isBackstab || isHead || isExecute;
-      const critMult = isBackstab || isHead ? 2.25 : heavy ? 1.65 : 1.45;
+      const critMult = isHead ? combat.headshotMult : isBackstab ? 2.25 : heavy ? 1.65 : 1.45;
       const finalMeleeBase = Math.round(
         (isBackstab ? baseDmg * this.mods.backstabCritMult : baseDmg) * (isExecute ? 2.4 : 1.0)
       );
@@ -7079,6 +9118,10 @@ export class FpsGameEngine {
     this.pulseBulletTime(0.28);
     this.checkRhythmAction();
     this.sound.playSlideDash();
+    this.emitChipTrigger('on-slide');
+    if (this.gameMode === 'horde-bonk' && (this.hordeOrbitalRanks['slide-arc'] ?? 0) > 0) {
+      this.spawnHordeSlideArc(this.playerX, this.playerY, this.playerZ);
+    }
 
     if (this.mods.dashMines) {
       const w = this.getActiveWeapon();
@@ -7230,6 +9273,8 @@ export class FpsGameEngine {
     this.reloadTimer = 0;
     this.activeReload.active = false;
     this.adsHeld = false;
+    this.tacticalStanceHeld = false;
+    this.tacticalStanceToggled = false;
     this.dashCooldown = 0;
     this.cancelInspect();
 
@@ -7303,10 +9348,58 @@ export class FpsGameEngine {
     this.lastDragonCancelTime = this.elapsed;
   }
 
-  /** V12.2.2 Hunter Jiahao: Manual [Z] Prone push-up dip (BV1mKbk6gENe: steady horizon, smooth glide, open left-hand floor plant) */
-  public triggerJiahaoPronePress(): boolean {
+  private static readonly AUTO_DRAGON_PRONE_PHRASE = [0.191, 0.201, 0.211, 0.221, 0.193, 0.199] as const;
+  private static readonly AUTO_DRAGON_SPRINT_PHRASE = [0.181, 0.236, 0.223, 0.248, 0.207, 0.241] as const;
+
+  private nextAutoDragonStepInterval(toProne: boolean): number {
+    const phrase = toProne
+      ? FpsGameEngine.AUTO_DRAGON_PRONE_PHRASE
+      : FpsGameEngine.AUTO_DRAGON_SPRINT_PHRASE;
+    const base = phrase[this.autoDragonPhraseIdx % phrase.length];
+    if (!toProne) {
+      this.autoDragonPhraseIdx = (this.autoDragonPhraseIdx + (Math.random() < 0.25 ? 2 : 1)) % phrase.length;
+    }
+    const tri = Math.random() + Math.random() - 1;
+    const jitter = tri * (toProne ? 0.018 : 0.024);
+    return toProne ? clamp(base + jitter, 0.175, 0.238) : clamp(base + jitter, 0.175, 0.27);
+  }
+
+  private getJiahaoManualDragonGlideSpeed(assumeSprint: boolean): number {
+    const kb = this.controlPrefs.keybinds;
+    const aimingNow = this.adsHeld || this.adsAlpha > 0.25 || this.tacticalStanceAlpha > 0.25;
+    const sprintHeld =
+      isActionHeld(this.keys, 'sprint', kb) || this.touchSprint || this.touchMoveY > 0.78;
+    const sprintActive =
+      !aimingNow &&
+      !this.ffylActive &&
+      (assumeSprint || (this.controlPrefs.sprintToggle ? this.sprintToggleActive : sprintHeld));
+    const knifeMult = this.isKnifeActive() ? 1.14 : 1.0;
+    const sprintMult = sprintActive ? 1.35 : 1.0;
+    const kineticMult = this.jiahaoKineticBoostTimer > 0 ? 1.28 + this.mods.jhKineticSpeedBonus : 1.0;
+    const cryoMult = this.playerCryoSlowTimer > 0 ? 0.68 : 1.0;
+    const dragonStepBonus = this.mods.jhDragonEvade ? 0.03 : 0.015;
+    return (
+      this.moveSpeed *
+      knifeMult *
+      sprintMult *
+      kineticMult *
+      (1 + this.dragonStepStreak * dragonStepBonus) *
+      lerp(1.0, 0.76, this.adsAlpha) *
+      lerp(1.0, 0.9, this.tacticalStanceAlpha) *
+      cryoMult
+    );
+  }
+
+  /** V12.2.2 Hunter Jiahao: [Z] (or auto-walk) Prone push-up dip (BV1mKbk6gENe: steady horizon, smooth glide, open left-hand floor plant) */
+  public triggerJiahaoPronePress(fromAuto = false): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive) return false;
+    if (!fromAuto) this.cancelJiahaoEmote();
     this.isProne = true;
+    this.autoDragonProneActive = fromAuto;
+    if (!fromAuto) {
+      this.autoDragonStepTimer = this.nextAutoDragonStepInterval(true);
+    }
+    this.jiahaoProneHoldTimer = 0;
     this.isSprinting = false;
     this.isCrouching = false;
     this.isSliding = false;
@@ -7314,53 +9407,60 @@ export class FpsGameEngine {
     this.recordDragonStepCancel('prone');
     const mv = this.getHeldMoveDirXZ();
     if (mv.len > 0.05) {
-      const curSpd = Math.hypot(this.playerVx, this.playerVz);
-      const glideSpd = Math.min(15.2, Math.max(curSpd, 12.6 + this.dragonStepStreak * 0.45));
-      this.playerVx = mv.x * glideSpd;
-      this.playerVz = mv.z * glideSpd;
       this.dragonLungeTimer = 0.3;
+      if (!fromAuto) {
+        const curSpd = Math.hypot(this.playerVx, this.playerVz);
+        const glideSpd = Math.max(curSpd, this.getJiahaoManualDragonGlideSpeed(false));
+        this.playerVx = mv.x * glideSpd;
+        this.playerVz = mv.z * glideSpd;
+      }
     }
     const punch = 1 - this.adsAlpha;
     this.dragonDiveDipTimer = 0;
-    // Subtle crisp vertical push-up beat ONLY — zero nauseating lateral roll slam so 180° flick peeks stay razor steady!
-    this.camPunchPitchVel -= 0.09 * punch;
-    this.camPunchPitch = clamp(this.camPunchPitch - 0.004 * punch, -0.04, 0.06);
-    this.sound.playProneCancel(true, this.dragonStepStreak);
+    // V12.2.4 Microscopic camera beat on rapid Dragon-Step — visual emphasis stays on natural left-hand floor plant!
+    this.camPunchPitchVel -= 0.025 * punch;
+    this.camPunchPitch = clamp(this.camPunchPitch - 0.0015 * punch, -0.04, 0.06);
     this.emitHud();
     return true;
   }
 
   /** V12.2.2 Hunter Jiahao: Manual [Shift] (or [C]) Sprint cancel out of prone (BV1mKbk6gENe push-up rhythm) */
-  public triggerJiahaoSprintCancelProne(): boolean {
+  public triggerJiahaoSprintCancelProne(fromAuto = false): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive || !this.isProne) {
       return false;
     }
     this.isProne = false;
-    this.isSprinting = true;
+    this.autoDragonProneActive = false;
+    this.jiahaoProneHoldTimer = 0;
+    if (!fromAuto) {
+      this.isSprinting = true;
+    }
     this.isCrouching = false;
     this.recordDragonStepCancel('sprint');
     const mv = this.getHeldMoveDirXZ();
     if (mv.len > 0.05) {
-      const curSpd = Math.hypot(this.playerVx, this.playerVz);
-      const glideSpd = Math.min(15.6, Math.max(curSpd, 13.0 + this.dragonStepStreak * 0.5));
-      this.playerVx = mv.x * glideSpd;
-      this.playerVz = mv.z * glideSpd;
       this.dragonLungeTimer = 0.3;
+      if (!fromAuto) {
+        const curSpd = Math.hypot(this.playerVx, this.playerVz);
+        const glideSpd = Math.max(curSpd, this.getJiahaoManualDragonGlideSpeed(true));
+        this.playerVx = mv.x * glideSpd;
+        this.playerVz = mv.z * glideSpd;
+      }
     }
     const punch = 1 - this.adsAlpha;
     this.dragonDiveDipTimer = 0;
-    this.camPunchPitchVel += 0.1 * punch;
-    this.camPunchPitch = clamp(this.camPunchPitch + 0.004 * punch, -0.04, 0.06);
-    this.sound.playProneCancel(false, this.dragonStepStreak);
+    this.camPunchPitchVel += 0.025 * punch;
+    this.camPunchPitch = clamp(this.camPunchPitch + 0.0015 * punch, -0.04, 0.06);
     this.emitHud();
     return true;
   }
 
-  /** V12.2 Hunter Jiahao: [E] Instant Jet Boost (6.0s CD, refreshed to 0 on every kill + Heavy-radio voice #1) */
+  /** V12.2 Hunter Jiahao: [V] (default) Instant Jet Boost (6.0s CD, refreshed to 0 on every kill + Heavy-radio voice #1) */
   public triggerJiahaoJet(dirX?: number, dirZ?: number): boolean {
     if (this.hunterId !== 'jiahao' || this.phase !== 'playing' || this.ffylActive || this.novaCooldown > 0) {
       return false;
     }
+    this.cancelJiahaoEmote();
     let jx: number;
     let jz: number;
     if (dirX !== undefined && dirZ !== undefined && Math.hypot(dirX, dirZ) > 0.01) {
@@ -7373,39 +9473,75 @@ export class FpsGameEngine {
       jz = mv.z;
     }
 
-    this.novaMaxCooldown = 6.0;
-    this.novaCooldown = 6.0;
-    this.dashMaxCooldown = 6.0;
-    this.dashCooldown = 6.0;
+    const jetCd = this.getEffectiveActionSkillCooldown();
+    this.novaMaxCooldown = jetCd;
+    this.novaCooldown = jetCd;
+    this.dashMaxCooldown = jetCd;
+    this.dashCooldown = jetCd;
     this.jiahaoJetBoostTimer = this.jiahaoJetBoostDuration;
     this.jiahaoJetStallTimer = 0;
     this.jiahaoJetLockTimer = this.jiahaoJetLockDuration;
     this.jiahaoJetBufferedFireTimer = 0;
     this.jiahaoJetStallHissPlayed = false;
+    this.jiahaoJetArmedForLanding = true;
+    this.jiahaoAirPeakY = Math.max(this.jiahaoAirPeakY, this.playerY);
     this.isProne = false;
+    this.autoDragonProneActive = false;
+    this.autoDragonStepTimer = 0;
+    this.jiahaoProneHoldTimer = 0;
     this.isCrouching = false;
     this.isSliding = false;
     this.crouchToggleActive = false;
     this.touchCrouchHeld = false;
 
-    // V12.2.3 Weilong 2-stage jet: Stage 1 crisp directional thrust surge -> Stage 2 mid-air brake & hover stall
-    this.playerVx = jx * 23.0;
-    this.playerVz = jz * 23.0;
-    this.playerVy = Math.min(10.5, Math.max(0, this.playerVy) + 5.6);
+    // V12.2.5 Weilong 3-stage jet: 0.22s flat burst -> 0.24s continuous air-brake & soft apex float (~0.62s land) -> 3.0s Kinetic Assist boost
+    this.playerVx = jx * 24.0;
+    this.playerVz = jz * 24.0;
+    this.playerVy = Math.min(9.0, Math.max(0, this.playerVy) + 4.0);
     this.grounded = false;
     this.coyoteTimer = 0;
     this.slideJumpBoostTimer = Math.max(this.slideJumpBoostTimer, 0.75);
     this.slideSpeedLines = 1.0;
-    this.fovKickVel += 36;
-    this.fovKick = clamp(this.fovKick + 1.35, -3.2, 4.2);
+    this.fovKickVel += 32;
+    this.fovKick = clamp(this.fovKick + 1.15, -3.2, 4.2);
     const jetRight = cameraRight(this.yaw);
     const lateralJetDot = jx * jetRight[0] + jz * jetRight[2];
-    this.camPunchRollVel += -lateralJetDot * 0.26;
-    this.shakeMag = Math.max(this.shakeMag, 0.36);
+    this.camPunchRollVel += -lateralJetDot * 0.22;
+    this.shakeMag = Math.max(this.shakeMag, 0.26);
     this.pulseBulletTime(0.28);
 
     this.spawnRing(this.playerX, this.playerY + 0.35, this.playerZ, [0.13, 0.9, 0.54], 3.4);
     this.spawnBurst(this.playerX - jx * 0.45, this.playerY + 0.65, this.playerZ - jz * 0.45, [0.13, 0.9, 0.54], 20);
+    if (this.mods.jhJetShrapnel) {
+      const blastRad = 5.5;
+      const blastDmg = Math.round((130 + this.wave * 26) * this.mods.damageMult * this.getStyleDamageMult());
+      const bx = this.playerX;
+      const by = this.playerY + 0.65;
+      const bz = this.playerZ;
+      this.spawnRing(bx, this.playerY + 0.25, bz, [0.13, 0.94, 0.58], blastRad);
+      this.pushText(bx, by + 1.15, bz, '🔥 尾焰破甲!', '#22E58A', 20, true, false, undefined, 'callout');
+      for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+        const pr = this.enemyProjectiles[i];
+        if (Math.hypot(pr.x - bx, pr.y - by, pr.z - bz) <= blastRad + pr.radius) {
+          this.vampiricProjectileOwner.delete(pr.id);
+          this.enemyProjectiles.splice(i, 1);
+        }
+      }
+      for (const ms of [...this.homingMissiles]) {
+        if (Math.hypot(ms.x - bx, ms.y - by, ms.z - bz) <= blastRad + ms.radius) {
+          this.interceptHomingMissile(ms);
+        }
+      }
+      for (const e of [...this.enemies]) {
+        if (e.dead || !this.enemies.includes(e)) continue;
+        if (Math.hypot(e.x - bx, e.y + e.bodyHeight * 0.5 - by, e.z - bz) <= blastRad + e.bodyRadius) {
+          this.damageEnemy(e, blastDmg, 'incendiary', true, 1.4, false, true, undefined, false, false, {
+            killSource: 'skill',
+            isExplosive: true,
+          });
+        }
+      }
+    }
     this.sound.playJetBoost();
     this.sound.playJiahaoVoice('jet');
     this.setJiahaoCallout('我来同你玩', 2.4);
@@ -7443,14 +9579,14 @@ export class FpsGameEngine {
       this.awmBoltDelayTimer = Math.max(0, this.awmBoltDelayTimer - dt);
       if (this.awmBoltDelayTimer === 0 && this.awmBoltTimer > 0 && !this.awmBoltSoundPlayed) {
         this.awmBoltSoundPlayed = true;
-        this.sound.playAwmBoltRack();
+        this.sound.playAwmBoltRack(this.awmBoltCurDuration);
       }
       return;
     }
     if (this.awmBoltTimer > 0) {
       if (!this.awmBoltSoundPlayed) {
         this.awmBoltSoundPlayed = true;
-        this.sound.playAwmBoltRack();
+        this.sound.playAwmBoltRack(this.awmBoltCurDuration);
       }
       this.awmBoltTimer = Math.max(0, this.awmBoltTimer - dt);
       const prog = 1 - this.awmBoltTimer / Math.max(0.01, this.awmBoltCurDuration);
@@ -7461,13 +9597,69 @@ export class FpsGameEngine {
     }
   }
 
-  private triggerJiahaoMissC4(): void {
-    if (this.jiahaoFootC4Timer > 0) {
+  private static getJiahaoFootC4StagePriority(stage: JiahaoMissC4Stage | undefined): number {
+    switch (stage) {
+      case 'fatal':
+        return 4;
+      case 'ffyl':
+        return 3;
+      case 'heavy':
+        return 2;
+      case 'ground':
+        return 1;
+      default:
+        return 4;
+    }
+  }
+
+  private syncJiahaoFootC4Summary(): void {
+    let best: ActiveGrenade3D | null = null;
+    let bestPri = -1;
+    for (const g of this.activeGrenades) {
+      if (!g.isFootSelfC4 || g.life <= 0) continue;
+      const pri = FpsGameEngine.getJiahaoFootC4StagePriority(g.footC4Stage);
+      if (!best || pri > bestPri || (pri === bestPri && g.life < best.life)) {
+        best = g;
+        bestPri = pri;
+      }
+    }
+    if (best) {
+      this.jiahaoFootC4Timer = best.life;
+      this.jiahaoFootC4MaxTimer = best.footC4Fuse ?? 0.6;
+      this.jiahaoFootC4Stage = best.footC4Stage ?? 'fatal';
+    } else {
+      this.jiahaoFootC4Timer = 0;
+      this.jiahaoFootC4MaxTimer = 0.6;
+      this.jiahaoFootC4Stage = null;
+    }
+  }
+
+  private armJiahaoGluedFootC4(
+    stage: 'heavy' | 'ffyl' | 'fatal',
+    fuse: number,
+    rgb: Vec3,
+    calloutText: string,
+    bannerText: string,
+    bannerColor: string
+  ): void {
+    const existing = this.activeGrenades.find((g) => g.isFootSelfC4 && g.footC4Glued !== false);
+    if (existing) {
+      const curPri = FpsGameEngine.getJiahaoFootC4StagePriority(existing.footC4Stage);
+      const nextPri = FpsGameEngine.getJiahaoFootC4StagePriority(stage);
+      if (nextPri > curPri) {
+        existing.footC4Stage = stage;
+        existing.footC4Fuse = fuse;
+        existing.life = Math.min(existing.life, fuse);
+        existing.rgb = rgb;
+        this.setJiahaoCallout(calloutText, 1.2);
+        this.showBanner(bannerText, bannerColor, 1.1);
+      }
+      this.syncJiahaoFootC4Summary();
       this.sound.playC4Beep(true);
+      this.emitHud();
       return;
     }
-    this.jiahaoFootC4Timer = 0.6;
-    this.jiahaoFootC4BeepAccum = 0;
+
     this.activeGrenades.push({
       id: this.nextEntityId++,
       mod: this.grenadeMod,
@@ -7477,50 +9669,271 @@ export class FpsGameEngine {
       vx: 0,
       vy: 0,
       vz: 0,
-      life: 0.6,
+      life: fuse,
       bouncesLeft: 0,
       isStickyC4: true,
       stuck: true,
       isFootSelfC4: true,
+      footC4Glued: true,
+      footC4Stage: stage,
+      footC4Fuse: fuse,
+      footC4BlastRadius: 5.5,
+      footC4BeepAccum: 0,
       stuckEnemyId: null,
-      rgb: [1.0, 0.14, 0.14],
+      rgb,
     });
+    this.syncJiahaoFootC4Summary();
     this.sound.playC4Beep(true);
-    this.setJiahaoCallout('⚠ 空枪！脚底贴 C4！', 1.2);
-    this.showBanner('⚠ 空枪惩罚！0.6s 脚底 C4 锁定 · 不可逃生！', '#FF2E2E', 0.9);
+    this.setJiahaoCallout(calloutText, 1.2);
+    this.showBanner(bannerText, bannerColor, 1.1);
     this.emitHud();
   }
 
+  private dropJiahaoGroundMissC4(
+    calloutText: string,
+    bannerText: string
+  ): void {
+    const fuse = 0.85;
+    const dodgeRad = 3.4;
+    const floorY = sampleSupportHeight(this.playerX, this.playerZ, this.playerY + 0.5, PLAYER_RADIUS, this.arenaId);
+    const dropY =
+      Number.isFinite(floorY) && floorY > -30 && this.playerY - floorY <= 8.0
+        ? floorY + 0.08
+        : this.playerY + 0.08;
+    this.activeGrenades.push({
+      id: this.nextEntityId++,
+      mod: this.grenadeMod,
+      x: this.playerX,
+      y: dropY,
+      z: this.playerZ,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: fuse,
+      bouncesLeft: 0,
+      isStickyC4: true,
+      stuck: true,
+      isFootSelfC4: true,
+      footC4Glued: false,
+      footC4Stage: 'ground',
+      footC4Fuse: fuse,
+      footC4BlastRadius: dodgeRad,
+      footC4BeepAccum: 0,
+      stuckEnemyId: null,
+      rgb: [1.0, 0.68, 0.14],
+    });
+    this.syncJiahaoFootC4Summary();
+    this.sound.playC4Beep(false);
+    this.setJiahaoCallout(calloutText, 1.15);
+    this.showBanner(bannerText, '#FFB900', 1.1);
+    this.emitHud();
+  }
+
+  private triggerJiahaoMissC4(): void {
+    const mode = this.jiahaoMissPenaltyMode;
+    if (mode === 'off') return;
+
+    if (mode === 'classic') {
+      this.armJiahaoGluedFootC4(
+        'fatal',
+        0.6,
+        [1.0, 0.14, 0.14],
+        '⚠ 空枪！脚底贴 C4！',
+        '⚠ 空枪惩罚！0.6s 脚底 C4 锁定 · 不可逃生！',
+        '#FF2E2E'
+      );
+      return;
+    }
+
+    if (mode === 'light') {
+      this.dropJiahaoGroundMissC4(
+        '⚠ 空枪落雷！快躲开！',
+        '⚠ 轻罚空枪！原地 0.85s 可躲 C4 · 喷气/走位可逃（75 伤）'
+      );
+      return;
+    }
+
+    // mode === 'escalating': 1st ground dodgeable -> 2nd glued heavy (140) -> 3rd glued FFYL -> FFYL miss fatal
+    if (this.ffylActive) {
+      this.armJiahaoGluedFootC4(
+        'fatal',
+        0.6,
+        [1.0, 0.12, 0.12],
+        '⚠ 倒地空枪！自裁 C4！',
+        '⚠ 殊死一搏空枪！0.6s 脚底自裁 C4 · 不可逃生！',
+        '#FF2E2E'
+      );
+      return;
+    }
+
+    this.jiahaoMissStreak = Math.min(3, this.jiahaoMissStreak + 1);
+    if (this.jiahaoMissStreak === 1) {
+      this.dropJiahaoGroundMissC4(
+        '⚠ 空枪 1/3 · 原地落 C4！',
+        '⚠ 空枪 1/3！原地 0.85s 可躲 C4 · 喷气/走位可逃（命中清零）'
+      );
+      return;
+    }
+
+    if (this.jiahaoMissStreak === 2) {
+      this.armJiahaoGluedFootC4(
+        'heavy',
+        0.75,
+        [1.0, 0.36, 0.14],
+        '⚠ 2 连空！贴脚重伤 C4！',
+        '⚠ 2 连空！0.75s 贴脚重伤 C4 · 必炸 140 伤（下空进 FFYL）',
+        '#FF6A2B'
+      );
+      return;
+    }
+
+    this.armJiahaoGluedFootC4(
+      'ffyl',
+      0.6,
+      [1.0, 0.14, 0.14],
+      '⚠ 3 连空！致命脚底 C4！',
+      this.gameMode === 'speedrun'
+        ? '⚠ 3 连空！0.6s 脚底 C4 引爆 · 即将退回检查点！'
+        : '⚠ 3 连空！0.6s 致命脚底 C4 · 引爆打进殊死一搏（狙杀可翻盘）！',
+      '#FF2E2E'
+    );
+  }
+
   private syncJiahaoFootC4Pos(): void {
-    if (this.jiahaoFootC4Timer <= 0) return;
     for (const g of this.activeGrenades) {
-      if (g.isFootSelfC4) {
+      if (g.isFootSelfC4 && g.footC4Glued !== false) {
         g.x = this.playerX;
         g.y = this.playerY + 0.08;
         g.z = this.playerZ;
-        g.life = Math.max(0.01, this.jiahaoFootC4Timer);
       }
     }
   }
 
-  private tickJiahaoFootC4(dt: number): boolean {
-    if (this.jiahaoFootC4Timer <= 0) return false;
-    this.syncJiahaoFootC4Pos();
-    this.jiahaoFootC4Timer = Math.max(0, this.jiahaoFootC4Timer - dt);
-    this.jiahaoFootC4BeepAccum += dt;
-    if (this.jiahaoFootC4Timer > 0 && this.jiahaoFootC4BeepAccum >= 0.12) {
-      this.jiahaoFootC4BeepAccum -= 0.12;
-      this.sound.playC4Beep(true);
+  private applyJiahaoMissC4EnemySplash(px: number, py: number, pz: number, guardDetonation: boolean): void {
+    if (this.gameMode === 'speedrun') return;
+    const runSplash = () => {
+      const t6Boost = this.hunterId === 'jiahao' && this.jiahaoAwmTier >= 6;
+      const blastRad = t6Boost ? 6.5 : 5.5;
+      const gamblerMult = this.hunterId === 'jiahao' && this.mods.jhGamblerNerve ? 1.6 : 1.0;
+      const blastDmg = Math.round(
+        (165 + this.wave * 30) * compressMultiplier(this.mods.damageMult, 1.45, 2.25) * (t6Boost ? 1.5 : 1.0) * gamblerMult
+      );
+      for (const e of [...this.enemies]) {
+        if (e.dead || !this.enemies.includes(e)) continue;
+        const dist = Math.hypot(e.x - px, e.y + e.bodyHeight * 0.5 - py, e.z - pz);
+        if (dist <= blastRad + e.bodyRadius) {
+          this.damageEnemy(e, blastDmg, 'incendiary', false, 1.4, false, true, undefined, false, false, {
+            killSource: 'grenade',
+            isExplosive: true,
+          });
+        }
+      }
+    };
+    if (guardDetonation) {
+      this.inFootSelfC4Detonation = true;
+      try {
+        runSplash();
+      } finally {
+        this.inFootSelfC4Detonation = false;
+      }
+    } else {
+      runSplash();
     }
-    this.syncJiahaoFootC4Pos();
-    if (this.jiahaoFootC4Timer > 0) return false;
+  }
 
-    // Detonate inescapable Foot C4 at player's exact current boot coordinates!
-    this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
-    const px = this.playerX;
-    const py = this.playerY + 0.1;
-    const pz = this.playerZ;
+  private detonateJiahaoMissC4(g: ActiveGrenade3D): boolean {
+    const glued = g.footC4Glued !== false;
+    const stage: JiahaoMissC4Stage = g.footC4Stage ?? 'fatal';
+    const px = glued ? this.playerX : g.x;
+    const py = glued ? this.playerY + 0.1 : g.y + 0.02;
+    const pz = glued ? this.playerZ : g.z;
+
     this.sound.playC4Detonate();
+    if (stage === 'ground') {
+      const dodgeRad = g.footC4BlastRadius ?? 3.4;
+      this.shakeMag = Math.max(this.shakeMag, 0.85);
+      this.spawnRing(px, py + 0.18, pz, [1.0, 0.68, 0.14], dodgeRad);
+      this.spawnRing(px, py + 0.3, pz, [1.0, 0.36, 0.14], 2.1);
+      this.spawnBurst(px, py + 0.35, pz, [1.0, 0.56, 0.16], 28);
+      this.emitComicSfx(px, py + 1.8, pz, '砰!', '#FFB900');
+
+      this.applyJiahaoMissC4EnemySplash(px, py, pz, false);
+      if (this.phase !== 'playing') return true;
+
+      const horizD = Math.hypot(this.playerX - px, this.playerZ - pz);
+      const vertD = Math.abs(this.playerY - (py - 0.1));
+      if (horizD <= dodgeRad && vertD <= 2.6) {
+        this.pushText(px, py + 1.35, pz, '空枪 C4 -75!', '#FFB900', 21, true, false, undefined, 'callout');
+        this.invulnTimer = 0;
+        this.damagePlayer(75, px, pz);
+      } else {
+        this.pushText(
+          this.playerX,
+          this.playerY + 1.5,
+          this.playerZ,
+          '闪避 C4!',
+          '#22E58A',
+          19,
+          true,
+          false,
+          undefined,
+          'callout'
+        );
+      }
+      return this.phase !== 'playing';
+    }
+
+    if (stage === 'heavy') {
+      this.shakeMag = Math.max(this.shakeMag, 1.2);
+      this.spawnRing(px, py + 0.2, pz, [1.0, 0.34, 0.14], 4.8);
+      this.spawnRing(px, py + 0.35, pz, [1.0, 0.72, 0.16], 2.8);
+      this.spawnBurst(px, py + 0.4, pz, [1.0, 0.32, 0.14], 36);
+      this.pushText(px, py + 1.45, pz, '贴脚重伤 -140!', '#FF6A2B', 23, true, false, undefined, 'callout');
+      this.emitComicSfx(px, py + 2.0, pz, '轰!', '#FF7A2F');
+
+      this.applyJiahaoMissC4EnemySplash(px, py, pz, false);
+      if (this.phase !== 'playing') return true;
+
+      this.invulnTimer = 0;
+      this.damagePlayer(140, px, pz);
+      return this.phase !== 'playing';
+    }
+
+    if (stage === 'ffyl') {
+      this.shakeMag = Math.max(this.shakeMag, 1.4);
+      this.spawnRing(px, py + 0.2, pz, [1.0, 0.16, 0.14], 5.5);
+      this.spawnRing(px, py + 0.35, pz, [1.0, 0.72, 0.16], 3.4);
+      this.spawnBurst(px, py + 0.4, pz, [1.0, 0.22, 0.14], 42);
+      this.pushText(px, py + 1.5, pz, '3连空倒地!', '#FF3B30', 25, true, false, undefined, 'callout');
+      this.emitComicSfx(px, py + 2.0, pz, '轰!', '#FF7A2F');
+
+      if (this.gameMode === 'speedrun') {
+        this.respawnAtSpeedrunCheckpoint();
+        return true;
+      }
+
+      this.applyJiahaoMissC4EnemySplash(px, py, pz, false);
+      if (this.phase !== 'playing') return true;
+
+      if (this.ffylActive) {
+        this.hp = 0;
+        this.shield = 0;
+        this.ffylActive = false;
+        this.ffylTimeLeft = 0;
+        this.triggerGameOver('💥 空枪自裁！脚底 C4 引爆！');
+        return true;
+      }
+
+      this.shield = 0;
+      this.hp = 0;
+      this.hitFlash = 0.28;
+      this.shieldBreakFlash = 0.45;
+      this.sound.playLayerBreak('shield');
+      this.enterFightForYourLife();
+      return false;
+    }
+
+    // stage === 'fatal' (classic 1-miss self-kill OR miss during FFYL)
     this.shakeMag = Math.max(this.shakeMag, 1.45);
     this.spawnRing(px, py + 0.2, pz, [1.0, 0.16, 0.14], 5.5);
     this.spawnRing(px, py + 0.35, pz, [1.0, 0.72, 0.16], 3.4);
@@ -7533,23 +9946,7 @@ export class FpsGameEngine {
       return true;
     }
 
-    this.inFootSelfC4Detonation = true;
-    try {
-      const blastRad = 5.5;
-      const blastDmg = Math.round((165 + this.wave * 30) * this.mods.damageMult);
-      for (const e of [...this.enemies]) {
-        if (e.dead || !this.enemies.includes(e)) continue;
-        const dist = Math.hypot(e.x - px, e.y + e.bodyHeight * 0.5 - py, e.z - pz);
-        if (dist <= blastRad + e.bodyRadius) {
-          this.damageEnemy(e, blastDmg, 'incendiary', false, 1.4, false, true, undefined, false, false, {
-            killSource: 'grenade',
-            isExplosive: true,
-          });
-        }
-      }
-    } finally {
-      this.inFootSelfC4Detonation = false;
-    }
+    this.applyJiahaoMissC4EnemySplash(px, py, pz, true);
 
     this.hp = 0;
     this.shield = 0;
@@ -7559,10 +9956,65 @@ export class FpsGameEngine {
     return true;
   }
 
+  private tickJiahaoFootC4(dt: number): boolean {
+    let hasAny = false;
+    for (const g of this.activeGrenades) {
+      if (g.isFootSelfC4) {
+        hasAny = true;
+        break;
+      }
+    }
+    if (!hasAny) {
+      if (this.jiahaoFootC4Timer > 0 || this.jiahaoFootC4Stage !== null) {
+        this.syncJiahaoFootC4Summary();
+      }
+      return false;
+    }
+
+    this.syncJiahaoFootC4Pos();
+    const detonated: ActiveGrenade3D[] = [];
+    for (let i = this.activeGrenades.length - 1; i >= 0; i--) {
+      const g = this.activeGrenades[i];
+      if (!g.isFootSelfC4) continue;
+      g.life = Math.max(0, g.life - dt);
+      const beepInterval = g.footC4Stage === 'ground' ? 0.18 : 0.12;
+      const nextBeep = (g.footC4BeepAccum ?? 0) + dt;
+      if (g.life > 0 && nextBeep >= beepInterval) {
+        g.footC4BeepAccum = nextBeep - beepInterval;
+        this.sound.playC4Beep(g.footC4Stage !== 'ground');
+      } else {
+        g.footC4BeepAccum = nextBeep;
+      }
+      if (g.life <= 0) {
+        this.activeGrenades.splice(i, 1);
+        detonated.push(g);
+      }
+    }
+    this.syncJiahaoFootC4Pos();
+    this.syncJiahaoFootC4Summary();
+
+    if (detonated.length === 0) return false;
+    // Resolve non-fatal detonations before fatal ones if multiple expire on the exact same tick
+    detonated.sort(
+      (a, b) =>
+        FpsGameEngine.getJiahaoFootC4StagePriority(a.footC4Stage) -
+        FpsGameEngine.getJiahaoFootC4StagePriority(b.footC4Stage)
+    );
+    for (const bomb of detonated) {
+      if (this.detonateJiahaoMissC4(bomb)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private triggerGameOver(bannerMsg?: string): void {
     this.ffylActive = false;
     this.ffylTimeLeft = 0;
+    this.jiahaoMissStreak = 0;
     this.jiahaoFootC4Timer = 0;
+    this.jiahaoFootC4MaxTimer = 0.6;
+    this.jiahaoFootC4Stage = null;
     this.victorySummary = null;
     this.campaignPendingAdvance = null;
     this.activeGrenades = this.activeGrenades.filter((g) => !g.isFootSelfC4);
@@ -7574,7 +10026,18 @@ export class FpsGameEngine {
     this.keys.clear();
     this.clearTouchInputs();
     this.anarchyStacks = 0;
-    if (!this.campaignActive) {
+    // V13 Extraction Delve: Preserve locked Secure Case item into persistent Vault Stash on death!
+    if (this.gameMode === 'extraction-delve' && this.secureCaseItem) {
+      const saved = pushToVaultStash(this.stashState, [this.secureCaseItem]);
+      this.stashState = saved.next;
+      saveVaultStash(this.stashState);
+      this.secureCaseItem = null;
+      this.showBanner('🔐 阵亡丢失临时背包 · 量子安全箱物品已保底存入永久保险库！', '#35F2A1', 3.2);
+    }
+    if (!this.campaignActive && !this.bossRetrySettlementLocked) {
+      if (this.canRetryActiveBoss()) {
+        this.bossRetrySettlementLocked = true;
+      }
       const mayhem = this.getMayhemDef();
       const runEndShards = Math.max(
         1,
@@ -7644,14 +10107,32 @@ export class FpsGameEngine {
       this.activeReload.perfectBuffShots = Math.max(0, this.activeReload.perfectBuffShots - 1);
     }
 
-    const buffRof = this.secondWindBuffTimer > 0 ? 1.25 : 1;
-    const ripperRof = w.manufacturer === 'ripper' ? 1 + this.ripperHeat * 0.45 : 1;
-    const daedalusRof = this.daedalusBuffTimer > 0 ? 1.18 : 1;
+    const buffRof = this.secondWindBuffTimer > 0 ? 1.2 : 1;
+    const ripperRof = w.manufacturer === 'ripper' ? 1 + this.ripperHeat * 0.42 : 1;
+    const daedalusRof = this.daedalusBuffTimer > 0 ? 1.15 : 1;
     const styleIdx = STYLE_RANK_ORDER.indexOf(this.styleRank);
-    const styleRof = this.mods.styleScaling ? 1 + styleIdx * 0.08 : 1;
-    const adrenalineRof = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.2 : 1;
-    this.fireTimer =
-      1 / Math.max(0.8, w.fireRate * this.mods.fireRateMult * buffRof * ripperRof * daedalusRof * styleRof * adrenalineRof);
+    const styleRof = this.mods.styleScaling ? 1 + styleIdx * 0.06 : 1;
+    const jhDragonStyleRof = this.hunterId === 'jiahao' && this.mods.jhDragonEvade ? 1 + styleIdx * 0.04 : 1;
+    const jhTierBoltRof = this.hunterId === 'jiahao' && w.isAwm && this.jiahaoAwmTier >= 4 ? 1.12 : 1;
+    const jhPrecisionRof =
+      this.hunterId === 'jiahao' && w.isAwm && this.mods.jhGamblerNerve ? 1 + this.jiahaoPrecisionStacks * 0.04 : 1;
+    const adrenalineRof = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.18 : 1;
+    const chipRof = this.chipOverchargeTimer > 0 ? 1.22 : 1;
+    // V13.1 Anti-inflation compressed fire-rate scaling (additive conditional pool + hyperbolic soft-cap)
+    const effModRof = compressMultiplier(this.mods.fireRateMult, 1.35, 1.8);
+    const rawCondRof =
+      1 +
+      (buffRof - 1) +
+      (ripperRof - 1) +
+      (daedalusRof - 1) +
+      (styleRof - 1) +
+      (jhDragonStyleRof - 1) +
+      (jhTierBoltRof - 1) +
+      (jhPrecisionRof - 1) +
+      (adrenalineRof - 1) +
+      (chipRof - 1);
+    const effCondRof = compressMultiplier(rawCondRof, 1.45, 2.05);
+    this.fireTimer = 1 / Math.max(0.8, w.fireRate * effModRof * effCondRof);
     if (w.isAwm) {
       const cycleBudget = Math.max(0.52, this.fireTimer - 0.03);
       this.awmBoltDelayTimer = Math.min(0.08, cycleBudget * 0.1);
@@ -7668,11 +10149,12 @@ export class FpsGameEngine {
     this.vmRecoilPitch = clamp(this.vmRecoilPitch + 0.42 * w.recoilKick, 0, 1.3);
     this.vmRecoilRoll = (Math.random() - 0.5) * 0.85 * w.recoilKick;
     this.vmMuzzleFlash = 1.0;
-    this.pitch = clamp(this.pitch + 0.0045 * w.recoilKick * lerp(1.0, 0.45, this.adsAlpha), -1.43, 1.43);
+    const aimRecoilScale = lerp(lerp(1.0, 0.58, this.tacticalStanceAlpha), 0.45, this.adsAlpha);
+    this.pitch = clamp(this.pitch + 0.0045 * w.recoilKick * aimRecoilScale, -1.43, 1.43);
     this.crosshairBloom = clamp(this.crosshairBloom + 8 + w.recoilKick * 5, 0, 34);
     this.shakeMag = Math.max(this.shakeMag, 0.14 * w.recoilKick);
 
-    const adsPunchScale = lerp(1.0, 0.48, this.adsAlpha);
+    const adsPunchScale = lerp(lerp(1.0, 0.62, this.tacticalStanceAlpha), 0.48, this.adsAlpha);
     const archPitchVel =
       w.archetype === 'scatter'
         ? 0.92
@@ -7724,6 +10206,42 @@ export class FpsGameEngine {
     const eye = this.getEyePos();
     const fwd = cameraForward(this.yaw, this.pitch);
     const right = cameraRight(this.yaw);
+
+    // V13 Kinetic Trio #3: Airborne Recoil Rocket-Jump (or backward slide boost — never disturbs standing aim or Jiahao Jet Flight!)
+    if (
+      this.recoilJumpEnabled &&
+      !this.ffylActive &&
+      this.jiahaoJetBoostTimer <= 0 &&
+      this.jiahaoJetStallTimer <= 0
+    ) {
+      const airborne = !this.grounded;
+      const backwardSlideBoost =
+        this.isSliding && (w.archetype === 'scatter' || w.archetype === 'rail' || Boolean(w.isAwm));
+      if (airborne || backwardSlideBoost) {
+        const rawImpulse =
+          w.archetype === 'scatter'
+            ? 9.5
+            : w.archetype === 'rail' || w.isAwm
+              ? 7.8
+              : w.archetype === 'seeker'
+                ? 2.8
+                : w.archetype === 'carbine'
+                  ? 1.9
+                  : 1.35;
+        const damp = this.recoilJumpDampTimer > 0 ? 0.35 : 1.0;
+        const impulse = rawImpulse * damp * (backwardSlideBoost && !airborne ? 0.65 : 1.0);
+        this.playerVx = clamp(this.playerVx - fwd[0] * impulse, -26, 26);
+        this.playerVz = clamp(this.playerVz - fwd[2] * impulse, -26, 26);
+        if (airborne) {
+          this.playerVy = clamp(this.playerVy - fwd[1] * impulse, -22, 18.5);
+        }
+        this.recoilJumpDampTimer = 0.18;
+        if (rawImpulse >= 7.0 && airborne) {
+          this.slideSpeedLines = Math.max(this.slideSpeedLines, 0.55);
+          this.spawnRing(this.playerX, this.playerY + 0.3, this.playerZ, [1.0, 0.58, 0.18], 2.2);
+        }
+      }
+    }
     const up = cameraUp(this.yaw, this.pitch);
 
     // Subtle Touch-Only Magnetism (3.5 deg cone, 0.65 blend — strictly zero effect on desktop mouse!)
@@ -7780,6 +10298,8 @@ export class FpsGameEngine {
         4.6
       );
       this.spawnBurst(muzzleWorld[0], muzzleWorld[1], muzzleWorld[2], [1.0, 0.42, 0.1], 14);
+    } else if (w.isAwm) {
+      this.sound.playAwmShoot();
     } else {
       this.sound.playShoot(w.archetype, w.element);
     }
@@ -7802,18 +10322,44 @@ export class FpsGameEngine {
     const beatDmgMult = onBeatFire ? 1.35 : 1.0;
     const beatCritAdd = onBeatFire ? 0.2 : 0;
 
-    const baseDmg =
-      w.damage *
-      this.mods.damageMult *
-      buffDmg *
-      orderDmgMult *
-      perfectReloadMult *
-      anarchyDmgMult *
-      aerialDmgMult *
-      mobilityDmgMult *
-      plasmaCoilDmgMult *
-      styleDmgMult *
-      beatDmgMult;
+    const jhAimOrTactical =
+      this.hunterId === 'jiahao' && w.isAwm && (this.adsAlpha > 0.3 || this.tacticalStanceAlpha > 0.3);
+    const jhTacticalDmgMult = jhAimOrTactical ? this.mods.jhTacticalFocusDmgMult : 1;
+    const jhJetStateDmgMult =
+      this.hunterId === 'jiahao' &&
+      w.isAwm &&
+      (this.jiahaoJetBoostTimer > 0 || this.jiahaoJetStallTimer > 0 || this.jiahaoKineticBoostTimer > 0)
+        ? this.mods.jhJetStateDmgMult
+        : 1;
+    const jhPrecisionDmgMult =
+      this.hunterId === 'jiahao' && w.isAwm && this.mods.jhGamblerNerve ? 1 + this.jiahaoPrecisionStacks * 0.06 : 1;
+    let jhParryShotMult = 1;
+    if (this.hunterId === 'jiahao' && w.isAwm && this.jiahaoParryEmpoweredShots > 0) {
+      jhParryShotMult = 1.35;
+      this.jiahaoParryEmpoweredShots -= 1;
+    }
+
+    // V13.1 Anti-inflation damage compression:
+    // Permanent card damageMult soft-caps at 1.45 -> 2.25; conditional combat bonuses sum additively and soft-cap at 1.72 -> 2.85.
+    // Single bonuses (e.g. SSS 1.62x or airborne 1.25x) remain exact, while stacking 6+ multipliers can never explode into 40x melt!
+    const effModDmg = compressMultiplier(this.mods.damageMult, 1.45, 2.25);
+    const rawCondDmg =
+      1 +
+      (buffDmg - 1) +
+      (orderDmgMult - 1) +
+      (perfectReloadMult - 1) +
+      (anarchyDmgMult - 1) +
+      (aerialDmgMult - 1) +
+      (mobilityDmgMult - 1) +
+      (plasmaCoilDmgMult - 1) +
+      (styleDmgMult - 1) +
+      (beatDmgMult - 1) +
+      (jhTacticalDmgMult - 1) +
+      (jhJetStateDmgMult - 1) +
+      (jhPrecisionDmgMult - 1) +
+      (jhParryShotMult - 1);
+    const effCondDmg = compressMultiplier(rawCondDmg, 1.72, 2.85);
+    const baseDmg = w.damage * effModDmg * effCondDmg;
 
     // V9 Enchant 'micro-missiles': every 3rd shot launches a homing elemental micro-missile!
     if (w.enchant === 'micro-missiles') {
@@ -7851,12 +10397,17 @@ export class FpsGameEngine {
       return;
     }
 
-    const critChance = clamp(w.critChance + this.mods.critChanceBonus + plasmaCoilCritAdd + beatCritAdd, 0, 0.96);
-    const critMult = w.critMult + this.mods.critMultBonus + plasmaCoilCritMultAdd;
+    const critChance = clamp(w.critChance + this.mods.critChanceBonus + plasmaCoilCritAdd + beatCritAdd, 0, 0.92);
+    const jhAimCritMultAdd = jhAimOrTactical
+      ? this.mods.jhTacticalFocusCritMultAdd + (this.jiahaoAwmTier >= 6 ? 0.3 : 0)
+      : 0;
+    const rawCritMult = w.critMult + this.mods.critMultBonus + plasmaCoilCritMultAdd + jhAimCritMultAdd;
+    const critMult = compressMultiplier(rawCritMult, w.isAwm ? 3.0 : 2.5, w.isAwm ? 4.2 : 3.6);
     const crouchSpreadMult = this.isCrouching || this.isSliding ? 0.78 : 1.0;
+    const spreadAimMult = this.computeAimSpreadMult(w);
     const effectiveSpread =
       w.spreadRad *
-      lerp(1.0, w.adsSpreadMult, this.adsAlpha) *
+      spreadAimMult *
       crouchSpreadMult *
       mobilitySpreadMult *
       anarchySpreadMult *
@@ -7959,7 +10510,53 @@ export class FpsGameEngine {
       const objDist = shot.objectiveHit ? shot.objectiveHit.dist : Infinity;
       const minPropDist = Math.min(crateDist, crystalDist, missileDist, pylonDist, objDist);
 
-      if (shot.coinHit && this.vaultCoins.includes(shot.coinHit.coin)) {
+      // V12.4 Jiahao [jh-c4-snipe-detonate]: direct AWM ray hit on active thrown C4 triggers 1.75x overload nuke & guarantees connected shot!
+      let snipedC4: { c4: ActiveGrenade3D; dist: number; point: Vec3 } | null = null;
+      if (this.hunterId === 'jiahao' && w.isAwm && this.mods.jhC4SnipeDetonate) {
+        const wallDist = Math.hypot(
+          shot.wallPoint[0] - eye[0],
+          shot.wallPoint[1] - eye[1],
+          shot.wallPoint[2] - eye[2]
+        );
+        let bestC4Dist = Math.min(wallDist + 0.5, firstEnemyDist + 0.5, minPropDist + 0.5);
+        for (const g of this.activeGrenades) {
+          if (!g.isStickyC4 || g.isFootSelfC4) continue;
+          const ox = g.x - eye[0];
+          const oy = g.y - eye[1];
+          const oz = g.z - eye[2];
+          const proj = ox * rayDir[0] + oy * rayDir[1] + oz * rayDir[2];
+          if (proj <= 0.3 || proj >= bestC4Dist) continue;
+          const px = eye[0] + rayDir[0] * proj;
+          const py = eye[1] + rayDir[1] * proj;
+          const pz = eye[2] + rayDir[2] * proj;
+          if (Math.hypot(g.x - px, g.y - py, g.z - pz) <= 0.9) {
+            bestC4Dist = proj;
+            snipedC4 = { c4: g, dist: proj, point: [g.x, g.y, g.z] };
+          }
+        }
+      }
+
+      if (snipedC4 && this.activeGrenades.includes(snipedC4.c4)) {
+        shotConnected = true;
+        anyHit = true;
+        anyCrit = true;
+        tracerEnd = snipedC4.point;
+        const c4Idx = this.activeGrenades.indexOf(snipedC4.c4);
+        if (c4Idx >= 0) this.activeGrenades.splice(c4Idx, 1);
+        this.pushText(
+          snipedC4.point[0],
+          snipedC4.point[1] + 1.85,
+          snipedC4.point[2],
+          '🎯 瞬狙引爆 C4 ×1.75!',
+          '#22E58A',
+          22,
+          true,
+          false,
+          undefined,
+          'callout'
+        );
+        this.detonateGrenade(snipedC4.c4, 1.75);
+      } else if (shot.coinHit && this.vaultCoins.includes(shot.coinHit.coin)) {
         shotConnected = true;
         const isAmped = shot.barrierHit !== null && shot.coinHit.dist >= shot.barrierHit.dist - 0.2;
         tracerEnd = shot.coinHit.point;
@@ -7971,6 +10568,22 @@ export class FpsGameEngine {
         if (coinRes.headshot) anyHeadshot = true;
         if (coinRes.killed) anyKill = true;
         if (coinRes.layer) anyLayer = coinRes.layer;
+      } else if (
+        shot.tesseractPartHit &&
+        shot.tesseractPartHit.part.alive &&
+        shot.tesseractPartHit.dist < Math.min(firstEnemyDist, minPropDist)
+      ) {
+        shotConnected = true;
+        const tp = shot.tesseractPartHit;
+        const isAmped = shot.barrierHit !== null && tp.dist >= shot.barrierHit.dist - 0.2;
+        const partDmg = Math.round(baseDmg * (isAmped ? 1.45 : 1.0));
+        tracerEnd = tp.point;
+        const brokePart = this.damageTesseractPart(tp.enemy, tp.part, partDmg, tp.point);
+        anyHit = true;
+        anyCrit = true;
+        if (brokePart) {
+          anyBreak = tp.part.kind === 'shield' ? 'shield' : 'armor';
+        }
       } else if (minPropDist < firstEnemyDist && minPropDist < Infinity) {
         if (shot.missileHit && missileDist === minPropDist) {
           shotConnected = true;
@@ -8034,15 +10647,57 @@ export class FpsGameEngine {
       } else if (shot.enemyHits.length > 0) {
         const pelletMaxHits = baseMaxHitsPerPellet + (isBarrierRay ? 1 : 0);
         const hitsToApply = shot.enemyHits.slice(0, pelletMaxHits);
+        let jhPierceIdx = 0;
+        let jhHeadshotBonusApplied = false;
         for (const h of hitsToApply) {
           if (h.enemy.dead || !this.enemies.includes(h.enemy)) continue;
           shotConnected = true;
           const isAmped = shot.barrierHit !== null && h.dist >= shot.barrierHit.dist - 0.2;
-          const hitBaseDmg = baseDmg * (isAmped ? 1.45 : 1.0) * (h.isHeadshot ? 1.0 : 0.86);
+          const jhPierceMult =
+            this.hunterId === 'jiahao' && this.mods.jhPierceDamageStep > 0
+              ? 1 + jhPierceIdx * this.mods.jhPierceDamageStep
+              : 1;
+          jhPierceIdx += 1;
+          const bodyFactor = w.isAwm ? 0.58 : 0.84;
+          let hitBaseDmg = baseDmg * jhPierceMult * (isAmped ? 1.38 : 1.0) * (h.isHeadshot ? 1.0 : bodyFactor);
           const isCrit = h.isHeadshot || Math.random() < critChance;
           const mayhemHeadAdd = h.isHeadshot ? mayhem.headshotMultBonus : 0;
-          const phaseHuntHeadMult = h.isHeadshot && isPhaseHunt ? 1.45 : 1.0;
-          const appliedMult = (h.isHeadshot ? (critMult + mayhemHeadAdd) * 1.55 : critMult) * phaseHuntHeadMult;
+          const phaseHuntHeadMult = h.isHeadshot && isPhaseHunt ? 1.35 : 1.0;
+          // Non-headshot AWM random crits cap cleanly at 1.28x so lazy bodyshots never replace real headshots!
+          const effectiveBodyCrit = !h.isHeadshot && w.isAwm ? 1.28 : critMult;
+          const appliedMult = (h.isHeadshot ? (critMult + mayhemHeadAdd) * 1.48 : effectiveBodyCrit) * phaseHuntHeadMult;
+
+          const isBossKind =
+            h.enemy.kind === 'boss' || h.enemy.kind === 'archon' || h.enemy.kind === 'tesseract';
+          if (isBossKind) {
+            // Boss precision armor plating + single-pellet 22% HP ceiling: prevents 1-shot boss cheese across all hunters!
+            hitBaseDmg *= 0.72;
+            const bossMaxTotal = h.enemy.maxShield + h.enemy.maxArmor + h.enemy.maxFlesh;
+            const bossHitCap = Math.max(120, Math.round(bossMaxTotal * 0.22));
+            const estMult = Math.max(1, isCrit ? appliedMult : 1);
+            if (hitBaseDmg * estMult > bossHitCap) {
+              hitBaseDmg = bossHitCap / estMult;
+            }
+          } else if (
+            this.hunterId === 'jiahao' &&
+            w.isAwm &&
+            h.isHeadshot &&
+            !h.enemy.eliteAffix &&
+            h.enemy.kind !== 'goblin'
+          ) {
+            // V13.1 Hunter Jiahao Signature Contract: true AWM headshot ALWAYS cleanly 1-shots standard non-boss/non-elite mobs at their natural wave HP (accounting for elemental layer mult)!
+            const foeLayer: 'shield' | 'armor' | 'flesh' =
+              h.enemy.shield > 0 ? 'shield' : h.enemy.armor > 0 ? 'armor' : 'flesh';
+            const layerMult = Math.max(0.25, computeElementalMultiplier(w.element, foeLayer));
+            const enemyRemHp = h.enemy.shield + h.enemy.armor + h.enemy.flesh;
+            const naturalMaxHp = h.enemy.maxShield + h.enemy.maxArmor + h.enemy.maxFlesh;
+            if (enemyRemHp <= naturalMaxHp) {
+              const minBaseForOneTap = (enemyRemHp + 6) / Math.max(0.25, appliedMult * layerMult);
+              if (hitBaseDmg < minBaseForOneTap) {
+                hitBaseDmg = minBaseForOneTap;
+              }
+            }
+          }
 
           anyHit = true;
           if (isCrit) anyCrit = true;
@@ -8171,10 +10826,39 @@ export class FpsGameEngine {
             this.fireChainLightning(h.enemy, h.point, hitBaseDmg * 0.65, w.element, chainHops, elemMeta.rgb);
           }
 
-          // Jakobs innate 1x 60% crit ricochet + crit-ricochet mod (stacks to 2x!)
-          const ricochetHops = (w.manufacturer === 'jakobs' ? 1 : 0) + (this.mods.critRicochet ? 1 : 0);
+          // V12.4 Jiahao headshot shield heal, T4 C4 CD refund & snipe-detonate C4 stuck to enemy
+          if (this.hunterId === 'jiahao' && w.isAwm) {
+            if (h.isHeadshot && !jhHeadshotBonusApplied) {
+              jhHeadshotBonusApplied = true;
+              const hsShield = this.mods.jhHeadshotShieldHeal + (this.jiahaoAwmTier >= 4 ? 18 : 0);
+              if (hsShield > 0 && !this.ffylActive && !this.mods.shieldLockedZero) {
+                this.shield = Math.min(this.maxShield, this.shield + hsShield);
+              }
+              if (this.jiahaoAwmTier >= 4) {
+                this.grenadeCooldown = Math.max(0, this.grenadeCooldown - 1.5);
+              }
+            }
+            if (this.mods.jhC4SnipeDetonate) {
+              const stuckList: ActiveGrenade3D[] = [];
+              for (let gi = this.activeGrenades.length - 1; gi >= 0; gi--) {
+                const ag = this.activeGrenades[gi];
+                if (ag.isStickyC4 && !ag.isFootSelfC4 && ag.stuckEnemyId === h.enemy.id) {
+                  this.activeGrenades.splice(gi, 1);
+                  stuckList.push(ag);
+                }
+              }
+              for (const sc4 of stuckList) {
+                this.pushText(sc4.x, sc4.y + 1.85, sc4.z, '🎯 瞬狙引爆 C4 ×1.75!', '#22E58A', 22, true, false, undefined, 'callout');
+                this.detonateGrenade(sc4, 1.75);
+              }
+            }
+          }
+
+          // Jakobs innate 1x 60% crit ricochet + crit-ricochet mod + Jiahao T8 milestone ricochet!
+          const jhTier8Ric = this.hunterId === 'jiahao' && w.isAwm && this.jiahaoAwmTier >= 8 ? 1 : 0;
+          const ricochetHops = (w.manufacturer === 'jakobs' ? 1 : 0) + (this.mods.critRicochet ? 1 : 0) + jhTier8Ric;
           if (isCrit && ricochetHops > 0 && res.dealt > 0) {
-            const ricMult = this.mods.critRicochet ? 0.65 : 0.6;
+            const ricMult = this.mods.critRicochet || jhTier8Ric > 0 ? 0.65 : 0.6;
             this.fireChainLightning(h.enemy, h.point, res.dealt * ricMult, w.element, ricochetHops, [1.0, 0.76, 0.08]);
           }
 
@@ -8364,8 +11048,19 @@ export class FpsGameEngine {
       this.sound.playHit(anyCrit, anyLayer ?? 'flesh');
     }
 
-    if (this.hunterId === 'jiahao' && w.isAwm && !shotConnected) {
-      this.triggerJiahaoMissC4();
+    if (this.hunterId === 'jiahao' && w.isAwm) {
+      if (shotConnected) {
+        if (this.mods.jhGamblerNerve) {
+          this.jiahaoPrecisionStacks = Math.min(5, this.jiahaoPrecisionStacks + 1);
+        }
+        if (this.jiahaoMissStreak > 0) {
+          this.jiahaoMissStreak = 0;
+          this.emitHud();
+        }
+      } else {
+        this.jiahaoPrecisionStacks = 0;
+        this.triggerJiahaoMissC4();
+      }
     }
 
     if (w.ammo <= 0 && w.legendaryId !== 'infinity' && !w.isAwm) {
@@ -8770,9 +11465,32 @@ export class FpsGameEngine {
     const cryoBonus = e.cryoTimer > 0 && isCrit ? 1.25 : 1;
     const bodyMult = !isHeadshot ? this.mods.bodyDamageMult : 1;
     const stunBonus = e.state === 'stunned' ? 1.5 : 1;
+    // V13 Matrix Tesseract Modular Armor Core Modifier: 75% DR while any shield cube lives; 2.5x exposed weakpoint when all 8 cubes shattered!
+    let tesseractCoreMult = 1.0;
+    if (e.kind === 'tesseract' && e.modularParts) {
+      const aliveParts = e.modularParts.filter((p) => p.alive);
+      const shieldParts = aliveParts.filter((p) => p.kind === 'shield');
+      if (shieldParts.length > 0) {
+        tesseractCoreMult = 0.25;
+        if (!suppressFloatingText && this.bossInvulnTextCooldown <= 0) {
+          this.bossInvulnTextCooldown = 0.7;
+          this.pushText(e.x, e.y + e.headOffsetY + 1.1, e.z, '🛡 护盾块减伤 75%! 先打蓝色魔方!', '#00E5FF', 16, true, false, undefined, 'status');
+        }
+      } else if (aliveParts.length === 0) {
+        tesseractCoreMult = 2.5;
+      }
+    }
     const total = Math.max(
       1,
-      Math.round(baseDamage * mult * elemBoost * bodyMult * stunBonus * (isCrit ? critMult * cryoBonus : 1))
+      Math.round(
+        baseDamage *
+          mult *
+          elemBoost *
+          bodyMult *
+          stunBonus *
+          tesseractCoreMult *
+          (isCrit ? critMult * cryoBonus : 1)
+      )
     );
 
     let rem = total;
@@ -8856,6 +11574,10 @@ export class FpsGameEngine {
     if (!suppressFloatingText) {
       this.pushDamageNumber(e, total, element, layer, mult, isCrit, isHeadshot, impactPos, 1, isBackstab);
       this.recordTargetDamageAccum(e, total, layer, isCrit, isHeadshot);
+    }
+
+    if (isHeadshot && this.isAirborne() && opts?.killSource !== 'dot') {
+      this.emitChipTrigger('on-air-headshot', impactPos ?? [e.x, e.y + e.headOffsetY, e.z]);
     }
 
     const killed = e.dead || (e.flesh <= 0 && e.armor <= 0 && e.shield <= 0);
@@ -9172,13 +11894,33 @@ export class FpsGameEngine {
       this.addStylePoints('kill', '击杀', 10, '#EAEAEA');
     }
 
-    // V9 Adrenaline Rush kill timer extension (+4.5s precision/style kill, +2.8s normal, cap 16.0s)
+    // V9 Adrenaline Rush & V13 Vertical Escape Tower 10s Dopamine kill timer extension
     if (this.waveMode === 'adrenaline') {
-      const ext =
-        ctx.isHeadshot || ctx.isExecute || ctx.killSource === 'parry' || ctx.killSource === 'coin'
+      const isTower = this.gameMode === 'vertical-tower';
+      const maxCap = isTower ? TOWER_ADRENALINE_MAX_SEC : this.adrenalineMaxTimer;
+      const ext = isTower
+        ? ctx.isHeadshot || ctx.isExecute || ctx.killSource === 'parry' || ctx.killSource === 'skill'
+          ? 3.5
+          : 2.5
+        : ctx.isHeadshot || ctx.isExecute || ctx.killSource === 'parry' || ctx.killSource === 'coin'
           ? 4.5
           : 2.8;
-      this.adrenalineTimer = Math.min(this.adrenalineMaxTimer, this.adrenalineTimer + ext);
+      this.adrenalineTimer = Math.min(maxCap, this.adrenalineTimer + ext);
+    }
+
+    // V13 Horde Bonk 3D: Drop magnetic XP gem at kill location
+    if (this.gameMode === 'horde-bonk') {
+      const xpVal =
+        e.kind === 'tesseract'
+          ? 120
+          : e.kind === 'archon' || e.kind === 'boss'
+            ? 85
+            : e.eliteAffix
+              ? 38
+              : e.kind === 'loader'
+                ? 24
+                : 14;
+      this.spawnXpGem(e.x, Math.max(0.25, e.y + 0.3), e.z, xpVal, xpVal >= 38);
     }
 
     // Daedalus manufacturer perk: kills auto-refill 30% mag + 2.5s +18% fire rate pulse!
@@ -9217,10 +11959,24 @@ export class FpsGameEngine {
       this.triggerSecondWind();
     }
 
-    // V12.2 Hunter Jiahao: Kill immediately refreshes [E] Jet Boost & plays Cantonese radio voice lines!
+    // V12.2/V12.4 Hunter Jiahao: Kill refreshes Jet, grants AWM evolution XP, aerial kill heal & Cantonese radio voice!
     if (this.hunterId === 'jiahao' && !this.inFootSelfC4Detonation) {
       this.novaCooldown = 0;
       this.dashCooldown = 0;
+      const inAirOrJet = this.isAirborne() || this.jiahaoJetBoostTimer > 0 || this.jiahaoJetStallTimer > 0;
+      if (inAirOrJet && !this.ffylActive && (this.mods.jhAirKillHealHp > 0 || this.mods.jhAirKillHealShield > 0)) {
+        this.hp = Math.min(this.maxHp, this.hp + this.mods.jhAirKillHealHp);
+        if (!this.mods.shieldLockedZero) {
+          this.shield = Math.min(this.maxShield, this.shield + this.mods.jhAirKillHealShield);
+        }
+      }
+      const killXp =
+        12 +
+        (ctx.isHeadshot ? 10 : 0) +
+        (inAirOrJet || this.jiahaoKineticBoostTimer > 0 ? 12 : 0) +
+        (e.eliteAffix ? 18 : 0) +
+        (e.kind === 'boss' || e.kind === 'archon' ? 50 : 0);
+      this.grantJiahaoAwmXp(killXp, ctx.isHeadshot ? '爆头狙杀' : '精准狙杀');
       const isWipe =
         e.kind === 'boss' ||
         e.kind === 'archon' ||
@@ -9269,16 +12025,18 @@ export class FpsGameEngine {
 
     if (this.combo >= 2) {
       this.sound.playKillStreak(this.combo);
-      if (this.combo === 2) {
-        this.showBanner('⚡ DOUBLE KILL! 双杀! ×2', '#00D2FF', 1.65);
-      } else if (this.combo === 3) {
-        this.showBanner('🔥 TRIPLE KILL! 三连杀! ×3', '#F4D03F', 1.85);
-      } else if (this.combo === 4) {
-        this.showBanner('💥 MEGA KILL! 四杀暴走! ×4', '#FF7833', 2.0);
-      } else if (this.combo === 5) {
-        this.showBanner('★ ULTRA KILL! 五杀主宰! ×5', '#AE4FCE', 2.1);
-      } else {
-        this.showBanner(`♛ VAULT GODLIKE! 秘藏超神 ×${this.combo}!`, '#FFB900', 2.2);
+      if (this.killBroadcastEnabled) {
+        if (this.combo === 2) {
+          this.showBanner('⚡ DOUBLE KILL! 双杀! ×2', '#00D2FF', 1.65);
+        } else if (this.combo === 3) {
+          this.showBanner('🔥 TRIPLE KILL! 三连杀! ×3', '#F4D03F', 1.85);
+        } else if (this.combo === 4) {
+          this.showBanner('💥 MEGA KILL! 四杀暴走! ×4', '#FF7833', 2.0);
+        } else if (this.combo === 5) {
+          this.showBanner('★ ULTRA KILL! 五杀主宰! ×5', '#AE4FCE', 2.1);
+        } else {
+          this.showBanner(`♛ VAULT GODLIKE! 秘藏超神 ×${this.combo}!`, '#FFB900', 2.2);
+        }
       }
     }
     if (e.kind === 'boss' || e.kind === 'archon') {
@@ -9387,6 +12145,46 @@ export class FpsGameEngine {
           '#FFB900',
           2.4
         );
+      }
+    } else if (e.kind === 'tesseract') {
+      this.homingMissiles = [];
+      this.meteorStrikes = [];
+      this.bossLaser = null;
+      this.meta.bossKills += 1;
+      this.grantVaultShards(Math.round(18 * mayhem.shardMult));
+      this.persistMeta();
+      this.pushText(e.x, e.y + 3.6, e.z, '🧊 魔方矩阵瓦解!', '#FF4D8D', 28, true, false);
+      const tDrop1 = this.dropLootAt(e.x - 1.6, e.z + 0.5, this.wave + 2, 'legendary');
+      const tDrop2 = this.dropLootAt(e.x + 1.6, e.z + 0.5, this.wave + 3, 'pearl');
+      this.protectedRewardLootIds.add(tDrop1.id);
+      this.protectedRewardLootIds.add(tDrop2.id);
+      const bossChip = pickRandomTriggerChip(this.rng, 'legendary');
+      this.grantTriggerChip(bossChip, true);
+
+      if (this.gameMode === 'vertical-tower') {
+        const medal = computeTowerMedal(this.runElapsedSec);
+        const saved = saveTowerBestRecord(this.runElapsedSec, medal, this.bulletTimeUsedThisRun);
+        this.towerBestCache = saved.record;
+        const shards = medal === 'DEV' ? 28 : medal === 'ACE' ? 22 : medal === 'S' ? 16 : 10;
+        this.triggerVictory({
+          title: '🌋 垂直逃生塔登顶大捷！',
+          subtitle: `冲破 102m 熔岩井并击溃魔方矩阵 · 耗时 ${this.runElapsedSec.toFixed(2)}s · ${medal} 牌${saved.isNewBest ? ' · ★ 刷新纪录!' : ''}`,
+          elapsedSec: this.runElapsedSec,
+          shardsBonus: shards,
+          medal,
+          isNewBest: saved.isNewBest,
+          prevBestSec: saved.prevBestSec,
+        });
+      } else if (this.gameMode === 'horde-bonk') {
+        const savedH = saveHordeBestKills(this.kills);
+        this.hordeBestKills = savedH.best;
+        this.triggerVictory({
+          title: '⚡ 3D 割草潮汐 · 5 分钟核弹制霸！',
+          subtitle: `斩杀 ${this.kills} 敌 · 进化 Lv.${this.hordeLevel} 并终结魔方矩阵${savedH.isNewBest ? ' · ★ 刷新最高击杀纪录!' : ''}`,
+          elapsedSec: this.runElapsedSec,
+          shardsBonus: 24,
+          isNewBest: savedH.isNewBest,
+        });
       }
     } else if (e.kind === 'archon') {
       this.homingMissiles = [];
@@ -9595,7 +12393,7 @@ export class FpsGameEngine {
       if (target) {
         this.pushText(target.x, target.y + 1.2, target.z, '嘉豪锁死 AWM!', '#22E58A', 20, true, false, undefined, 'callout');
       }
-      this.showBanner('⚠ 嘉豪锁死 AWM! 地上武器可按 [X] 拆解换秘藏碎片', '#22E58A', 1.8);
+      this.showBanner('⚠ 嘉豪锁死 AWM! 按 [X] 拆解武器喂养 AWM 淬炼升阶并换碎片', '#22E58A', 1.9);
       this.emitHud();
       return false;
     }
@@ -9705,15 +12503,37 @@ export class FpsGameEngine {
     const shards = Math.max(1, Math.round(baseShards * this.getMayhemDef().shardMult));
     this.grantVaultShards(shards);
 
+    const isJiahaoFeed = this.hunterId === 'jiahao' && this.gameMode !== 'speedrun';
+    const baseSalvageXp = isJiahaoFeed ? JIAHAO_SALVAGE_XP_BY_RARITY[weapon.rarity] ?? 20 : 0;
+    const shownSalvageXp = isJiahaoFeed
+      ? getJiahaoSalvageXp(weapon.rarity, this.getJiahaoMetaRank('dragonParry'))
+      : 0;
+    let evolvedFromSalvage = false;
+    if (isJiahaoFeed && baseSalvageXp > 0) {
+      evolvedFromSalvage = this.grantJiahaoAwmXp(baseSalvageXp, `拆解 ${weapon.name}`);
+    }
+
     if (worldPos) {
-      this.spawnBurst(worldPos[0], worldPos[1] + 0.5, worldPos[2], [1.0, 0.78, 0.12], 22);
-      this.spawnRing(worldPos[0], worldPos[1] + 0.2, worldPos[2], [1.0, 0.78, 0.12], 3.4);
+      this.spawnBurst(
+        worldPos[0],
+        worldPos[1] + 0.5,
+        worldPos[2],
+        isJiahaoFeed ? [0.13, 0.94, 0.58] : [1.0, 0.78, 0.12],
+        22
+      );
+      this.spawnRing(
+        worldPos[0],
+        worldPos[1] + 0.2,
+        worldPos[2],
+        isJiahaoFeed ? [0.13, 0.94, 0.58] : [1.0, 0.78, 0.12],
+        3.4
+      );
       this.pushText(
         worldPos[0],
         worldPos[1] + 1.3,
         worldPos[2],
-        `拆解 +${shards} 秘藏碎片!`,
-        '#FFB900',
+        isJiahaoFeed ? `🐉 淬炼 +${shownSalvageXp}XP · +${shards}💎` : `拆解 +${shards} 秘藏碎片!`,
+        isJiahaoFeed ? '#22E58A' : '#FFB900',
         18,
         true,
         false,
@@ -9722,11 +12542,15 @@ export class FpsGameEngine {
       );
     }
     this.sound.playSalvage();
-    this.showBanner(
-      `✦ 拆解 ${weapon.name}：${this.mods.shieldLockedZero ? '+15% 生命' : '+25% 护盾'} · +14% 大招 · +${shards} 碎片`,
-      '#FFB900',
-      1.9
-    );
+    if (!evolvedFromSalvage) {
+      this.showBanner(
+        isJiahaoFeed
+          ? `🐉 拆解淬炼 ${weapon.name}：AWM +${shownSalvageXp} 经验 · +${shards} 碎片 · ${this.mods.shieldLockedZero ? '+15% 生命' : '+25% 护盾'}`
+          : `✦ 拆解 ${weapon.name}：${this.mods.shieldLockedZero ? '+15% 生命' : '+25% 护盾'} · +14% 大招 · +${shards} 碎片`,
+        isJiahaoFeed ? '#22E58A' : '#FFB900',
+        1.9
+      );
+    }
   }
 
   /** [X] Salvage inspected ground loot for shield/HP, +14% Action Skill charge & 1..6 Vault Shards! */
@@ -9926,6 +12750,7 @@ export class FpsGameEngine {
   public triggerComicCallout(
     key: 'singularity' | 'grappleAirKill' | 'slotJackpot' | 'slotBomb' | 'styleSSS' | 'portal' | 'archonKill'
   ): void {
+    if (!this.killBroadcastEnabled) return;
     const def = this.getHunterDef();
     const text = HUNTER_QUIPS[this.hunterId][key];
     this.comicCallout = {
@@ -9954,6 +12779,7 @@ export class FpsGameEngine {
         }
       }
       if (thrownC4List.length > 0) {
+        this.cancelJiahaoEmote();
         this.pulseBulletTime(0.24);
         for (const c4 of thrownC4List) {
           this.detonateGrenade(c4);
@@ -9963,8 +12789,10 @@ export class FpsGameEngine {
       }
 
       if (this.grenadeCooldown > 0) return false;
-      this.grenadeMaxCooldown = 8.0;
-      this.grenadeCooldown = 8.0;
+      this.cancelJiahaoEmote();
+      const c4Cd = this.getEffectiveGrenadeCooldown();
+      this.grenadeMaxCooldown = c4Cd;
+      this.grenadeCooldown = c4Cd;
       this.pulseBulletTime(0.24);
 
       const eye = this.getEyePos();
@@ -10033,14 +12861,7 @@ export class FpsGameEngine {
     for (let i = this.activeGrenades.length - 1; i >= 0; i--) {
       const g = this.activeGrenades[i];
       if (g.isFootSelfC4) {
-        if (this.jiahaoFootC4Timer <= 0) {
-          this.activeGrenades.splice(i, 1);
-        } else {
-          g.x = this.playerX;
-          g.y = this.playerY + 0.08;
-          g.z = this.playerZ;
-          g.life = Math.max(0.01, this.jiahaoFootC4Timer);
-        }
+        // Lifecycle, glued tracking & detonation are managed exclusively by tickJiahaoFootC4()
         continue;
       }
 
@@ -10290,7 +13111,7 @@ export class FpsGameEngine {
     }
   }
 
-  private detonateGrenade(g: ActiveGrenade3D): void {
+  private detonateGrenade(g: ActiveGrenade3D, overloadMult = 1.0): void {
     if (g.isSlotTrap) {
       const trapRad = 5.0;
       this.sound.playExplosion();
@@ -10317,33 +13138,107 @@ export class FpsGameEngine {
 
     if (g.isStickyC4 && !g.isFootSelfC4) {
       this.stickyC4BeepAccum.delete(g.id);
-      const radius = 6.5;
-      const dmg = Math.round((210 + this.wave * 42) * this.mods.damageMult * this.mods.novaPowerMult * styleDmgMult);
+      const c4Rank = this.getJiahaoMetaRank('c4Payload');
+      const radius =
+        6.5 *
+        (1 + c4Rank * 0.05) *
+        this.mods.jhC4RadiusMult *
+        (overloadMult > 1 ? 1.22 : 1.0);
+      const dmg = Math.round(
+        (210 + this.wave * 42) *
+          this.mods.damageMult *
+          this.mods.novaPowerMult *
+          styleDmgMult *
+          (1 + c4Rank * 0.1) *
+          this.mods.jhC4DamageMult *
+          overloadMult
+      );
       this.sound.playC4Detonate();
-      this.shakeMag = Math.max(this.shakeMag, 1.15);
+      this.shakeMag = Math.max(this.shakeMag, overloadMult > 1 ? 1.35 : 1.15);
       this.spawnRing(g.x, Math.max(0.25, g.y), g.z, [1.0, 0.28, 0.14], radius);
-      this.spawnRing(g.x, Math.max(0.35, g.y), g.z, [1.0, 0.78, 0.2], radius * 0.6);
+      this.spawnRing(
+        g.x,
+        Math.max(0.35, g.y),
+        g.z,
+        this.mods.jhC4Shockwave ? [0.0, 0.88, 1.0] : [1.0, 0.78, 0.2],
+        radius * 0.65
+      );
       this.spawnBurst(g.x, Math.max(0.4, g.y), g.z, [1.0, 0.36, 0.14], 40);
-      this.pushText(g.x, g.y + 1.5, g.z, 'C4 爆破!', '#FF4D3B', 23, true, false, undefined, 'callout');
+      this.pushText(
+        g.x,
+        g.y + 1.5,
+        g.z,
+        overloadMult > 1 ? 'C4 超载核爆!' : this.mods.jhC4Shockwave ? '⚡ 电浆 C4 爆破!' : 'C4 爆破!',
+        overloadMult > 1 ? '#22E58A' : '#FF4D3B',
+        23,
+        true,
+        false,
+        undefined,
+        'callout'
+      );
       this.emitComicSfx(g.x, g.y + 1.9, g.z, '轰!', '#FF7A2F');
+
+      if (this.mods.jhC4Shockwave) {
+        const pullRad = radius + 3.0;
+        for (const e of [...this.enemies]) {
+          if (e.dead || e.kind === 'boss' || e.kind === 'archon') continue;
+          const dx = g.x - e.x;
+          const dz = g.z - e.z;
+          const hd = Math.hypot(dx, dz);
+          if (hd > 0.6 && hd <= pullRad) {
+            const pullStep = Math.min(hd - 0.5, 2.6);
+            const resolved = resolveHorizontalCollision(
+              e.x + (dx / hd) * pullStep,
+              e.y,
+              e.z + (dz / hd) * pullStep,
+              e.bodyRadius,
+              e.bodyHeight,
+              this.crates
+            );
+            e.x = resolved.x;
+            e.z = resolved.z;
+          }
+        }
+      }
 
       let c4Hit = false;
       let c4Kill = false;
+      let shockChainSource: EnemyEntity | null = null;
       for (const e of [...this.enemies]) {
         if (e.dead || !this.enemies.includes(e)) continue;
         const dist = Math.hypot(e.x - g.x, e.y + e.bodyHeight * 0.5 - g.y, e.z - g.z);
         if (dist <= radius + e.bodyRadius) {
           const falloff = lerp(1.0, 0.65, clamp(dist / Math.max(0.1, radius + e.bodyRadius), 0, 1));
-          const res = this.damageEnemy(e, dmg * falloff, 'incendiary', true, 1.45, false, true, undefined, false, false, {
+          const elem: ElementId = this.mods.jhC4Shockwave ? 'shock' : 'incendiary';
+          const res = this.damageEnemy(e, dmg * falloff, elem, true, 1.45, false, true, undefined, false, false, {
             killSource: 'grenade',
             isExplosive: true,
           });
           if (!res.killed && !e.dead) {
             this.applyEnemyHitImpact(e, e.x - g.x, e.z - g.z, 1.65 * falloff, false);
           }
+          if (!shockChainSource) shockChainSource = e;
           c4Hit = true;
           if (res.killed) c4Kill = true;
         }
+      }
+      if (this.mods.jhC4Shockwave && shockChainSource) {
+        this.fireChainLightning(
+          shockChainSource,
+          [g.x, Math.max(0.5, g.y + 0.5), g.z],
+          dmg * 0.45,
+          'shock',
+          2,
+          [0.0, 0.88, 1.0]
+        );
+      }
+      if (this.mods.jhC4Shockwave && c4Kill) {
+        this.grenadeCooldown = Math.max(0, this.grenadeCooldown - this.grenadeMaxCooldown * 0.5);
+        this.addStylePoints('c4-shockwave', '电浆奇点 C4!', 26, '#00D2FF');
+      }
+      if (this.hunterId === 'jiahao' && this.jiahaoAwmTier >= 8 && c4Hit) {
+        this.novaCooldown = 0;
+        this.dashCooldown = 0;
       }
       for (const c of [...this.crates]) {
         if (c.hp <= 0) continue;
@@ -10797,11 +13692,18 @@ export class FpsGameEngine {
         this.playerZ - this.vaultPortal.z
       );
       if (d <= 3.8) {
+        const kb = this.controlPrefs.keybinds;
+        const jiahaoJetUsesInteract =
+          this.hunterId === 'jiahao' &&
+          matchesCustomBindCode(kb.interact, this.controlPrefs.jiahaoJetKey, kb);
+        const interactKey = jiahaoJetUsesInteract
+          ? `[${formatKeyCode(kb.salvage)}]`
+          : `[${formatKeyCode(kb.interact)}]`;
         return {
           kind: 'portal',
           title: '凯罗斯秘藏传送门',
           subtitle: '保留全部装备、升级与分数，跃迁第二幕【轨道裂隙堡垒】',
-          costLabel: this.hunterId === 'jiahao' ? '免费跃迁 [X]' : '免费跃迁 [E]',
+          costLabel: `免费跃迁 ${interactKey}`,
           canAfford: true,
           accentHex: '#00D2FF',
         };
@@ -10843,6 +13745,43 @@ export class FpsGameEngine {
       }
     }
 
+    if (this.gameMode === 'extraction-delve' && this.delveRoomCleared && !this.delveExtractActive) {
+      for (const obj of this.objectiveNodes) {
+        if (!obj.active || obj.locked) continue;
+        if (obj.kind !== 'extract-pod' && obj.kind !== 'delve-gate') continue;
+        const d = Math.hypot(this.playerX - obj.x, this.playerY - obj.y, this.playerZ - obj.z);
+        if (d <= 4.2) {
+          const kb = this.controlPrefs.keybinds;
+          const jiahaoJetUsesInteract =
+            this.hunterId === 'jiahao' &&
+            matchesCustomBindCode(kb.interact, this.controlPrefs.jiahaoJetKey, kb);
+          const interactKey = jiahaoJetUsesInteract
+            ? `[${formatKeyCode(kb.salvage)}]`
+            : `[${formatKeyCode(kb.interact)}]`;
+          if (obj.kind === 'extract-pod') {
+            return {
+              kind: 'extract-pod',
+              title: '🟢 撤离空投舱（安全入库）',
+              subtitle: `拉闸守点 ${DELVE_EXTRACT_DURATION_SEC}s，安全带出本局全部背包枪械与芯片进 24 格永久保险库！`,
+              costLabel: `拉闸撤离 ${interactKey}`,
+              canAfford: true,
+              accentHex: '#35F2A1',
+            };
+          }
+          if (this.delveDepth < DELVE_MAX_DEPTH) {
+            return {
+              kind: 'delve-gate',
+              title: `🔴 深潜裂隙门 → 第 ${this.delveDepth + 1} 层`,
+              subtitle: '继续深入更高危金库！红字/珍珠与稀有芯片爆率飙升，但阵亡仅保安全箱！',
+              costLabel: `继续深潜 ${interactKey}`,
+              canAfford: true,
+              accentHex: '#FF4D6D',
+            };
+          }
+        }
+      }
+    }
+
     if (this.vaultShrine && !this.vaultShrine.used) {
       const sh = this.vaultShrine;
       const shDist = Math.hypot(this.playerX - sh.x, this.playerZ - sh.z);
@@ -10865,7 +13804,12 @@ export class FpsGameEngine {
   private handleInteractPress(): void {
     if (this.phase !== 'playing') return;
     if (this.hunterId === 'jiahao') {
-      this.triggerJiahaoJet();
+      const kb = this.controlPrefs.keybinds;
+      if (matchesCustomBindCode(kb.interact, this.controlPrefs.jiahaoJetKey, kb)) {
+        this.triggerJiahaoJet();
+      } else if (this.computeNearbyTerminal()) {
+        this.interactNearbyTerminal();
+      }
       return;
     }
     const loot = this.findInspectedLoot();
@@ -10912,6 +13856,8 @@ export class FpsGameEngine {
     if (term.kind === 'portal') return this.enterVaultPortal();
     if (term.kind === 'slot') return this.spinSlotMachine();
     if (term.kind === 'shrine') return this.activateShrine();
+    if (term.kind === 'extract-pod') return this.startDelveExtract();
+    if (term.kind === 'delve-gate') return this.enterNextDelveDepth();
     return this.useUpgradeStation();
   }
 
@@ -10925,6 +13871,8 @@ export class FpsGameEngine {
     this.playerX = arena.playerSpawn[0];
     this.playerY = arena.playerSpawn[1];
     this.playerZ = arena.playerSpawn[2];
+    this.skyLastSafePos = [...arena.playerSpawn];
+    this.skyLastSafeYaw = 0;
     this.playerVx = 0;
     this.playerVy = 0;
     this.playerVz = 0;
@@ -10982,6 +13930,10 @@ export class FpsGameEngine {
     this.sfxOnomatopoeiaCooldown = 0;
     this.camPunchPitch = 0;
     this.camPunchPitchVel = 0;
+    this.xpGems = [];
+    this.orbitalBlades = [];
+    this.autoDrones = [];
+    this.towerLavaY = TOWER_LAVA_START_Y;
     this.camPunchRoll = 0;
     this.camPunchRollVel = 0;
     this.fovKick = 0;
@@ -11024,6 +13976,7 @@ export class FpsGameEngine {
     this.wave = nextWave;
     this.startWave(nextWave);
     this.syncActiveMusicTrack(true);
+    this.triggerStageIntroBriefing();
     this.sound.playPortalWarp();
     this.spawnRing(this.playerX, this.playerY + 0.5, this.playerZ, [0.0, 0.88, 1.0], 8.0);
     this.triggerComicCallout('portal');
@@ -11167,6 +14120,9 @@ export class FpsGameEngine {
       '#FFB900',
       2.8
     );
+    if (this.hunterId === 'jiahao' && upgraded.isAwm) {
+      this.grantJiahaoAwmXp(45, '马库斯锻造');
+    }
     this.emitHud();
     return true;
   }
@@ -11426,7 +14382,7 @@ export class FpsGameEngine {
       }
       this.pushText(e.x, e.y + 3.8, e.z, '☄ 轨道陨石轰炸!', '#FF3B30', 22, true, false, undefined, 'callout');
       this.showBanner('☄ 猩红执政官召唤轨道陨石！快滑铲或抓钩离开红圈预警区!', '#FF4D4D', 2.4);
-      e.meteorCooldown = overdrive ? 4.4 : 6.2;
+      e.meteorCooldown = overdrive ? 3.8 : 5.2;
     }
 
     // 3. 4 Interceptable Homing Missiles (Overdrive fires Twin Staggered Salvoes: 4 + 4!)
@@ -11435,8 +14391,8 @@ export class FpsGameEngine {
       const rightZ = -Math.sin(e.yaw);
       const fwdX = Math.sin(e.yaw);
       const fwdZ = Math.cos(e.yaw);
-      const msHp = Math.max(24, Math.round(30 + this.wave * 4));
-      const msDmg = (29 + this.wave * 2.6) * mayhem.enemyDmgMult;
+      const msHp = Math.max(28, Math.round(38 + this.wave * 5));
+      const msDmg = (34 + this.wave * 3.1) * mayhem.enemyDmgMult;
       for (let k = 0; k < 4; k++) {
         const lat = (k - 1.5) * 1.15;
         this.homingMissiles.push({
@@ -11475,7 +14431,7 @@ export class FpsGameEngine {
       } else {
         this.showBanner('⚠ 猩红执政官发射 4 枚追踪导弹！开火或挥剑可凌空击落 (+18 风格)!', '#FF4D4D', 2.4);
       }
-      e.missileCooldown = overdrive ? 5.2 : 7.0;
+      e.missileCooldown = overdrive ? 4.5 : 6.0;
     }
 
     // 4. Crimson Plasma Tri-Volley
@@ -11484,15 +14440,19 @@ export class FpsGameEngine {
     const target: Vec3 = [this.playerX, this.playerY + 1.25, this.playerZ];
     if (e.fireCooldown <= 0 && hasLineOfSight(origin, target)) {
       for (const spread of [-0.08, 0, 0.08]) {
-        this.spawnEnemyShot(origin, target, 27, (21 + this.wave * 2.6) * mayhem.enemyDmgMult, [1.0, 0.24, 0.22], spread);
+        this.spawnEnemyShot(origin, target, 32, (25 + this.wave * 3.0) * mayhem.enemyDmgMult, [1.0, 0.24, 0.22], spread, 0.56);
       }
-      e.fireCooldown = overdrive ? 1.06 : 1.48;
+      e.fireCooldown = overdrive ? 0.9 : 1.22;
     }
   }
 
   public damagePlayer(rawAmount: number, sourceX?: number, sourceZ?: number): boolean {
     if (this.invulnTimer > 0 || this.phase !== 'playing' || this.campaignPendingAdvance) return false;
-    const dmg = Math.max(1, Math.round(rawAmount));
+    const jhDragonDr =
+      this.hunterId === 'jiahao' && this.mods.jhDragonEvade && this.dragonStepStreak > 0
+        ? clamp(this.dragonStepStreak * 0.06, 0, 0.3)
+        : 0;
+    const dmg = Math.max(1, Math.round(rawAmount * (1 - jhDragonDr)));
     this.shieldRegenDelay = 4.8;
     this.hitFlash = 0.22;
     this.shakeMag = Math.max(this.shakeMag, 0.55);
@@ -11527,6 +14487,9 @@ export class FpsGameEngine {
         this.spawnRing(this.playerX, this.playerY + 0.5, this.playerZ, [0.0, 0.82, 1.0], 5.0);
         if (prevShield > 0 && this.mods.shieldNova) {
           this.triggerShieldBreakNova();
+        }
+        if (prevShield > 0) {
+          this.emitChipTrigger('on-shield-break');
         }
       } else {
         this.shield -= dmg;
@@ -11598,8 +14561,11 @@ export class FpsGameEngine {
   }
 
   public enterFightForYourLife(): void {
+    this.cancelInspect();
     this.ffylActive = true;
     this.clearJiahaoJetFlightState();
+    this.jiahaoKineticBoostTimer = 0;
+    this.jiahaoAirPeakY = this.playerY;
     this.grappleAirKillWindow = 0;
     this.waveFfylCount += 1;
     const baseDur = [6.0, 4.2, 2.8, 1.8][Math.min(3, this.waveFfylCount - 1)];
@@ -11616,6 +14582,7 @@ export class FpsGameEngine {
   private triggerSecondWind(): void {
     this.ffylActive = false;
     this.ffylTimeLeft = 0;
+    this.jiahaoMissStreak = 0;
     this.hp = Math.round(this.maxHp * 0.58);
     this.shield = this.mods.shieldLockedZero ? 0 : this.maxShield;
     this.invulnTimer = 1.6;
@@ -11817,7 +14784,7 @@ export class FpsGameEngine {
     x: number,
     y: number,
     z: number,
-    text: '砰!' | '嚓!' | '碎!' | '叮!' | '轰!',
+    text: '砰!' | '嚓!' | '碎!' | '叮!' | '轰!' | '逊!' | '咕咚!' | '唰!',
     color: string
   ): boolean {
     if (this.phase !== 'playing') return false;
@@ -11875,6 +14842,14 @@ export class FpsGameEngine {
         const lookZ = tz - 18;
         this.yaw = Math.atan2(0 - this.playerX, -(lookZ - this.playerZ));
         this.pitch = -0.22;
+      } else if (this.arenaId === 'vertical-tower') {
+        // V13.2 Unobstructed scenic spiral ascent sweep inside the open vertical tower shaft
+        this.playerX = Math.cos(a * 0.75) * 10.5;
+        this.playerZ = Math.sin(a * 0.75) * 10.5;
+        this.playerY = 26.0 + Math.sin(a * 0.4) * 14.0;
+        this.eyeHeight = 0;
+        this.yaw = Math.atan2(-this.playerX, this.playerZ) + 0.55;
+        this.pitch = 0.24;
       } else if (this.arenaId === 'speedrun-2') {
         this.playerX = Math.cos(a * 1.1) * 27;
         this.playerZ = Math.sin(a * 1.1) * 27;
@@ -12012,6 +14987,7 @@ export class FpsGameEngine {
     // keeping player locomotion, jump pads, ADS/FOV & camera smoothing 100% full-framerate silky!
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      this.stepJiahaoJetTimers(dt);
       [this.camPunchPitch, this.camPunchPitchVel] = this.stepSpringToZero(
         this.camPunchPitch,
         this.camPunchPitchVel,
@@ -12039,7 +15015,6 @@ export class FpsGameEngine {
       );
       this.stepQuickSwitchAndDrawTimers(dt);
       this.stepAwmBolt(dt);
-      this.stepJiahaoJetTimers(dt);
       this.dragonLungeTimer = Math.max(0, this.dragonLungeTimer - dt);
       this.dragonDiveDipTimer = Math.max(0, this.dragonDiveDipTimer - dt);
       if (this.dragonStepDecayTimer > 0) {
@@ -12047,18 +15022,7 @@ export class FpsGameEngine {
         if (this.dragonStepDecayTimer === 0) this.dragonStepStreak = 0;
       }
       this.stepDualRecoilSprings(dt);
-
-      const hsWantAds =
-        !this.isKnifeActive() &&
-        this.adsHeld &&
-        !this.reloading &&
-        this.swapTimer <= 0 &&
-        this.inspectTimer <= 0 &&
-        this.jiahaoJetLockTimer <= 0;
-      const hsAdsRate =
-        this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0 && hsWantAds ? 26 : 16;
-      this.adsAlpha = lerp(this.adsAlpha, hsWantAds ? 1 : 0, dampAlpha(hsAdsRate, dt));
-      this.updateCameraFov(dt);
+      this.updateAimAndLaser(dt);
 
       if (this.updatePlayerPhysics(dt)) {
         return;
@@ -12081,6 +15045,12 @@ export class FpsGameEngine {
     if (this.bannerTimer > 0) {
       this.bannerTimer = Math.max(0, this.bannerTimer - dt);
       if (this.bannerTimer === 0) this.bannerText = null;
+    }
+    if (this.introCard) {
+      this.introCard.timeLeft = Math.max(0, this.introCard.timeLeft - dt);
+      if (this.introCard.timeLeft <= 0) {
+        this.introCard = null;
+      }
     }
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
@@ -12145,6 +15115,7 @@ export class FpsGameEngine {
       this.vaultShrine.pulse = (this.vaultShrine.pulse + dt * 2.4) % (Math.PI * 2);
     }
     if (
+      this.gameMode !== 'vertical-tower' &&
       this.waveMode === 'adrenaline' &&
       !this.ffylActive &&
       (this.enemies.length > 0 || this.spawnQueue.length > 0) &&
@@ -12277,6 +15248,18 @@ export class FpsGameEngine {
       this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     }
     this.daedalusBuffTimer = Math.max(0, this.daedalusBuffTimer - dt);
+    this.kickCooldown = Math.max(0, this.kickCooldown - dt);
+    this.kickAnimTimer = Math.max(0, this.kickAnimTimer - dt);
+    this.recoilJumpDampTimer = Math.max(0, this.recoilJumpDampTimer - dt);
+    this.chipOverchargeTimer = Math.max(0, this.chipOverchargeTimer - dt);
+    if (this.chipFlashToastTimer > 0) {
+      this.chipFlashToastTimer = Math.max(0, this.chipFlashToastTimer - dt);
+      if (this.chipFlashToastTimer === 0) this.chipFlashToast = null;
+    }
+    for (const ch of this.equippedChips) {
+      if (ch.cooldownLeft > 0) ch.cooldownLeft = Math.max(0, ch.cooldownLeft - dt);
+      if (ch.flashTimer > 0) ch.flashTimer = Math.max(0, ch.flashTimer - dt);
+    }
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.secondWindBuffTimer = Math.max(0, this.secondWindBuffTimer - dt);
     this.hitFlash = Math.max(0, this.hitFlash - dt * 1.8);
@@ -12315,6 +15298,12 @@ export class FpsGameEngine {
     [this.fovKick, this.fovKickVel] = this.stepSpringToZero(this.fovKick, this.fovKickVel, dt, -3.2, 4.2);
     this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     this.meleeSwingTimer = Math.max(0, this.meleeSwingTimer - dt);
+    if (this.meleeComboResetTimer > 0) {
+      this.meleeComboResetTimer = Math.max(0, this.meleeComboResetTimer - dt);
+      if (this.meleeComboResetTimer === 0) {
+        this.meleeNextComboStep = 0;
+      }
+    }
     this.elementSwitchTimer = Math.max(0, this.elementSwitchTimer - dt);
     this.stepQuickSwitchAndDrawTimers(dt);
     if (this.inspectTimer > 0) {
@@ -12326,6 +15315,7 @@ export class FpsGameEngine {
         this.emitHud();
       }
     }
+    this.stepJiahaoEmote(dt);
     this.vmMuzzleFlash = Math.max(0, this.vmMuzzleFlash - dt * 13);
     this.vmRecoilPitch = Math.max(0, this.vmRecoilPitch - dt * 5.8);
     this.vmRecoilRoll = lerp(this.vmRecoilRoll, 0, dampAlpha(12, dt));
@@ -12347,16 +15337,8 @@ export class FpsGameEngine {
       }
     }
 
-    // ADS interpolation & FOV zoom (frame-rate independent damping + continuous fast-air FOV)
-    const wantAds =
-      !this.isKnifeActive() &&
-      this.adsHeld &&
-      !this.reloading &&
-      this.swapTimer <= 0 &&
-      this.inspectTimer <= 0 &&
-      this.jiahaoJetLockTimer <= 0;
-    const adsRate = this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0 && wantAds ? 26 : 16;
-    this.adsAlpha = lerp(this.adsAlpha, wantAds ? 1 : 0, dampAlpha(adsRate, dt));
+    // ADS & Canted Tactical Stance interpolation + live 3D laser raycast
+    this.updateAimAndLaser(dt);
     const activeW = this.getActiveWeapon();
 
     // Ripper heat & Order ADS charge ticks
@@ -12370,13 +15352,17 @@ export class FpsGameEngine {
       this.ripperHeat = Math.max(0, this.ripperHeat - dt * 1.4);
     }
 
-    if (!this.isKnifeActive() && activeW && activeW.manufacturer === 'order' && this.adsAlpha > 0.35 && !this.reloading) {
+    if (
+      !this.isKnifeActive() &&
+      activeW &&
+      activeW.manufacturer === 'order' &&
+      (this.adsAlpha > 0.35 || this.tacticalStanceAlpha > 0.35) &&
+      !this.reloading
+    ) {
       this.orderCharge = clamp(this.orderCharge + dt / 1.1, 0, 1);
     } else {
       this.orderCharge = Math.max(0, this.orderCharge - dt * 1.8);
     }
-
-    this.updateCameraFov(dt);
 
     // FFYL countdown
     if (this.ffylActive) {
@@ -12430,7 +15416,8 @@ export class FpsGameEngine {
     this.fireTimer = Math.max(0, this.fireTimer - dt);
     if (this.isKnifeActive()) {
       this.jiahaoJetBufferedFireTimer = 0;
-      if (this.fireHeld && this.meleeCooldown <= 0 && this.swapTimer <= 0) {
+      if (!this.fireHeld) this.meleeHoldArmed = true;
+      if (this.fireHeld && this.meleeHoldArmed && this.meleeCooldown <= 0 && this.swapTimer <= 0) {
         this.triggerMeleeAttack(false);
       }
     } else {
@@ -12590,7 +15577,7 @@ export class FpsGameEngine {
         this.ffylTimeLeft = 0;
         this.pendingExtraUpgrades = 0;
         this.routeChoices = [];
-        this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng);
+        this.upgradeChoices = pickUpgradeDraft(this.appliedUpgrades, this.rng, this.hunterId);
         this.hp = Math.min(
           this.maxHp,
           Math.max(Math.round(this.maxHp * 0.4), this.hp + Math.round(this.maxHp * 0.25))
@@ -12644,6 +15631,7 @@ export class FpsGameEngine {
     if (this.phase !== 'playing') return;
 
     this.updateThrownWeapons(worldDt);
+    this.updateThrownIcedTeaBottles(worldDt);
     this.updateActiveGrenades(worldDt);
     this.updateSwordWaves(worldDt);
     this.updateEnergyOrbs(worldDt);
@@ -12935,6 +15923,9 @@ export class FpsGameEngine {
         }
       }
     }
+
+    // V13 Worlds 5, 6A, 6B update tick
+    this.updateV13WorldModes(dt, worldDt);
   }
 
   private updateJumpPads(dt: number): void {
@@ -12944,9 +15935,16 @@ export class FpsGameEngine {
       if (pad.cooldown > 0 || this.ffylActive) continue;
       const dist = Math.hypot(this.playerX - pad.x, this.playerZ - pad.z);
       if (dist <= pad.radius && Math.abs(this.playerY - pad.y) <= 0.85) {
-        this.playerVy = 14.8;
-        this.playerVx += pad.boostX;
-        this.playerVz += pad.boostZ;
+        if (this.arenaId === 'vertical-tower') {
+          // V13.2 Guided high-arc tower launch: clears 5.5m decks by +2.6m and lands squarely whether walking or sprinting!
+          this.playerVy = 17.6;
+          this.playerVx = pad.boostX + this.playerVx * 0.18;
+          this.playerVz = pad.boostZ + this.playerVz * 0.18;
+        } else {
+          this.playerVy = 14.8;
+          this.playerVx += pad.boostX;
+          this.playerVz += pad.boostZ;
+        }
         const padHorizSpd = Math.hypot(this.playerVx, this.playerVz);
         if (padHorizSpd > 26.0) {
           const capScale = 26.0 / padHorizSpd;
@@ -13306,11 +16304,28 @@ export class FpsGameEngine {
     for (let i = this.vaultCoins.length - 1; i >= 0; i--) {
       const c = this.vaultCoins[i];
       c.life -= dt;
-      c.spin += dt * 14.5;
-      c.vy -= 13.5 * dt;
+      c.spin += dt * (c.kicked ? 34.0 : 14.5);
+      c.vy -= (c.kicked ? 3.2 : 13.5) * dt;
       c.x = clamp(c.x + c.vx * dt, b.minX + 0.8, b.maxX - 0.8);
       c.y += c.vy * dt;
       c.z = clamp(c.z + c.vz * dt, b.minZ + 0.8, b.maxZ - 0.8);
+      if (c.kicked) {
+        const hitE = this.enemies.find(
+          (en) => !en.dead && Math.hypot(en.x - c.x, en.y + en.bodyHeight * 0.55 - c.y, en.z - c.z) <= en.bodyRadius + 0.95
+        );
+        if (hitE) {
+          this.vaultCoins.splice(i, 1);
+          const dmg = Math.round((185 + this.wave * 34) * this.mods.damageMult * this.getStyleDamageMult());
+          this.sound.playCoinRicochet(2);
+          this.spawnRing(c.x, c.y, c.z, [1.0, 0.84, 0.16], 4.2);
+          this.spawnBurst(c.x, c.y, c.z, [1.0, 0.84, 0.16], 18);
+          this.damageEnemy(hitE, dmg, 'shock', true, 1.8, false, false, [c.x, c.y, c.z], false, false, {
+            killSource: 'coin',
+          });
+          this.addStylePoints('kick-coin', '🦶 飞踢超导币!', 36, '#FFD53D');
+          continue;
+        }
+      }
       const floorY = sampleDropFloorHeight(c.x, c.z);
       if (c.life <= 0 || c.y <= floorY + 0.12) {
         this.spawnBurst(c.x, Math.max(floorY + 0.15, c.y), c.z, [1.0, 0.84, 0.16], 5);
@@ -13757,29 +16772,156 @@ export class FpsGameEngine {
     }
   }
 
+  private resolveAimIntents(): { wantFullAds: boolean; wantTacticalStance: boolean } {
+    const canAim =
+      this.phase === 'playing' &&
+      !this.isKnifeActive() &&
+      Boolean(this.getActiveWeapon()) &&
+      !this.reloading &&
+      this.swapTimer <= 0 &&
+      this.inspectTimer <= 0 &&
+      this.jiahaoJetLockTimer <= 0;
+    if (!canAim) {
+      return { wantFullAds: false, wantTacticalStance: false };
+    }
+    if (this.controlPrefs.tacticalStanceMode === 'scope-toggle') {
+      if (!this.adsHeld) {
+        return { wantFullAds: false, wantTacticalStance: false };
+      }
+      return this.tacticalStancePreferred
+        ? { wantFullAds: false, wantTacticalStance: true }
+        : { wantFullAds: true, wantTacticalStance: false };
+    }
+    // Dedicated key mode: Right-click ADS always enters normal scope; dedicated key enters canted tactical stance
+    if (this.adsHeld) {
+      return { wantFullAds: true, wantTacticalStance: false };
+    }
+    const wantTac = this.controlPrefs.tacticalStanceToggle
+      ? this.tacticalStanceToggled
+      : this.tacticalStanceHeld;
+    return { wantFullAds: false, wantTacticalStance: wantTac };
+  }
+
+  public isLaserBeamVisible(): boolean {
+    if (
+      this.phase !== 'playing' ||
+      this.isKnifeActive() ||
+      !this.getActiveWeapon() ||
+      this.reloading ||
+      this.swapTimer > 0 ||
+      this.inspectTimer > 0
+    ) {
+      return false;
+    }
+    return this.laserEnabled || this.tacticalStanceAlpha > 0.08;
+  }
+
+  private computeAimSpreadMult(w: WeaponItem): number {
+    const sum = this.adsAlpha + this.tacticalStanceAlpha;
+    const norm = sum > 1 ? 1 / sum : 1;
+    const wAds = this.adsAlpha * norm;
+    const wTac = this.tacticalStanceAlpha * norm;
+    const wHip = Math.max(0, 1 - wAds - wTac);
+    const laserHipMult = this.isLaserBeamVisible() ? 0.78 : 1.0;
+    const tacTarget = w.isAwm ? 0.04 : Math.max(w.adsSpreadMult, 0.22);
+    return wHip * laserHipMult + wAds * w.adsSpreadMult + wTac * tacTarget;
+  }
+
+  private updateLaserRaycast(): void {
+    if (!this.isLaserBeamVisible()) {
+      this.laserHitValid = false;
+      this.laserHitEnemy = false;
+      return;
+    }
+    const eye = this.getEyePos();
+    const fwd = cameraForward(this.yaw, this.pitch);
+    const maxDist = 65;
+    const shot = raycastCombatShot(eye, fwd, maxDist, this.enemies, this.crates, this.bossCrystals);
+    let bestDist = shot.wallDist;
+    let hitEnemy = false;
+    if (shot.enemyHits.length > 0 && shot.enemyHits[0].dist < bestDist) {
+      bestDist = shot.enemyHits[0].dist;
+      hitEnemy = true;
+    }
+    if (shot.crateHit && shot.crateHit.dist < bestDist) {
+      bestDist = shot.crateHit.dist;
+      hitEnemy = false;
+    }
+    if (shot.crystalHit && shot.crystalHit.dist < bestDist) {
+      bestDist = shot.crystalHit.dist;
+      hitEnemy = false;
+    }
+    const clampedDist = clamp(bestDist, 0.65, maxDist);
+    this.laserHitPosBuf[0] = eye[0] + fwd[0] * clampedDist;
+    this.laserHitPosBuf[1] = eye[1] + fwd[1] * clampedDist;
+    this.laserHitPosBuf[2] = eye[2] + fwd[2] * clampedDist;
+    this.laserHitDist = clampedDist;
+    this.laserHitEnemy = hitEnemy;
+    this.laserHitValid = true;
+  }
+
+  private updateAimAndLaser(dt: number): void {
+    const { wantFullAds, wantTacticalStance } = this.resolveAimIntents();
+    const stallBoost = this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0;
+    const adsRate = stallBoost && wantFullAds ? 26 : 16;
+    const tacRate = stallBoost && wantTacticalStance ? 28 : 20;
+    this.adsAlpha = lerp(this.adsAlpha, wantFullAds ? 1 : 0, dampAlpha(adsRate, dt));
+    this.tacticalStanceAlpha = lerp(
+      this.tacticalStanceAlpha,
+      wantTacticalStance ? 1 : 0,
+      dampAlpha(tacRate, dt)
+    );
+    if (this.adsAlpha < 0.001 && !wantFullAds) this.adsAlpha = 0;
+    if (this.tacticalStanceAlpha < 0.001 && !wantTacticalStance) this.tacticalStanceAlpha = 0;
+    this.updateCameraFov(dt);
+    this.updateLaserRaycast();
+  }
+
   private updateCameraFov(dt: number): void {
     const activeW = this.getActiveWeapon();
     const knifeFovBonus = this.isKnifeActive() ? 3 : 0;
     const horizSpd = Math.hypot(this.playerVx, this.playerVz);
     const t = clamp((horizSpd - this.moveSpeed * 0.9) / Math.max(1, this.moveSpeed * 1.25), 0, 1);
     const smoothSpeedFov = t * t * (3 - 2 * t) * 8.5;
+    const aimSum = clamp(this.adsAlpha + this.tacticalStanceAlpha, 0, 1);
     const jetFovBonus =
       this.hunterId === 'jiahao' && this.jiahaoJetBoostTimer > 0
-        ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1) * 5.2
-        : this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0
-          ? -clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1) * 1.2 * (1 - this.adsAlpha)
+        ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1) * 5.5
+        : this.hunterId === 'jiahao' && this.jiahaoKineticBoostTimer > 0 && horizSpd > 2.5
+          ? clamp(this.jiahaoKineticBoostTimer / Math.max(0.1, this.getEffectiveJiahaoKineticDuration()), 0, 1) * 2.0 * (1 - aimSum)
           : 0;
     const movementFovBonus =
       smoothSpeedFov +
       this.slideTilt * 3.0 +
       jetFovBonus +
       (this.isActionSkillActiveFor('rift-blade-storm') ? 3.5 : 0);
-    const targetFov = lerp(
-      BASE_FOV_DEG + knifeFovBonus + movementFovBonus,
-      activeW ? activeW.adsFovDeg : BASE_FOV_DEG,
-      this.adsAlpha
+    this.awmScopeZoomAlpha = lerp(
+      this.awmScopeZoomAlpha,
+      this.awmScopeZoom === 7 ? 1 : 0,
+      dampAlpha(18, dt)
     );
-    this.fovDeg = lerp(this.fovDeg, targetFov, dampAlpha(8.5, dt));
+    const hipFov = BASE_FOV_DEG + knifeFovBonus + movementFovBonus;
+    const adsFov = activeW
+      ? activeW.isAwm
+        ? lerp(AWM_SCOPE_FOV_3X, AWM_SCOPE_FOV_7X, this.awmScopeZoomAlpha)
+        : activeW.adsFovDeg
+      : BASE_FOV_DEG;
+    const tacFov = activeW
+      ? Math.max(activeW.adsFovDeg + 14, BASE_FOV_DEG - 14)
+      : BASE_FOV_DEG - 10;
+    const rawSum = this.adsAlpha + this.tacticalStanceAlpha;
+    const norm = rawSum > 1 ? 1 / rawSum : 1;
+    const wAds = this.adsAlpha * norm;
+    const wTac = this.tacticalStanceAlpha * norm;
+    const wHip = Math.max(0, 1 - wAds - wTac);
+    const targetFov = hipFov * wHip + adsFov * wAds + tacFov * wTac;
+    const fovRate = this.hunterId === 'jiahao' && this.jiahaoJetStallTimer > 0 ? 14 : 8.5;
+    if (this.fovSnapPending) {
+      this.fovSnapPending = false;
+      this.fovDeg = targetFov;
+    } else {
+      this.fovDeg = lerp(this.fovDeg, targetFov, dampAlpha(fovRate, dt));
+    }
   }
 
   private updatePlayerPhysics(dt: number): boolean {
@@ -13842,13 +16984,15 @@ export class FpsGameEngine {
     this.prevSprintHeld = sprintHeld;
     if (this.hunterId === 'jiahao' && !this.ffylActive) {
       if (keyZRisingEdge) {
-        this.triggerJiahaoPronePress();
+        this.triggerJiahaoPronePress(false);
       } else if (sprintRisingEdge && this.isProne) {
         this.triggerJiahaoSprintCancelProne();
       }
     }
     if (this.ffylActive) {
       this.isProne = false;
+      this.autoDragonProneActive = false;
+      this.autoDragonStepTimer = 0;
     }
     const crouchHeld = isActionHeld(this.keys, 'crouch', kb) || this.touchCrouchHeld;
     const crouchRisingEdge = crouchHeld && !this.prevCrouchHeld;
@@ -13857,12 +17001,14 @@ export class FpsGameEngine {
       this.crouchBufferTimer = Math.max(this.crouchBufferTimer, 0.12);
     }
 
-    if (this.controlPrefs.sprintToggle && (mLen <= 0.05 || this.adsHeld || this.ffylActive)) {
+    const { wantFullAds: intentAds, wantTacticalStance: intentTac } = this.resolveAimIntents();
+    const aimingNow = this.adsHeld || intentAds || intentTac || this.tacticalStanceAlpha > 0.25;
+    if (this.controlPrefs.sprintToggle && (mLen <= 0.05 || aimingNow || this.ffylActive)) {
       this.sprintToggleActive = false;
     }
     const sprintWant =
       ((this.controlPrefs.sprintToggle ? this.sprintToggleActive : sprintHeld) || touchSprintWant) &&
-      !this.adsHeld &&
+      !aimingNow &&
       !this.ffylActive;
     let crouchWant =
       (this.controlPrefs.crouchToggle ? this.crouchToggleActive : crouchHeld) && !this.ffylActive;
@@ -13871,7 +17017,10 @@ export class FpsGameEngine {
     const knifeSpeedMult = this.isKnifeActive() ? 1.14 : 1.0;
     const styleIdx = STYLE_RANK_ORDER.indexOf(this.styleRank);
     const styleSpeedMult =
-      1 + STYLE_RANK_META[this.styleRank].speedBonus + (this.mods.styleScaling ? styleIdx * 0.05 : 0);
+      1 +
+      STYLE_RANK_META[this.styleRank].speedBonus +
+      (this.mods.styleScaling ? styleIdx * 0.05 : 0) +
+      (this.hunterId === 'jiahao' && this.mods.jhDragonEvade ? styleIdx * 0.04 : 0);
     const skillSpeedMult = this.isActionSkillActiveFor('rift-blade-storm')
       ? 1.28
       : this.isActionSkillActiveFor('phase-hunt')
@@ -13941,6 +17090,8 @@ export class FpsGameEngine {
         this.sound.playJump();
       } else if (this.coyoteTimer > 0) {
         this.isProne = false;
+        this.autoDragonProneActive = false;
+        this.autoDragonStepTimer = 0;
         this.isCrouching = false;
         this.crouchToggleActive = false;
         this.touchCrouchHeld = false;
@@ -14051,13 +17202,17 @@ export class FpsGameEngine {
     } else if (!this.grounded) {
       // Full-arc momentum-preserving airborne control (zero mid-air air-brake wall on low-G Sky Islands or Speedrun!)
       this.isSliding = false;
-      if (this.coyoteTimer <= 0) {
+      this.autoDragonStepTimer = 0;
+      if (this.coyoteTimer <= 0 || this.autoDragonProneActive) {
         this.isProne = false;
+        this.autoDragonProneActive = false;
       }
       this.isCrouching = false;
       this.isSprinting = sprintWant && mLen > 0.05 && !this.ffylActive;
 
-      const sprintMult = this.isSprinting ? 1.42 : 1.0;
+      const sprintMult = this.isSprinting ? (this.hunterId === 'jiahao' ? 1.35 : 1.42) : 1.0;
+      const kineticSpeedMult =
+        this.hunterId === 'jiahao' && this.jiahaoKineticBoostTimer > 0 ? 1.28 + this.mods.jhKineticSpeedBonus : 1.0;
       const adrenalineSpeedMult = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.18 : 1.0;
       const surgeMult = this.speedrunSurgeTimer > 0 ? 1.45 : 1.0;
       const wishSpd =
@@ -14066,17 +17221,19 @@ export class FpsGameEngine {
           : this.moveSpeed *
             knifeSpeedMult *
             sprintMult *
+            kineticSpeedMult *
             styleSpeedMult *
             skillSpeedMult *
             adrenalineSpeedMult *
             surgeMult *
-            lerp(1.0, 0.76, this.adsAlpha)) * cryoPlayerMult;
+            lerp(1.0, 0.76, this.adsAlpha) *
+            lerp(1.0, 0.9, this.tacticalStanceAlpha)) * cryoPlayerMult;
       const maxAirSpd = Math.max(24.0, this.moveSpeed * knifeSpeedMult * 2.25 * skillSpeedMult);
       const curAirSpd = Math.hypot(this.playerVx, this.playerVz);
 
       if (this.hunterId === 'jiahao' && !this.ffylActive && this.jiahaoJetBoostTimer > 0) {
-        // V12.2.3 Stage 1 Weilong jet burst: preserve explosive horizontal surge with gentle directional carving
-        const burstSpd = Math.min(maxAirSpd, curAirSpd * Math.exp(-0.35 * dt));
+        // V12.2.5 Stage 1 Weilong jet burst: preserve explosive 24.0 m/s flat surge with gentle directional carving
+        const burstSpd = Math.min(Math.max(maxAirSpd, 25.0), curAirSpd * Math.exp(-0.35 * dt));
         if (mLen > 0.05 && curAirSpd > 0.5) {
           const steerBlend = dampAlpha(2.0, dt);
           const curNx = this.playerVx / curAirSpd;
@@ -14094,9 +17251,10 @@ export class FpsGameEngine {
           this.playerVz *= drag;
         }
       } else if (this.hunterId === 'jiahao' && !this.ffylActive && this.jiahaoJetStallTimer > 0) {
-        // V12.2.3 Stage 2 Weilong mid-air stall: sharp aerodynamic air-brake into slow steerable hover drift!
-        const stallDriftSpd = 4.4 * cryoPlayerMult;
-        const brakeAlpha = dampAlpha(mLen > 0.05 ? 11.5 : 10.5, dt);
+        // V12.2.5 Stage 2 Weilong continuous air-brake: crisp stop when releasing WASD, fluid 4.6->6.6 m/s peek-glide when holding WASD
+        const stallFrac = clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1);
+        const stallDriftSpd = (stallFrac > 0.35 ? 4.6 : 6.6) * cryoPlayerMult;
+        const brakeAlpha = dampAlpha(mLen > 0.05 ? 17.5 : 16.5, dt);
         const targetVx = mLen > 0.05 ? moveX * stallDriftSpd : 0;
         const targetVz = mLen > 0.05 ? moveZ * stallDriftSpd : 0;
         this.playerVx = lerp(this.playerVx, targetVx, brakeAlpha);
@@ -14133,12 +17291,59 @@ export class FpsGameEngine {
       const groundFloor = sampleSupportHeight(this.playerX, this.playerZ, this.playerY, PLAYER_RADIUS);
       const groundCeil = sampleCeilingHeight(this.playerX, this.playerZ, this.playerY, PLAYER_RADIUS);
       const lowHeadroom = groundCeil < Infinity && groundFloor + PLAYER_HEIGHT > groundCeil - 0.04;
+
+      if (this.hunterId === 'jiahao') {
+        const canAutoDragon =
+          this.jiahaoAutoDragonStep &&
+          this.jiahaoEmoteKind === 'none' &&
+          !this.ffylActive &&
+          mLen > 0.05 &&
+          !crouchWant &&
+          !lowHeadroom &&
+          !aimingNow;
+        if (canAutoDragon) {
+          this.autoDragonStepTimer -= dt;
+          if (this.autoDragonStepTimer <= 0) {
+            if (!this.isProne) {
+              this.triggerJiahaoPronePress(true);
+              this.autoDragonStepTimer = this.nextAutoDragonStepInterval(true);
+            } else {
+              this.triggerJiahaoSprintCancelProne(true);
+              this.autoDragonStepTimer = this.nextAutoDragonStepInterval(false);
+            }
+          }
+        } else {
+          this.autoDragonStepTimer = 0;
+          if (this.autoDragonProneActive && this.isProne) {
+            this.isProne = false;
+            this.autoDragonProneActive = false;
+            this.jiahaoProneHoldTimer = 0;
+            this.emitHud();
+          }
+        }
+      }
+
       this.isCrouching = !this.isProne && (crouchWant || lowHeadroom) && !this.ffylActive;
       this.isSprinting = !this.isProne && sprintWant && mLen > 0.05 && !this.isCrouching && !this.ffylActive;
 
-      const sprintMult = this.isSprinting ? 1.42 : 1.0;
-      const crouchMult = this.isProne ? (this.dragonLungeTimer > 0 ? 1.28 : 0.56) : this.isCrouching ? 0.56 : 1.0;
-      const dragonSpeedMult = this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * 0.045 : 1.0;
+      const jiahaoDragonSprintCarry =
+        this.hunterId === 'jiahao' &&
+        this.isProne &&
+        this.dragonLungeTimer > 0 &&
+        sprintWant &&
+        mLen > 0.05 &&
+        !this.ffylActive;
+      const sprintMult =
+        this.isSprinting || jiahaoDragonSprintCarry
+          ? this.hunterId === 'jiahao'
+            ? 1.35
+            : 1.42
+          : 1.0;
+      const crouchMult = this.isProne ? (this.dragonLungeTimer > 0 ? 1.0 : 0.56) : this.isCrouching ? 0.56 : 1.0;
+      const dragonSpeedMult =
+        this.hunterId === 'jiahao' ? 1 + this.dragonStepStreak * (this.mods.jhDragonEvade ? 0.03 : 0.01) : 1.0;
+      const kineticSpeedMult =
+        this.hunterId === 'jiahao' && this.jiahaoKineticBoostTimer > 0 ? 1.28 + this.mods.jhKineticSpeedBonus : 1.0;
       const adrenalineSpeedMult = this.waveMode === 'adrenaline' && this.adrenalineTimer > 0 ? 1.18 : 1.0;
       const surgeMult = this.speedrunSurgeTimer > 0 ? 1.45 : 1.0;
       const baseSpd =
@@ -14149,18 +17354,23 @@ export class FpsGameEngine {
             sprintMult *
             crouchMult *
             dragonSpeedMult *
+            kineticSpeedMult *
             styleSpeedMult *
             skillSpeedMult *
             adrenalineSpeedMult *
             surgeMult *
-            lerp(1.0, 0.76, this.adsAlpha)) * cryoPlayerMult;
+            lerp(1.0, 0.76, this.adsAlpha) *
+            lerp(1.0, 0.9, this.tacticalStanceAlpha)) * cryoPlayerMult;
+      const postDragonHorizSpeed = Math.hypot(this.playerVx, this.playerVz);
       const groundRate =
-        this.dragonLungeTimer > 0 && curHorizSpeed > baseSpd + 0.35
+        this.dragonLungeTimer > 0 && postDragonHorizSpeed > baseSpd + 0.35
           ? 6.5
-          : this.bhopGraceTimer > 0 && curHorizSpeed > baseSpd + 0.5
+          : this.bhopGraceTimer > 0 && postDragonHorizSpeed > baseSpd + 0.5
             ? 5.2
             : mLen > 0.05
-              ? 17.5
+              ? this.hunterId === 'jiahao' && this.jiahaoKineticBoostTimer > 0
+                ? 24.0
+                : 17.5
               : 15.0;
       const gAlpha = dampAlpha(groundRate, dt);
       this.playerVx = lerp(this.playerVx, moveX * baseSpd, gAlpha);
@@ -14235,19 +17445,24 @@ export class FpsGameEngine {
         }
       }
 
-      // d) Vertical gravity, V12.2.3 Weilong jet burst/stall hover curve, ceiling bonk clamp & downhill slope ground-snap
+      // d) Vertical gravity, V12.2.5 Weilong soft apex float & natural ~0.62s touchdown, ceiling bonk clamp & downhill slope ground-snap
       let subGravityEff = gravityEff;
       if (this.hunterId === 'jiahao' && !this.grounded && !this.ffylActive) {
         if (this.jiahaoJetBoostTimer > 0) {
-          subGravityEff = gravityEff * 0.58;
+          subGravityEff = gravityEff * 0.52;
         } else if (this.jiahaoJetStallTimer > 0) {
           const stallFrac = clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1);
-          this.playerVy *= Math.exp(-12.0 * subDt);
-          subGravityEff = gravityEff * lerp(0.45, 0.1, stallFrac);
+          this.playerVy *= Math.exp(-6.0 * subDt);
+          const u = 1 - stallFrac;
+          const gMult = lerp(0.22, 0.9, u * u);
+          subGravityEff = gravityEff * gMult;
         }
       }
       this.playerVy += subGravityEff * subDt;
       this.playerY += this.playerVy * subDt;
+      if (this.hunterId === 'jiahao' && !this.grounded && this.playerY > this.jiahaoAirPeakY) {
+        this.jiahaoAirPeakY = this.playerY;
+      }
 
       const ceilingY = sampleCeilingHeight(this.playerX, this.playerZ, subPrevY, PLAYER_RADIUS);
       const maxFeetY = ceilingY - bodyHeight - 0.03;
@@ -14286,9 +17501,139 @@ export class FpsGameEngine {
     }
 
     if (landedThisFrame) {
+      if (this.hunterId === 'jiahao' && !this.ffylActive) {
+        const dropDist = Math.max(0, this.jiahaoAirPeakY - this.playerY);
+        if (this.jiahaoJetArmedForLanding || dropDist >= 1.6) {
+          this.jiahaoJetArmedForLanding = false;
+          this.jiahaoKineticBoostTimer = this.getEffectiveJiahaoKineticDuration();
+          if (this.mods.jhKineticShockwave) {
+            const shockRad = 6.0;
+            const shockDmg = Math.round((105 + this.wave * 22) * this.mods.damageMult * this.getStyleDamageMult());
+            this.spawnRing(this.playerX, this.playerY + 0.18, this.playerZ, [0.13, 0.94, 0.58], shockRad);
+            this.spawnBurst(this.playerX, this.playerY + 0.45, this.playerZ, [0.13, 0.94, 0.58], 22);
+            this.pushText(
+              this.playerX,
+              this.playerY + 1.85,
+              this.playerZ,
+              '⚡ 动能震荡!',
+              '#22E58A',
+              20,
+              true,
+              false,
+              undefined,
+              'callout'
+            );
+            for (const e of [...this.enemies]) {
+              if (e.dead || !this.enemies.includes(e)) continue;
+              const d = Math.hypot(e.x - this.playerX, e.y + e.bodyHeight * 0.5 - (this.playerY + 0.5), e.z - this.playerZ);
+              if (d <= shockRad + e.bodyRadius) {
+                const res = this.damageEnemy(e, shockDmg, 'shock', false, 1.35, false, true, undefined, false, false, {
+                  killSource: 'skill',
+                });
+                if (!res.killed && !e.dead) {
+                  this.applyEnemyHitImpact(e, e.x - this.playerX, e.z - this.playerZ, 2.2, false);
+                }
+              }
+            }
+          }
+          if (mLen > 0.05) {
+            const kickSpd =
+              this.moveSpeed *
+              knifeSpeedMult *
+              (sprintWant ? 1.56 : 1.26) *
+              lerp(1.0, 0.82, this.adsAlpha) *
+              cryoPlayerMult;
+            const curLandSpd = Math.hypot(this.playerVx, this.playerVz);
+            if (curLandSpd < kickSpd) {
+              this.playerVx = lerp(this.playerVx, moveX * kickSpd, 0.72);
+              this.playerVz = lerp(this.playerVz, moveZ * kickSpd, 0.72);
+            }
+          }
+          this.bhopGraceTimer = Math.max(this.bhopGraceTimer, 0.18);
+          this.fovKickVel += 9 * (1 - this.adsAlpha);
+          this.spawnRing(this.playerX, this.playerY + 0.08, this.playerZ, [0.13, 0.94, 0.58], 2.2);
+        }
+        this.jiahaoAirPeakY = this.playerY;
+      }
       const landSpd = Math.hypot(this.playerVx, this.playerVz);
       if (landSpd > this.moveSpeed * knifeSpeedMult * 1.15) {
-        this.bhopGraceTimer = 0.15;
+        this.bhopGraceTimer = Math.max(this.bhopGraceTimer, 0.15);
+      }
+      this.pogoStreak = 0;
+    } else if (this.grounded && this.hunterId === 'jiahao') {
+      this.jiahaoAirPeakY = this.playerY;
+    }
+
+    // V13 Kinetic Trio #2: Pogo Head-Stomp Bounce (airborne falling onto any enemy head cylinder!)
+    if (!this.grounded && !this.ffylActive && this.playerVy < -1.2) {
+      for (const e of [...this.enemies]) {
+        if (e.dead || !this.enemies.includes(e) || (e.pogoProtectTimer ?? 0) > 0) continue;
+        const hd = Math.hypot(this.playerX - e.x, this.playerZ - e.z);
+        const headTopY = e.y + e.headOffsetY;
+        if (hd <= e.bodyRadius + 0.55 && Math.abs(this.playerY - headTopY) <= 0.85) {
+          e.pogoProtectTimer = 0.35;
+          this.pogoStreak += 1;
+          this.playerVy = Math.max(13.5, Math.min(20.5, Math.abs(this.playerVy) * 0.9 + 7.5));
+          this.grounded = false;
+          this.doubleJumpAvailable = true;
+          this.grappleCooldown = Math.max(0, this.grappleCooldown * 0.4);
+          this.slideSpeedLines = Math.max(this.slideSpeedLines, 0.72);
+          this.sound.playPogoBounce(this.pogoStreak);
+          this.spawnRing(e.x, headTopY + 0.15, e.z, [0.2, 0.96, 0.62], 3.4);
+          this.spawnBurst(e.x, headTopY + 0.2, e.z, [0.2, 0.96, 0.62], 14);
+          const stompDmg = Math.round(
+            (72 + this.wave * 16) * (1 + (this.pogoStreak - 1) * 0.25) * this.mods.damageMult * this.getStyleDamageMult()
+          );
+          const stompRes = this.damageEnemy(e, stompDmg, 'kinetic', true, 1.35, false, false, [e.x, headTopY, e.z], false, false, {
+            killSource: 'melee',
+          });
+          if (!stompRes.killed && !e.dead && e.kind !== 'boss' && e.kind !== 'archon' && e.kind !== 'tesseract') {
+            e.state = 'stunned';
+            e.stunTimer = Math.max(e.stunTimer ?? 0, 1.2);
+          }
+          this.hitMarkerTimer = 0.18;
+          this.hitMarkerMaxTimer = 0.18;
+          this.hitMarkerKill = stompRes.killed;
+          this.hitMarkerCrit = true;
+          this.hitMarkerHeadshot = false;
+          this.hitMarkerLayer = stompRes.layer;
+          this.pushText(
+            e.x,
+            headTopY + 0.95,
+            e.z,
+            `🦘 踩头借力 ×${this.pogoStreak}!`,
+            '#35F2A1',
+            20,
+            true,
+            false,
+            undefined,
+            'callout'
+          );
+          this.addStylePoints('pogo-stomp', `踩头借力 ×${this.pogoStreak}!`, 26 + this.pogoStreak * 4, '#35F2A1');
+          this.emitChipTrigger('on-pogo-stomp', [e.x, headTopY, e.z]);
+          if (this.gameMode === 'horde-bonk' && (this.hordeOrbitalRanks['slide-arc'] ?? 0) > 0) {
+            this.spawnHordeSlideArc(e.x, e.y, e.z);
+          }
+          break;
+        }
+      }
+    }
+
+    // V13 Vertical Escape Tower: Rising Molten Lava contact burn + thermal updraft rescue bounce!
+    if (this.gameMode === 'vertical-tower' && !this.ffylActive) {
+      this.towerLavaHurtCd = Math.max(0, this.towerLavaHurtCd - dt);
+      if (this.playerY <= this.towerLavaY + 0.35) {
+        this.playerY = this.towerLavaY + 0.55;
+        this.playerVy = Math.max(this.playerVy, 18.8);
+        this.grounded = false;
+        this.doubleJumpAvailable = true;
+        if (this.towerLavaHurtCd <= 0) {
+          this.towerLavaHurtCd = 0.65;
+          this.sound.playLavaSizzle();
+          this.spawnRing(this.playerX, this.towerLavaY + 0.3, this.playerZ, [1.0, 0.38, 0.08], 4.5);
+          this.pushText(this.playerX, this.playerY + 1.8, this.playerZ, '🌋 熔岩热浪灼伤! 速攀高台!', '#FF6A2A', 21, true, false, undefined, 'callout');
+          this.damagePlayer(34 * this.getMayhemDef().enemyDmgMult, this.playerX, this.playerZ);
+        }
       }
     }
 
@@ -14301,7 +17646,18 @@ export class FpsGameEngine {
       this.camStepOffsetY = 0;
     }
 
-    // V10 Void Rescue / Updraft / Rail Hook / Speedrun Instant Restart when hasGroundPlane === false
+    // Record last safe standing position on Sky Islands for crisp void respawn
+    if (
+      this.gameMode === 'sky-islands' &&
+      this.grounded &&
+      !this.ffylActive &&
+      this.isSafeSkyIslandStandPoint(this.playerX, this.playerY, this.playerZ, arena, 1.15)
+    ) {
+      this.skyLastSafePos = [this.playerX, this.playerY, this.playerZ];
+      this.skyLastSafeYaw = this.yaw;
+    }
+
+    // V10/V12.4 Void Rescue: Speedrun Checkpoint / Train Rail Hook / Sky Islands Safe-Island Respawn
     if (arena.hasGroundPlane === false) {
       const voidThresh = (arena.voidFloorY ?? -12) + 2.0;
       if (this.playerY <= voidThresh) {
@@ -14340,6 +17696,8 @@ export class FpsGameEngine {
           this.playerVy = 5.5;
           this.playerVz = 0;
           this.clearJiahaoJetFlightState();
+          this.jiahaoKineticBoostTimer = 0;
+          this.jiahaoAirPeakY = this.playerY;
           this.grounded = false;
           this.doubleJumpAvailable = true;
           this.camStepOffsetY = 0;
@@ -14354,39 +17712,34 @@ export class FpsGameEngine {
           this.sound.playUpdraftBoost();
           this.spawnRing(this.playerX, this.playerY, this.playerZ, [1.0, 0.78, 0.14], 4.2);
           this.pushText(this.playerX, this.playerY + 1.8, this.playerZ, '🪝 铁轨紧急回拉!', '#FFB900', 20, true, false, undefined, 'callout');
-        } else {
-          // sky-islands: upward cyan updraft geyser launching smoothly toward nearest floating island!
-          let bestX = 0;
-          let bestZ = 0;
-          let bestD = Infinity;
-          for (const box of arena.boxes) {
-            if (box.kind !== 'platform' || !box.walkableTop) continue;
-            const cx = (box.minX + box.maxX) * 0.5;
-            const cz = (box.minZ + box.maxZ) * 0.5;
-            const d = Math.hypot(cx - this.playerX, cz - this.playerZ);
-            if (d < bestD) {
-              bestD = d;
-              bestX = cx;
-              bestZ = cz;
-            }
-          }
-          const pullLen = Math.max(1, bestD);
-          this.playerY = voidThresh + 0.8;
-          this.playerVy = 21.5;
-          this.playerVx = ((bestX - this.playerX) / pullLen) * 13.5;
-          this.playerVz = ((bestZ - this.playerZ) / pullLen) * 13.5;
+        } else if (this.gameMode === 'vertical-tower') {
+          // V13.2 Tower void safety rescue: snap onto the lowest safe platform above current lava instead of Sky Islands respawn!
+          const safeFloorMin = Math.max(0, this.towerLavaY + 1.5);
+          const safePlats = arena.boxes.filter((b) => b.walkableTop && b.kind === 'platform' && b.maxY >= safeFloorMin);
+          const targetPlat = safePlats[0] ?? arena.boxes.find((b) => b.id === 'vt-summit') ?? arena.boxes[0];
+          const rx = targetPlat ? (targetPlat.minX + targetPlat.maxX) * 0.5 : 0;
+          const rz = targetPlat ? (targetPlat.minZ + targetPlat.maxZ) * 0.5 : 0;
+          const ry = targetPlat ? targetPlat.maxY + 0.5 : Math.max(2, this.towerLavaY + 3.0);
+          this.playerX = rx;
+          this.playerY = ry;
+          this.playerZ = rz;
+          this.playerVx = 0;
+          this.playerVy = 6.5;
+          this.playerVz = 0;
           this.clearJiahaoJetFlightState();
           this.grounded = false;
           this.doubleJumpAvailable = true;
-          this.grappleCooldown = 0;
-          this.slideJumpBoostTimer = Math.max(this.slideJumpBoostTimer, 1.5);
           this.camStepOffsetY = 0;
-          this.bhopGraceTimer = 0;
-          this.slideSpeedLines = 1.0;
           this.sound.playUpdraftBoost();
-          this.spawnRing(this.playerX, this.playerY, this.playerZ, [0.0, 0.9, 1.0], 5.5);
-          this.spawnBurst(this.playerX, this.playerY, this.playerZ, [0.0, 0.9, 1.0], 22);
-          this.pushText(this.playerX, this.playerY + 2.0, this.playerZ, '🌪 空岛上升气柱!', '#00E5FF', 22, true, false, undefined, 'callout');
+          this.spawnRing(rx, ry, rz, [1.0, 0.48, 0.14], 4.2);
+          this.pushText(rx, ry + 1.8, rz, '🌋 热浪紧急回弹!', '#FF6A2A', 20, true, false, undefined, 'callout');
+          if (!this.ffylActive) {
+            this.damagePlayer(24 * this.getMayhemDef().enemyDmgMult, rx, rz);
+          }
+          return true;
+        } else {
+          this.respawnOnSkyIsland();
+          return true;
         }
       }
     }
@@ -14401,27 +17754,41 @@ export class FpsGameEngine {
             ? PLAYER_EYE_CROUCH
             : PLAYER_EYE_STAND;
     if (this.hunterId === 'jiahao' && !this.ffylActive) {
-      // V12.2.2 Authentic BV1mKbk6gENe push-up eye-height curve:
-      // Linear 4.8 m/s descent (~0.24s full prone) / 6.4 m/s rise so fast Z <-> Shift (~0.09s)
-      // smoothly dips ~30% ("像做俯卧撑，幅度不大") while holding Z settles smoothly all the way to 0.52m!
-      const maxEyeStep = (targetEye < this.eyeHeight ? 4.8 : 6.4) * dt;
+      // V12.2.4 Dragon-Step micro-dip curve:
+      // First 0.14s pre-drop grace glides eyeHeight down at only 0.85 m/s (~6-10cm micro-dip on rapid Z <-> Shift),
+      // keeping the camera nearly locked while the left-hand push-up animates; holding Z past 0.14s settles at 6.2 m/s to 0.52m!
+      if (this.isProne) {
+        this.jiahaoProneHoldTimer += dt;
+      } else {
+        this.jiahaoProneHoldTimer = 0;
+      }
+      const descentRate = this.isProne
+        ? this.autoDragonProneActive
+          ? 0.55
+          : this.jiahaoProneHoldTimer < 0.14
+            ? 0.85
+            : 6.2
+        : 6.2;
+      const maxEyeStep = (targetEye < this.eyeHeight ? descentRate : 5.2) * dt;
       this.eyeHeight += clamp(targetEye - this.eyeHeight, -maxEyeStep, maxEyeStep);
     } else {
+      this.jiahaoProneHoldTimer = 0;
       this.eyeHeight = lerp(this.eyeHeight, targetEye, dampAlpha(16, dt));
     }
     this.proneAlpha = lerp(this.proneAlpha, this.isProne ? 1 : 0, dampAlpha(38, dt));
     this.slideTilt = lerp(this.slideTilt, this.isSliding ? 1 : 0, dampAlpha(14, dt));
     this.sprintAlpha = lerp(this.sprintAlpha, this.isSprinting ? 1 : 0, dampAlpha(12, dt));
     this.crouchAlpha = lerp(this.crouchAlpha, this.isCrouching ? 1 : 0, dampAlpha(14, dt));
-    const snapAimStill = this.hunterId === 'jiahao' && (this.adsHeld || mLen < 0.05 || this.dragonStepStreak > 0);
+    const snapAimStill = this.hunterId === 'jiahao' && (aimingNow || mLen < 0.05 || this.dragonStepStreak > 0);
     const targetRoll = snapAimStill
       ? 0
-      : (this.isSliding ? 0.065 : 0) - strafeSign * (this.isSprinting ? 0.022 : 0.016) * (1 - this.adsAlpha);
+      : (this.isSliding ? 0.065 : 0) -
+        strafeSign * (this.isSprinting ? 0.022 : 0.016) * (1 - clamp(this.adsAlpha + this.tacticalStanceAlpha * 0.7, 0, 1));
     this.camRoll = lerp(this.camRoll, targetRoll, dampAlpha(snapAimStill ? 60 : 11, dt));
     if (snapAimStill) {
       this.vmSwayX = lerp(this.vmSwayX, 0, dampAlpha(55, dt));
       this.vmSwayY = lerp(this.vmSwayY, 0, dampAlpha(55, dt));
-      if (this.adsHeld || this.dragonStepStreak > 0) {
+      if (aimingNow || this.dragonStepStreak > 0) {
         this.camPunchRoll = lerp(this.camPunchRoll, 0, dampAlpha(48, dt));
         this.camPunchRollVel *= Math.exp(-32 * dt);
       }
@@ -14444,6 +17811,91 @@ export class FpsGameEngine {
       e.cryoTimer = Math.max(0, e.cryoTimer - dt);
       e.shockTimer = Math.max(0, e.shockTimer - dt);
       e.chronoSlowTimer = Math.max(0, e.chronoSlowTimer - dt);
+      if (e.pogoProtectTimer && e.pogoProtectTimer > 0) {
+        e.pogoProtectTimer = Math.max(0, e.pogoProtectTimer - dt);
+      }
+      // V13 Vertical Escape Tower: Non-boss enemy knocked/fallen into rising lava -> instant lava kill!
+      if (
+        this.gameMode === 'vertical-tower' &&
+        e.kind !== 'boss' &&
+        e.kind !== 'archon' &&
+        e.kind !== 'tesseract' &&
+        e.y <= this.towerLavaY + 0.4
+      ) {
+        e.shield = 0;
+        e.armor = 0;
+        e.flesh = 0;
+        this.sound.playLavaSizzle();
+        this.spawnRing(e.x, this.towerLavaY + 0.3, e.z, [1.0, 0.42, 0.1], 3.8);
+        this.pushText(e.x, Math.max(this.towerLavaY + 1.6, e.y + 1.5), e.z, '🔥 坠入熔岩!', '#FF6A2A', 22, true, false, undefined, 'callout');
+        this.addStylePoints('lava-kill', '踹入熔岩!', 32, '#FF6A2A');
+        this.handleEnemyKilled(e, { killSource: 'skill' });
+        continue;
+      }
+      // V13 Kinetic Trio #1: Kicked Enemy Bowling Flight Physics (wall/enemy slam bonus damage + stun!)
+      if (e.kickedTimer && e.kickedTimer > 0) {
+        e.kickedTimer = Math.max(0, e.kickedTimer - dt);
+        e.vy -= 22.0 * dt;
+        const candKX = e.x + e.vx * dt;
+        const candKZ = e.z + e.vz * dt;
+        const resK = resolveHorizontalCollision(candKX, e.y, candKZ, e.bodyRadius, e.bodyHeight, this.crates);
+        const wallHitDist = Math.hypot(resK.x - candKX, resK.z - candKZ);
+        e.x = resK.x;
+        e.z = resK.z;
+        const supK = sampleSupportHeight(e.x, e.z, e.y, e.bodyRadius);
+        e.y += e.vy * dt;
+        if (e.y < supK && e.vy < 0) {
+          e.y = supK;
+          e.vy = 0;
+        }
+        // Check bowling impact against walls or other enemies!
+        let bowled = wallHitDist > 0.08;
+        let hitPeer: EnemyEntity | null = null;
+        for (const other of [...this.enemies]) {
+          if (other === e || other.dead || !this.enemies.includes(other)) continue;
+          if (Math.hypot(other.x - e.x, other.y - e.y, other.z - e.z) <= e.bodyRadius + other.bodyRadius + 0.45) {
+            bowled = true;
+            hitPeer = other;
+            break;
+          }
+        }
+        if (bowled) {
+          e.kickedTimer = 0;
+          const slamDmg = Math.round((95 + this.wave * 22) * this.mods.damageMult * this.getStyleDamageMult());
+          this.spawnRing(e.x, e.y + 0.9, e.z, [1.0, 0.56, 0.16], 4.2);
+          this.spawnBurst(e.x, e.y + 0.9, e.z, [1.0, 0.56, 0.16], 18);
+          this.pushText(
+            e.x,
+            e.y + e.headOffsetY + 0.6,
+            e.z,
+            hitPeer ? '🎳 保龄球撞击!' : '💥 撞墙重创!',
+            '#FF7A26',
+            21,
+            true,
+            false,
+            undefined,
+            'callout'
+          );
+          this.addStylePoints('kick-slam', hitPeer ? '保龄球全中!' : '撞墙重击!', 30, '#FF7A26');
+          this.damageEnemy(e, slamDmg, 'kinetic', true, 1.4, false, false, [e.x, e.y + 1.0, e.z], false, false, {
+            killSource: 'melee',
+          });
+          if (hitPeer && !hitPeer.dead) {
+            this.damageEnemy(hitPeer, Math.round(slamDmg * 0.85), 'kinetic', true, 1.3, false, true, undefined, false, false, {
+              killSource: 'melee',
+            });
+            if (!hitPeer.dead && hitPeer.kind !== 'boss' && hitPeer.kind !== 'archon' && hitPeer.kind !== 'tesseract') {
+              hitPeer.state = 'stunned';
+              hitPeer.stunTimer = 1.4;
+            }
+          }
+          this.hitMarkerTimer = 0.2;
+          this.hitMarkerMaxTimer = 0.2;
+          this.hitMarkerCrit = true;
+          this.hitMarkerHeadshot = false;
+        }
+        continue;
+      }
       if (e.flinchTimer && e.flinchTimer > 0) {
         e.flinchTimer = Math.max(0, e.flinchTimer - dt);
         if (e.flinchTimer === 0) {
@@ -14674,6 +18126,12 @@ export class FpsGameEngine {
         continue;
       }
 
+      // V13 Destructible Modular Matrix Tesseract Boss AI
+      if (e.kind === 'tesseract') {
+        this.updateTesseractAi(e, dt, speedMult);
+        continue;
+      }
+
       // Ramp-aware navigation target (supports both Plaza west/east ramps and Citadel 4-way inner ramps)
       let navX = this.playerX;
       let navZ = this.playerZ;
@@ -14746,8 +18204,8 @@ export class FpsGameEngine {
             this.spawnEnemyShot(
               origin,
               aimTarget,
-              52,
-              (36 + this.wave * 2.9) * mayhem.enemyDmgMult,
+              62,
+              (42 + this.wave * 3.6) * mayhem.enemyDmgMult,
               [1.0, 0.14, 0.24],
               0,
               0,
@@ -14766,31 +18224,31 @@ export class FpsGameEngine {
             });
             e.state = 'chase';
             e.sniperAimPos = undefined;
-            e.fireCooldown = 2.38;
+            e.fireCooldown = 1.88;
           }
         } else {
           if (horizDist > preferredDist || navX !== this.playerX) {
             e.vx = (ndx / navDist) * e.speed * speedMult;
             e.vz = (ndz / navDist) * e.speed * speedMult;
           } else if (horizDist < 14.0) {
-            e.vx = -(toPlayerX / horizDist) * e.speed * 0.72 * speedMult;
-            e.vz = -(toPlayerZ / horizDist) * e.speed * 0.72 * speedMult;
+            e.vx = -(toPlayerX / horizDist) * e.speed * 0.78 * speedMult;
+            e.vz = -(toPlayerZ / horizDist) * e.speed * 0.78 * speedMult;
           } else {
-            const sign = e.id % 2 === 0 ? 1 : -1;
-            e.vx = (-toPlayerZ / horizDist) * e.speed * 0.45 * sign * speedMult;
-            e.vz = (toPlayerX / horizDist) * e.speed * 0.45 * sign * speedMult;
+            const sign = Math.sin(this.elapsed * 1.45 + e.bobPhase * 2.1) >= 0 ? 1 : -1;
+            e.vx = (-toPlayerZ / horizDist) * e.speed * 0.65 * sign * speedMult;
+            e.vz = (toPlayerX / horizDist) * e.speed * 0.65 * sign * speedMult;
           }
           e.fireCooldown -= dt * berserkFireRate;
           if (e.fireCooldown <= 0 && hasLineOfSight(origin, target)) {
             e.state = 'telegraph';
-            e.telegraphTimer = 1.45;
+            e.telegraphTimer = 1.12;
             e.sniperAimPos = [target[0], target[1], target[2]];
             this.sound.playSniperCharge();
           }
         }
       } else if (e.kind === 'weaver') {
         // Void Rift Warlock AI: phase blink + ally shield/armor buff links
-        e.blinkCooldown = (e.blinkCooldown ?? 5.5) - dt;
+        e.blinkCooldown = (e.blinkCooldown ?? 4.2) - dt;
         if (e.blinkCooldown <= 0) {
           const wArena = this.getArena();
           const isOpenVoid = wArena.hasGroundPlane === false;
@@ -14827,9 +18285,9 @@ export class FpsGameEngine {
             e.y = landed.y;
             this.spawnRing(e.x, e.y + 0.6, e.z, [0.72, 0.36, 1.0], 2.6);
             this.sound.playWeaverBlink();
-            e.blinkCooldown = 5.5;
+            e.blinkCooldown = 4.2;
           } else {
-            e.blinkCooldown = 2.5;
+            e.blinkCooldown = 2.1;
           }
         }
 
@@ -14860,19 +18318,19 @@ export class FpsGameEngine {
             this.spawnBurst(ally.x, ally.y + ally.bodyHeight * 0.7, ally.z, [0.72, 0.36, 1.0], 8);
             this.pushText(ally.x, ally.y + ally.headOffsetY + 0.6, ally.z, '+虚空充能', '#B66CFF', 14, false, false, undefined, 'status');
           }
-          e.aiTimer = 3.2;
+          e.aiTimer = 2.6;
         }
 
         if (horizDist > preferredDist || navX !== this.playerX) {
           e.vx = (ndx / navDist) * e.speed * speedMult;
           e.vz = (ndz / navDist) * e.speed * speedMult;
         } else if (horizDist < 9.5) {
-          e.vx = -(toPlayerX / horizDist) * e.speed * 0.6 * speedMult;
-          e.vz = -(toPlayerZ / horizDist) * e.speed * 0.6 * speedMult;
+          e.vx = -(toPlayerX / horizDist) * e.speed * 0.68 * speedMult;
+          e.vz = -(toPlayerZ / horizDist) * e.speed * 0.68 * speedMult;
         } else {
-          const sign = e.id % 2 === 0 ? 1 : -1;
-          e.vx = (-toPlayerZ / horizDist) * e.speed * 0.55 * sign * speedMult;
-          e.vz = (toPlayerX / horizDist) * e.speed * 0.55 * sign * speedMult;
+          const sign = Math.sin(this.elapsed * 1.45 + e.bobPhase * 2.1) >= 0 ? 1 : -1;
+          e.vx = (-toPlayerZ / horizDist) * e.speed * 0.56 * sign * speedMult;
+          e.vz = (toPlayerX / horizDist) * e.speed * 0.56 * sign * speedMult;
         }
 
         e.fireCooldown -= dt * berserkFireRate;
@@ -14883,16 +18341,26 @@ export class FpsGameEngine {
             this.spawnEnemyShot(
               origin,
               target,
-              26,
-              (18 + this.wave * 2.5) * mayhem.enemyDmgMult,
+              31,
+              (21 + this.wave * 2.9) * mayhem.enemyDmgMult,
               [0.72, 0.36, 1.0],
-              0,
-              0.38,
+              -0.04,
+              0.56,
               vampOwnerId
             );
-            e.fireCooldown = 1.48;
+            this.spawnEnemyShot(
+              origin,
+              target,
+              31,
+              (21 + this.wave * 2.9) * mayhem.enemyDmgMult,
+              [0.72, 0.36, 1.0],
+              0.04,
+              0.56,
+              vampOwnerId
+            );
+            e.fireCooldown = 1.2;
           } else {
-            e.fireCooldown = 0.45;
+            e.fireCooldown = 0.4;
           }
         }
       } else {
@@ -14900,40 +18368,42 @@ export class FpsGameEngine {
           e.vx = (ndx / navDist) * e.speed * speedMult;
           e.vz = (ndz / navDist) * e.speed * speedMult;
         } else if (horizDist < preferredDist * 0.58 && e.kind !== 'raider') {
-          e.vx = -(toPlayerX / horizDist) * e.speed * 0.55 * speedMult;
-          e.vz = -(toPlayerZ / horizDist) * e.speed * 0.55 * speedMult;
+          e.vx = -(toPlayerX / horizDist) * e.speed * 0.64 * speedMult;
+          e.vz = -(toPlayerZ / horizDist) * e.speed * 0.64 * speedMult;
         } else {
-          const sign = e.id % 2 === 0 ? 1 : -1;
-          e.vx = (-toPlayerZ / horizDist) * e.speed * 0.55 * sign * speedMult;
-          e.vz = (toPlayerX / horizDist) * e.speed * 0.55 * sign * speedMult;
+          const sign = Math.sin(this.elapsed * 1.45 + e.bobPhase * 2.1) >= 0 ? 1 : -1;
+          e.vx = (-toPlayerZ / horizDist) * e.speed * 0.56 * sign * speedMult;
+          e.vz = (toPlayerX / horizDist) * e.speed * 0.56 * sign * speedMult;
         }
 
         if (e.kind === 'raider' && fullDist < e.bodyRadius + PLAYER_RADIUS + 0.85) {
-          const hitP = this.damagePlayer((18 + this.wave * 2.6) * mayhem.enemyDmgMult, e.x, e.z);
+          const hitP = this.damagePlayer((24 + this.wave * 3.2) * mayhem.enemyDmgMult, e.x, e.z);
           if (hitP && vampOwnerId !== undefined) {
             this.triggerVampiricHeal(vampOwnerId);
           }
         }
 
         e.fireCooldown -= dt * berserkFireRate;
-        const canFire = e.kind !== 'raider' || horizDist < 20;
+        const canFire = e.kind !== 'raider' || horizDist < 24;
         if (canFire && e.fireCooldown <= 0) {
           const origin: Vec3 = [e.x, e.y + ENEMY_SPECS[e.kind].eyeHeight, e.z];
           const target: Vec3 = [this.playerX, this.playerY + 1.25, this.playerZ];
           if (hasLineOfSight(origin, target)) {
             if (e.kind === 'loader') {
-              this.spawnEnemyShot(origin, target, 23, (26 + this.wave * 3.25) * mayhem.enemyDmgMult, [1.0, 0.78, 0.1], 0.04, 0.38, vampOwnerId);
-              this.spawnEnemyShot(origin, target, 23, (26 + this.wave * 3.25) * mayhem.enemyDmgMult, [1.0, 0.78, 0.1], -0.04, 0.38, vampOwnerId);
-              e.fireCooldown = 1.7;
+              for (const sp of [-0.075, 0, 0.075]) {
+                this.spawnEnemyShot(origin, target, 28, (28 + this.wave * 3.6) * mayhem.enemyDmgMult, [1.0, 0.78, 0.1], sp, 0.56, vampOwnerId);
+              }
+              e.fireCooldown = 1.42;
             } else if (e.kind === 'trooper') {
-              this.spawnEnemyShot(origin, target, 27, (17 + this.wave * 2.35) * mayhem.enemyDmgMult, [0.0, 0.84, 1.0], 0, 0.38, vampOwnerId);
-              e.fireCooldown = 1.22;
+              this.spawnEnemyShot(origin, target, 32, (20 + this.wave * 2.8) * mayhem.enemyDmgMult, [0.0, 0.84, 1.0], -0.022, 0.56, vampOwnerId);
+              this.spawnEnemyShot(origin, target, 32, (20 + this.wave * 2.8) * mayhem.enemyDmgMult, [0.0, 0.84, 1.0], 0.022, 0.56, vampOwnerId);
+              e.fireCooldown = 1.02;
             } else {
-              this.spawnEnemyShot(origin, target, 24, (13 + this.wave * 2.0) * mayhem.enemyDmgMult, [1.0, 0.36, 0.24], 0.03, 0.38, vampOwnerId);
-              e.fireCooldown = 1.56;
+              this.spawnEnemyShot(origin, target, 29, (16 + this.wave * 2.4) * mayhem.enemyDmgMult, [1.0, 0.36, 0.24], 0.025, 0.56, vampOwnerId);
+              e.fireCooldown = 1.2;
             }
           } else {
-            e.fireCooldown = 0.42;
+            e.fireCooldown = 0.38;
           }
         }
       }
@@ -15064,7 +18534,7 @@ export class FpsGameEngine {
           '#FF4D4D',
           2.2
         );
-        e.laserCooldown = 7.2;
+        e.laserCooldown = 5.8;
       }
     }
 
@@ -15076,16 +18546,16 @@ export class FpsGameEngine {
         e.state = 'barrage';
         this.spawnRing(e.x, e.y + 0.5, e.z, [1.0, 0.725, 0.0], 11.5);
         this.sound.playNova();
-        for (let i = 0; i < 10; i++) {
-          const a = e.yaw + (i / 10) * Math.PI * 2;
+        for (let i = 0; i < 12; i++) {
+          const a = e.yaw + (i / 12) * Math.PI * 2;
           const dirTarget: Vec3 = [
             origin[0] + Math.sin(a) * 16,
             Math.max(1.2, this.playerY + 1.2),
             origin[2] + Math.cos(a) * 16,
           ];
-          this.spawnEnemyShot(origin, dirTarget, 21, (25 + this.wave * 2.6) * mayhem.enemyDmgMult, [1.0, 0.76, 0.08], 0, 0);
+          this.spawnEnemyShot(origin, dirTarget, 25, (28 + this.wave * 3.1) * mayhem.enemyDmgMult, [1.0, 0.76, 0.08], 0, 0);
         }
-        e.aiTimer = 3.2;
+        e.aiTimer = 2.8;
         e.state = 'chase';
       }
       return;
@@ -15095,16 +18565,16 @@ export class FpsGameEngine {
       e.vx = (ndx / navDist) * e.speed * speedMult;
       e.vz = (ndz / navDist) * e.speed * speedMult;
     } else {
-      e.vx = (-ndz / navDist) * e.speed * 0.5 * speedMult;
-      e.vz = (ndx / navDist) * e.speed * 0.5 * speedMult;
+      e.vx = (-ndz / navDist) * e.speed * 0.48 * speedMult;
+      e.vz = (ndx / navDist) * e.speed * 0.48 * speedMult;
     }
 
     e.fireCooldown -= dt;
     if (e.fireCooldown <= 0 && hasLineOfSight(origin, target)) {
-      for (const spread of [-0.07, 0, 0.07]) {
-        this.spawnEnemyShot(origin, target, 26, (21 + this.wave * 2.6) * mayhem.enemyDmgMult, [0.0, 0.84, 1.0], spread);
+      for (const spread of [-0.14, -0.07, 0, 0.07, 0.14]) {
+        this.spawnEnemyShot(origin, target, 31, (25 + this.wave * 3.1) * mayhem.enemyDmgMult, [0.0, 0.84, 1.0], spread, 0.56);
       }
-      e.fireCooldown = 1.4;
+      e.fireCooldown = 1.1;
     }
 
     if (e.aiTimer <= 0) {
@@ -15121,14 +18591,14 @@ export class FpsGameEngine {
     damage: number,
     rgb: Vec3,
     yawOffset: number,
-    leadFactor = 0.38,
+    leadFactor = 0.56,
     ownerEnemyId?: number
   ): void {
     const rawDx = target[0] - origin[0];
     const rawDy = target[1] - origin[1];
     const rawDz = target[2] - origin[2];
     const rawDist = Math.hypot(rawDx, rawDy, rawDz) || 1;
-    const leadTime = leadFactor > 0 ? clamp((rawDist / Math.max(1, speed)) * leadFactor, 0, 0.45) : 0;
+    const leadTime = leadFactor > 0 ? clamp((rawDist / Math.max(1, speed)) * leadFactor, 0, 0.55) : 0;
     const predX = target[0] + this.playerVx * leadTime;
     const predY = target[1];
     const predZ = target[2] + this.playerVz * leadTime;
@@ -15347,6 +18817,290 @@ export class FpsGameEngine {
     }
   }
 
+  /** V13.1 Advance Hunter Jiahao pure-cosmetic first-person emote beats & release frame */
+  private stepJiahaoEmote(dt: number): void {
+    if (this.jiahaoEmoteKind === 'none' || this.jiahaoEmoteTimer <= 0) return;
+
+    this.jiahaoEmoteTimer = Math.max(0, this.jiahaoEmoteTimer - dt);
+    const p =
+      this.jiahaoEmoteDuration > 0
+        ? clamp(1 - this.jiahaoEmoteTimer / this.jiahaoEmoteDuration, 0, 1)
+        : 1;
+
+    const eye = this.getEyePos();
+    const fwd = cameraForward(this.yaw, this.pitch);
+    const right = cameraRight(this.yaw);
+    const up = cameraUp(this.yaw, this.pitch);
+
+    if (this.jiahaoEmoteKind === 'thumbs-down') {
+      // Direct downward thumb punch lock moment (p >= 0.18, zero upward flip!)
+      if (p >= 0.18 && (this.jiahaoEmoteSfxMask & 1) === 0) {
+        this.jiahaoEmoteSfxMask |= 1;
+        this.sound.playJiahaoThumbsDown();
+        this.camPunchPitchVel -= 0.24;
+        this.emitComicSfx(
+          eye[0] + fwd[0] * 2.1 + right[0] * 0.44 + up[0] * 0.06,
+          eye[1] + fwd[1] * 2.1 + right[1] * 0.44 + up[1] * 0.06,
+          eye[2] + fwd[2] * 2.1 + right[2] * 0.44 + up[2] * 0.06,
+          '逊!',
+          '#FF4D6D'
+        );
+      }
+    } else if (this.jiahaoEmoteKind === 'iced-tea-shot') {
+      const bFwd = cameraForward(this.jiahaoEmoteBodyYaw, 0);
+      const bRight = cameraRight(this.jiahaoEmoteBodyYaw);
+      // Act 1a: Twist-crack cap open (p >= 0.07) + chilled frost mist near Weilong's right hand
+      if (p >= 0.07 && (this.jiahaoEmoteSfxMask & 1) === 0) {
+        this.jiahaoEmoteSfxMask |= 1;
+        this.sound.playIcedTeaOpen();
+        this.spawnBurst(
+          this.playerX + bFwd[0] * 0.42 + bRight[0] * 0.18,
+          this.playerY + 1.56,
+          this.playerZ + bFwd[2] * 0.42 + bRight[2] * 0.18,
+          [0.76, 0.96, 1.0],
+          6
+        );
+      }
+      // Act 1b: Three-beat rhythmic iced tea chug (p = 0.17, 0.26, 0.35)
+      if (p >= 0.17 && (this.jiahaoEmoteSfxMask & 2) === 0) {
+        this.jiahaoEmoteSfxMask |= 2;
+        this.sound.playIcedTeaGulp(0);
+        this.emitComicSfx(
+          this.playerX + bRight[0] * 0.45,
+          this.playerY + 2.08,
+          this.playerZ + bRight[2] * 0.45,
+          '咕咚!',
+          '#FFD614'
+        );
+      }
+      if (p >= 0.26 && (this.jiahaoEmoteSfxMask & 4) === 0) {
+        this.jiahaoEmoteSfxMask |= 4;
+        this.sound.playIcedTeaGulp(1);
+      }
+      if (p >= 0.35 && (this.jiahaoEmoteSfxMask & 8) === 0) {
+        this.jiahaoEmoteSfxMask |= 8;
+        this.sound.playIcedTeaGulp(2);
+      }
+      // Act 2: Jump-shot apex release frame (p >= 0.68)
+      if (p >= 0.68 && (this.jiahaoEmoteSfxMask & 16) === 0) {
+        this.jiahaoEmoteSfxMask |= 16;
+        this.jiahaoEmoteBottleReleased = true;
+        this.spawnThrownIcedTeaBottle();
+        this.sound.playBottleShotRelease();
+        this.emitComicSfx(
+          this.playerX + bFwd[0] * 0.65 + bRight[0] * 0.35,
+          this.playerY + 2.65,
+          this.playerZ + bFwd[2] * 0.65 + bRight[2] * 0.35,
+          '唰!',
+          '#FFE14D'
+        );
+      }
+    }
+
+    if (this.jiahaoEmoteTimer <= 0) {
+      this.jiahaoEmoteKind = 'none';
+      this.jiahaoEmoteSfxMask = 0;
+      this.jiahaoEmoteBottleReleased = false;
+      this.unlockedOrbitDragging = false;
+      this.unlockedOrbitDragged = false;
+      this.emitHud();
+    }
+  }
+
+  /** V13.1 Spawn a pure-cosmetic 3D bouncing iced black tea PET bottle from Weilong's 3P jump-shot release hand */
+  private spawnThrownIcedTeaBottle(): void {
+    const bYaw = this.jiahaoEmoteBodyYaw;
+    const bPitch = this.jiahaoEmoteBodyPitch;
+    const fwd = cameraForward(bYaw, bPitch);
+    const flatFwd = cameraForward(bYaw, 0);
+    const right = cameraRight(bYaw);
+
+    // Anchor ray from Weilong's elevated upper-chest toward raised right jump-shot shooting hand (jumpY ~ +0.50m)
+    const anchor: Vec3 = [this.playerX, this.playerY + 1.66, this.playerZ];
+    const offX = flatFwd[0] * 0.38 + right[0] * 0.22;
+    const offY = 0.72; // reaches ~playerY + 2.38m right at Weilong's extended jump-shot shooting hand!
+    const offZ = flatFwd[2] * 0.38 + right[2] * 0.22;
+    const offDist = Math.hypot(offX, offY, offZ);
+    let sx = anchor[0] + offX;
+    let sy = anchor[1] + offY;
+    let sz = anchor[2] + offZ;
+
+    // Guard against wall-flush / low-ceiling spawning inside solid geometry
+    if (offDist > 1e-4) {
+      const sDir: Vec3 = [offX / offDist, offY / offDist, offZ / offDist];
+      const spawnBlock = raycastWorldGeometry(anchor, sDir, offDist + 0.16);
+      if (spawnBlock.hit) {
+        const safeDist = Math.max(0.06, spawnBlock.dist - 0.16);
+        sx = anchor[0] + sDir[0] * safeDist;
+        sy = anchor[1] + sDir[1] * safeDist;
+        sz = anchor[2] + sDir[2] * safeDist;
+      }
+    }
+
+    // Crisp basketball high-arc jump-shot trajectory inheriting mild player momentum
+    const throwSpeed = 14.5;
+    const vx = fwd[0] * throwSpeed + this.playerVx * 0.25;
+    const vy = fwd[1] * throwSpeed + 4.9 + Math.max(0, this.playerVy * 0.22);
+    const vz = fwd[2] * throwSpeed + this.playerVz * 0.25;
+
+    if (this.thrownIcedTeaBottles.length >= 8) {
+      this.thrownIcedTeaBottles.shift();
+    }
+    this.thrownIcedTeaBottles.push({
+      id: this.nextEntityId++,
+      x: sx,
+      y: sy,
+      z: sz,
+      vx,
+      vy,
+      vz,
+      yaw: -bYaw, // aligns local -Z with cameraForward(bYaw, 0) for true 360-deg backspin!
+      pitch: -0.35,
+      roll: 0.06,
+      spinPitch: 11.8, // authentic basketball backspin!
+      spinRoll: 0.65,
+      life: 8.0,
+      maxLife: 8.0,
+      bounces: 0,
+      resting: false,
+    });
+  }
+
+  /** V13.1 Pure-cosmetic 3D iced tea bottle parabolic flight, separated wall/ceiling/floor bounces & flush cylinder roll */
+  private updateThrownIcedTeaBottles(dt: number): void {
+    if (this.thrownIcedTeaBottles.length === 0 || dt <= 0) return;
+
+    const gEff = this.getEffectiveGravity();
+    const b = this.getBounds();
+    const cfg = this.getArena();
+    const voidLimit = cfg.hasGroundPlane === false ? (cfg.voidFloorY ?? -14) - 4 : -24;
+    const twoPi = Math.PI * 2;
+    const wrapAngle = (a: number): number => (((a + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+
+    for (let i = this.thrownIcedTeaBottles.length - 1; i >= 0; i--) {
+      const bt = this.thrownIcedTeaBottles[i];
+      bt.life -= dt;
+      if (bt.life <= 0 || bt.y < voidLimit) {
+        this.thrownIcedTeaBottles.splice(i, 1);
+        continue;
+      }
+
+      if (bt.resting) {
+        continue;
+      }
+
+      const prevX = bt.x;
+      const prevY = bt.y;
+      const prevZ = bt.z;
+
+      // 1. Horizontal step with horizontal-only wall/pillar raycast (never traps flat floors!)
+      const stepX = bt.vx * dt;
+      const stepZ = bt.vz * dt;
+      const stepH = Math.hypot(stepX, stepZ);
+      if (stepH > 1e-4) {
+        const hDir: Vec3 = [stepX / stepH, 0, stepZ / stepH];
+        const hitWall = raycastWorldGeometry([prevX, prevY, prevZ], hDir, stepH + 0.12);
+        if (hitWall.hit) {
+          const wallSpeed = Math.hypot(bt.vx, bt.vz);
+          bt.x = hitWall.point[0] - hDir[0] * 0.13;
+          bt.z = hitWall.point[2] - hDir[2] * 0.13;
+          bt.vx = -bt.vx * 0.48;
+          bt.vz = -bt.vz * 0.48;
+          bt.bounces += 1;
+          bt.spinPitch = -bt.spinPitch * 0.6 + (Math.random() - 0.5) * 4.0;
+          bt.spinRoll = (Math.random() - 0.5) * 8.0;
+          if (wallSpeed > 1.8) {
+            const dPlayer = Math.hypot(bt.x - this.playerX, bt.y - this.playerY, bt.z - this.playerZ);
+            this.sound.playBottleBounce(clamp(wallSpeed / 10, 0.2, 1), dPlayer);
+          }
+        } else {
+          bt.x += stepX;
+          bt.z += stepZ;
+          if (cfg.hasGroundPlane !== false) {
+            if (bt.x < b.minX + 0.6 || bt.x > b.maxX - 0.6) {
+              bt.x = clamp(bt.x, b.minX + 0.6, b.maxX - 0.6);
+              bt.vx = -bt.vx * 0.5;
+            }
+            if (bt.z < b.minZ + 0.6 || bt.z > b.maxZ - 0.6) {
+              bt.z = clamp(bt.z, b.minZ + 0.6, b.maxZ - 0.6);
+              bt.vz = -bt.vz * 0.5;
+            }
+          }
+        }
+      }
+
+      // 2. Vertical gravity & upward ceiling reflection (strictly downward vy on ceiling hit!)
+      bt.vy += gEff * 0.78 * dt;
+      const stepY = bt.vy * dt;
+      if (stepY > 1e-4) {
+        const hitCeil = raycastWorldGeometry([bt.x, prevY, bt.z], [0, 1, 0], stepY + 0.14);
+        if (hitCeil.hit) {
+          const impUp = Math.abs(bt.vy);
+          bt.y = hitCeil.point[1] - 0.15;
+          bt.vy = -Math.max(0.6, impUp * 0.42);
+          bt.vx *= 0.84;
+          bt.vz *= 0.84;
+          bt.bounces += 1;
+          bt.spinPitch = -bt.spinPitch * 0.65;
+          if (impUp > 1.8) {
+            const dPlayer = Math.hypot(bt.x - this.playerX, bt.y - this.playerY, bt.z - this.playerZ);
+            this.sound.playBottleBounce(clamp(impUp / 10, 0.2, 1), dPlayer);
+          }
+        } else {
+          bt.y += stepY;
+        }
+      } else {
+        bt.y += stepY;
+      }
+
+      // 3. Floor bounce, flush lie-down & zero-gimbal-lock cylinder roll (roll -> +-pi/2, pitch rolls along cylinder axis!)
+      const floorY = sampleDropFloorHeight(bt.x, bt.z, this.arenaId, prevY + 0.45);
+      const lieBlend = Math.abs(Math.sin(bt.roll));
+      const minCenterY = floorY + lerp(0.11, 0.052, lieBlend);
+      if (bt.y <= minCenterY && bt.vy <= 0) {
+        bt.y = minCenterY;
+        const impY = Math.abs(bt.vy);
+        if (impY > 1.35 && bt.bounces < 6) {
+          bt.bounces += 1;
+          bt.vy = impY * 0.48;
+          bt.vx *= 0.72;
+          bt.vz *= 0.72;
+          bt.spinPitch = bt.spinPitch * -0.58 + (Math.random() - 0.5) * 3.8;
+          bt.spinRoll = (Math.random() - 0.5) * 9.0;
+          const dPlayer = Math.hypot(bt.x - this.playerX, bt.y - this.playerY, bt.z - this.playerZ);
+          this.sound.playBottleBounce(clamp(impY / 8.5, 0.22, 1), dPlayer);
+          if (bt.bounces === 1) {
+            this.spawnBurst(bt.x, bt.y + 0.04, bt.z, [1.0, 0.84, 0.16], 4);
+          }
+        } else {
+          // Settle flush onto side (roll -> +-pi/2) & roll smoothly around horizontal cylinder axis (pitch)
+          bt.vy = 0;
+          const rollDamp = Math.exp(-5.4 * dt);
+          bt.vx *= rollDamp;
+          bt.vz *= rollDamp;
+          const horizSpd = Math.hypot(bt.vx, bt.vz);
+          bt.roll = wrapAngle(bt.roll);
+          const targetRoll = bt.roll >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+          bt.roll = lerp(bt.roll, targetRoll, Math.min(1, dt * 14));
+          bt.pitch = wrapAngle(bt.pitch + (horizSpd * dt) / 0.052);
+          bt.y = floorY + lerp(0.11, 0.052, Math.abs(Math.sin(bt.roll)));
+          bt.spinPitch = 0;
+          bt.spinRoll = 0;
+          if (horizSpd < 0.12 && Math.abs(bt.roll - targetRoll) < 0.04) {
+            bt.vx = 0;
+            bt.vz = 0;
+            bt.roll = targetRoll;
+            bt.y = floorY + 0.052;
+            bt.resting = true;
+          }
+        }
+      } else {
+        bt.pitch = wrapAngle(bt.pitch + bt.spinPitch * dt);
+        bt.roll = wrapAngle(bt.roll + bt.spinRoll * dt);
+      }
+    }
+  }
+
   private updateFxArrays(dt: number): void {
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       this.tracers[i].life -= dt;
@@ -15408,6 +19162,7 @@ export class FpsGameEngine {
         this.quickSwitchStreak = 0;
       }
     }
+    let startedKnifeDrawThisTick = false;
     if (this.knifeHolsterGraceTimer > 0) {
       this.knifeHolsterGraceTimer = Math.max(0, this.knifeHolsterGraceTimer - dt);
       if (
@@ -15416,17 +19171,1098 @@ export class FpsGameEngine {
         this.meleeSwingTimer <= 0 &&
         this.inspectTimer <= 0
       ) {
-        this.startKnifeDrawFlourish(this.knifeSkin, true);
+        // 枪→刀：收枪宽限结束后走「快拔」—— 刀不离手，lockSec 处咬合
+        this.startKnifeDrawFlourish(this.knifeSkin, true, 'snap');
+        startedKnifeDrawThisTick = true;
       }
     }
-    if (this.knifeDrawTimer > 0) {
+    if (!startedKnifeDrawThisTick && this.knifeDrawTimer > 0) {
       this.knifeDrawTimer = Math.max(0, this.knifeDrawTimer - dt);
+      if (
+        !this.knifeDrawLockPunched &&
+        this.knifeDrawDuration - this.knifeDrawTimer >= this.knifeDrawLockSec
+      ) {
+        // 咬合帧镜头微冲击：方向随变体镜像，与音频锁定音同帧
+        this.knifeDrawLockPunched = true;
+        const sign = this.knifeDrawVariant === 1 ? -1 : 1;
+        const amt = this.knifeDrawStyle === 'snap' ? 0.006 : 0.004;
+        this.camPunchRoll = clamp(this.camPunchRoll + amt * sign, -0.055, 0.055);
+      }
     }
     if (this.weaponTwitchTimer > 0) {
       this.weaponTwitchTimer = Math.max(0, this.weaponTwitchTimer - dt);
     }
     if (this.weaponDrawTimer > 0) {
       this.weaponDrawTimer = Math.max(0, this.weaponDrawTimer - dt);
+    }
+  }
+
+  /* ============================================================================
+   * V13 Kinetic Trio, Action Trigger Chips, Modular Tesseract Boss,
+   * Vertical Escape Tower, Extraction Delve & Horde Bonk 3D Implementations
+   * ============================================================================ */
+
+  public setRecoilJumpEnabled(enabled: boolean): void {
+    this.recoilJumpEnabled = Boolean(enabled);
+    this.emitHud(true);
+  }
+
+  public setTowerAdrenalineEnabled(enabled: boolean): void {
+    this.towerAdrenalineEnabled = Boolean(enabled);
+    this.emitHud(true);
+  }
+
+  /** V13 Kinetic Trio #1: Vault Kick — knock enemies into bowling flight, kick coins/missiles/projectiles/crates! */
+  public triggerKick(): boolean {
+    if (this.phase !== 'playing' || this.ffylActive || this.kickCooldown > 0) return false;
+    this.cancelJiahaoEmote();
+    this.kickCooldown = this.kickMaxCooldown;
+    this.kickAnimTimer = 0.28;
+    this.pulseBulletTime(0.26);
+    this.camPunchPitchVel += 0.65;
+    this.camPunchRollVel += 0.82;
+    this.fovKickVel += 26;
+
+    const eye = this.getEyePos();
+    const fwd = cameraForward(this.yaw, this.pitch);
+    const kickRange = 3.6;
+    const kickCos = Math.cos((38 * Math.PI) / 180);
+    let anyHit = false;
+    let anyKill = false;
+    let anyLayer: 'shield' | 'armor' | 'flesh' | null = null;
+
+    // 1. Kick enemies in front 38-deg cone (strong 3D launch + 0.55s bowling state!)
+    for (const e of [...this.enemies]) {
+      if (e.dead || !this.enemies.includes(e)) continue;
+      const dx = e.x - eye[0];
+      const dy = e.y + e.bodyHeight * 0.5 - eye[1];
+      const dz = e.z - eye[2];
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist <= kickRange + e.bodyRadius) {
+        const dot = dist > 0.01 ? (dx * fwd[0] + dy * fwd[1] + dz * fwd[2]) / dist : 1;
+        if (dot >= kickCos || dist <= 1.85) {
+          anyHit = true;
+          const kickDmg = Math.round((64 + this.wave * 14) * this.mods.damageMult * this.getStyleDamageMult());
+          const res = this.damageEnemy(e, kickDmg, 'kinetic', false, 1.35, false, false, [e.x, e.y + 1.0, e.z], false, false, {
+            killSource: 'melee',
+          });
+          anyLayer = res.layer;
+          if (res.killed) {
+            anyKill = true;
+          } else if (!e.dead && e.kind !== 'boss' && e.kind !== 'archon' && e.kind !== 'tesseract') {
+            const hLen = Math.hypot(fwd[0], fwd[2]) || 1;
+            e.vx = (fwd[0] / hLen) * 18.0;
+            e.vz = (fwd[2] / hLen) * 18.0;
+            e.vy = 6.5;
+            e.kickedTimer = 0.55;
+            e.hitScalePop = 1.0;
+          }
+          this.spawnRing(e.x, e.y + 1.0, e.z, [1.0, 0.58, 0.18], 3.2);
+          this.spawnBurst(e.x, e.y + 1.0, e.z, [1.0, 0.58, 0.18], 14);
+        }
+      }
+    }
+
+    // 2. Kick airborne Vault Coins into high-speed piercing super-coins!
+    for (const c of this.vaultCoins) {
+      const dx = c.x - eye[0];
+      const dy = c.y - eye[1];
+      const dz = c.z - eye[2];
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist <= kickRange + 1.1) {
+        anyHit = true;
+        c.kicked = true;
+        c.vx = fwd[0] * 38.0;
+        c.vy = fwd[1] * 38.0 + 1.5;
+        c.vz = fwd[2] * 38.0;
+        c.life = Math.max(c.life, 1.8);
+        this.spawnRing(c.x, c.y, c.z, [1.0, 0.85, 0.16], 2.4);
+        this.pushText(c.x, c.y + 0.5, c.z, '🦶 踢飞秘藏币!', '#FFD53D', 19, true, false, undefined, 'callout');
+      }
+    }
+
+    // 3. Kick-Parry incoming EnemyProjectiles & HomingMissiles right back!
+    let kickParried = 0;
+    const parryDmg = Math.round((240 + this.wave * 42) * this.mods.damageMult * this.getStyleDamageMult());
+    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+      const pr = this.enemyProjectiles[i];
+      const dist = Math.hypot(pr.x - eye[0], pr.y - eye[1], pr.z - eye[2]);
+      if (dist <= kickRange + 0.8) {
+        this.vampiricProjectileOwner.delete(pr.id);
+        this.enemyProjectiles.splice(i, 1);
+        this.parriedProjectiles.push({
+          id: this.nextEntityId++,
+          x: pr.x,
+          y: pr.y,
+          z: pr.z,
+          vx: fwd[0] * 52,
+          vy: fwd[1] * 52,
+          vz: fwd[2] * 52,
+          damage: parryDmg,
+          radius: 0.45,
+          rgb: [1.0, 0.65, 0.16],
+          life: 2.2,
+          maxLife: 2.2,
+        });
+        kickParried += 1;
+        anyHit = true;
+      }
+    }
+    for (let i = this.homingMissiles.length - 1; i >= 0; i--) {
+      const ms = this.homingMissiles[i];
+      const dist = Math.hypot(ms.x - eye[0], ms.y - eye[1], ms.z - eye[2]);
+      if (dist <= kickRange + 1.0) {
+        this.homingMissiles.splice(i, 1);
+        this.parriedProjectiles.push({
+          id: this.nextEntityId++,
+          x: ms.x,
+          y: ms.y,
+          z: ms.z,
+          vx: fwd[0] * 54,
+          vy: fwd[1] * 54,
+          vz: fwd[2] * 54,
+          damage: Math.round(parryDmg * 1.35),
+          radius: 0.55,
+          rgb: [1.0, 0.52, 0.12],
+          life: 2.4,
+          maxLife: 2.4,
+        });
+        kickParried += 1;
+        anyHit = true;
+      }
+    }
+    if (kickParried > 0) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+      this.triggerImpactFrame(null);
+      this.parryFlashTimer = 0.25;
+      this.sound.playParryClang();
+      this.addStylePoints('kick-parry', '⚡ 脚踢弹反!', 44, '#FFB900');
+      this.pushText(eye[0] + fwd[0] * 2.0, eye[1] + 0.3, eye[2] + fwd[2] * 2.0, '⚡ 脚踢弹反!!', '#FFB900', 23, true, false, undefined, 'callout');
+    }
+
+    // 4. Smash nearby supply crates with kick!
+    for (const c of this.crates) {
+      if (c.hp <= 0) continue;
+      if (Math.hypot(c.x - eye[0], c.y + 0.5 - eye[1], c.z - eye[2]) <= kickRange + 0.8) {
+        c.hp = 0;
+        this.handleCrateDestroyed(c);
+        anyHit = true;
+      }
+    }
+
+    this.sound.playKick(anyHit);
+    if (anyHit) {
+      this.kickCooldown = Math.max(0.25, this.kickCooldown - 0.4);
+      this.hitMarkerTimer = 0.2;
+      this.hitMarkerMaxTimer = 0.2;
+      this.hitMarkerKill = anyKill;
+      this.hitMarkerCrit = kickParried > 0;
+      this.hitMarkerHeadshot = false;
+      this.hitMarkerLayer = anyLayer ?? 'flesh';
+      this.emitChipTrigger('on-parry-or-kick', [eye[0] + fwd[0] * 2.4, eye[1], eye[2] + fwd[2] * 2.4]);
+    }
+    this.emitHud();
+    return true;
+  }
+
+  /** V13 Action Trigger Chips: Grant, Equip, Unequip, Salvage & Anti-Recursion Dispatch */
+  public grantTriggerChip(chip: TriggerChipItem, autoEquip = false): void {
+    const clean = cloneTriggerChip(chip);
+    if (autoEquip && this.equippedChips.length < MAX_EQUIPPED_CHIPS) {
+      this.equippedChips.push(clean);
+      this.showBanner(`🧩 自动装配芯片：${clean.name}`, clean.accentHex, 2.2);
+    } else if (this.chipInventory.length < MAX_CHIP_INVENTORY) {
+      this.chipInventory.push(clean);
+      this.showBanner(`🧩 获得触发芯片：${clean.name}（按 Tab 背包插拔）`, clean.accentHex, 2.2);
+    } else {
+      const shards = getChipSalvageShards(clean.rarity);
+      this.grantVaultShards(shards);
+      this.showBanner(`🧩 芯片袋已满 · 自动拆解 +${shards} 碎片`, '#FFB900', 1.8);
+    }
+    this.emitHud();
+  }
+
+  public equipChipFromInventory(chipId: string, targetSlotIdx?: number): boolean {
+    const idx = this.chipInventory.findIndex((c) => c.id === chipId);
+    if (idx < 0) return false;
+    const chip = this.chipInventory[idx];
+    this.chipInventory.splice(idx, 1);
+    if (targetSlotIdx !== undefined && targetSlotIdx >= 0 && targetSlotIdx < this.equippedChips.length) {
+      const prev = this.equippedChips[targetSlotIdx];
+      this.equippedChips[targetSlotIdx] = cloneTriggerChip(chip);
+      if (this.chipInventory.length < MAX_CHIP_INVENTORY) {
+        this.chipInventory.push(cloneTriggerChip(prev));
+      }
+    } else if (this.equippedChips.length < MAX_EQUIPPED_CHIPS) {
+      this.equippedChips.push(cloneTriggerChip(chip));
+    } else {
+      const prev = this.equippedChips[MAX_EQUIPPED_CHIPS - 1];
+      this.equippedChips[MAX_EQUIPPED_CHIPS - 1] = cloneTriggerChip(chip);
+      if (this.chipInventory.length < MAX_CHIP_INVENTORY) {
+        this.chipInventory.push(cloneTriggerChip(prev));
+      }
+    }
+    this.sound.playChipTrigger();
+    this.emitHud(true);
+    return true;
+  }
+
+  public unequipChipSlot(slotIdx: number): boolean {
+    if (slotIdx < 0 || slotIdx >= this.equippedChips.length) return false;
+    if (this.chipInventory.length >= MAX_CHIP_INVENTORY) return false;
+    const [removed] = this.equippedChips.splice(slotIdx, 1);
+    this.chipInventory.push(cloneTriggerChip(removed));
+    this.emitHud(true);
+    return true;
+  }
+
+  public salvageChip(chipId: string): boolean {
+    const invIdx = this.chipInventory.findIndex((c) => c.id === chipId);
+    if (invIdx >= 0) {
+      const [removed] = this.chipInventory.splice(invIdx, 1);
+      const shards = getChipSalvageShards(removed.rarity);
+      this.grantVaultShards(shards);
+      this.emitHud(true);
+      return true;
+    }
+    const eqIdx = this.equippedChips.findIndex((c) => c.id === chipId);
+    if (eqIdx >= 0) {
+      const [removed] = this.equippedChips.splice(eqIdx, 1);
+      const shards = getChipSalvageShards(removed.rarity);
+      this.grantVaultShards(shards);
+      this.emitHud(true);
+      return true;
+    }
+    return false;
+  }
+
+  public emitChipTrigger(trigger: ChipTriggerId, targetPos?: Vec3): number {
+    if (this.phase !== 'playing' || this.ffylActive) return 0;
+    if (this.chipChainDepth >= MAX_CHIP_CHAIN_DEPTH) return 0;
+
+    let fired = 0;
+    this.chipChainDepth += 1;
+    try {
+      for (const chip of this.equippedChips) {
+        if (chip.trigger !== trigger || chip.cooldownLeft > 0) continue;
+        chip.cooldownLeft = chip.cooldown;
+        chip.flashTimer = 0.65;
+        fired += 1;
+        this.chipFlashToast = `⚡ ${chip.shortTag}`;
+        this.chipFlashToastTimer = 1.35;
+        this.sound.playChipTrigger();
+        this.executeChipEffect(chip, targetPos);
+      }
+    } finally {
+      this.chipChainDepth = Math.max(0, this.chipChainDepth - 1);
+    }
+    return fired;
+  }
+
+  private executeChipEffect(chip: TriggerChipItem, targetPos?: Vec3): void {
+    const eye = this.getEyePos();
+    const fwd = cameraForward(this.yaw, this.pitch);
+    const activeW = this.getActiveWeapon();
+    const baseDmg = Math.round((activeW ? activeW.damage * activeW.pellets : 80 + this.wave * 18) * this.mods.damageMult);
+
+    if (chip.effect === 'auto-toss-coin') {
+      const cx = eye[0] + fwd[0] * 1.1;
+      const cy = eye[1] + 0.15;
+      const cz = eye[2] + fwd[2] * 1.1;
+      this.vaultCoins.push({
+        id: this.nextEntityId++,
+        x: cx,
+        y: cy,
+        z: cz,
+        vx: this.playerVx * 0.55 + fwd[0] * 8.4,
+        vy: Math.max(4.6, fwd[1] * 6.5 + 5.8),
+        vz: this.playerVz * 0.55 + fwd[2] * 8.4,
+        spin: 0,
+        life: 3.6,
+        maxLife: 3.6,
+      });
+      this.spawnRing(cx, cy, cz, [1.0, 0.84, 0.16], 1.8);
+    } else if (chip.effect === 'coin-lock-detonate') {
+      const coin = this.vaultCoins[0];
+      if (coin && activeW) {
+        this.resolveCoinRicochet(coin, [coin.x, coin.y, coin.z], activeW, Math.max(95, baseDmg), false);
+      } else if (coin) {
+        // Fallback when knife/0-gun active: detonate coin directly onto nearest enemy
+        const cIdx = this.vaultCoins.indexOf(coin);
+        if (cIdx >= 0) this.vaultCoins.splice(cIdx, 1);
+        const nearest = this.enemies.find((en) => !en.dead);
+        if (nearest) {
+          this.tracers.push({
+            x0: coin.x,
+            y0: coin.y,
+            z0: coin.z,
+            x1: nearest.x,
+            y1: nearest.y + nearest.headOffsetY,
+            z1: nearest.z,
+            rgb: [1.0, 0.85, 0.18],
+            life: 0.22,
+            maxLife: 0.22,
+            width: 3,
+          });
+          this.damageEnemy(nearest, Math.max(140, baseDmg), 'shock', true, 1.8, false, false, undefined, false, false, {
+            killSource: 'coin',
+          });
+          this.hitMarkerHeadshot = false;
+        }
+      }
+    } else if (chip.effect === 'spawn-gravity-vortex') {
+      const vx = targetPos ? targetPos[0] : eye[0] + fwd[0] * 7.5;
+      const vy = targetPos ? targetPos[1] : Math.max(0.6, this.playerY + 0.8);
+      const vz = targetPos ? targetPos[2] : eye[2] + fwd[2] * 7.5;
+      this.singularities.push({
+        id: this.nextEntityId++,
+        x: vx,
+        y: vy,
+        z: vz,
+        radius: 6.5,
+        life: 3.0,
+        maxLife: 3.0,
+        damage: Math.round(80 + this.wave * 20),
+      });
+      this.spawnRing(vx, vy, vz, [0.74, 0.36, 1.0], 6.5);
+    } else if (chip.effect === 'fire-rift-wave') {
+      const waveDmg = Math.round((135 + this.wave * 26) * this.mods.damageMult * this.getStyleDamageMult());
+      this.swordWaves.push({
+        id: this.nextEntityId++,
+        x: eye[0] + fwd[0] * 1.1,
+        y: eye[1] - 0.1,
+        z: eye[2] + fwd[2] * 1.1,
+        vx: fwd[0] * 32,
+        vy: fwd[1] * 32,
+        vz: fwd[2] * 32,
+        yaw: this.yaw,
+        roll: 0.15,
+        radius: 1.9,
+        damage: waveDmg,
+        rgb: [0.0, 0.9, 1.0],
+        life: 0.65,
+        maxLife: 0.65,
+        hitIds: [],
+      });
+    } else if (chip.effect === 'micro-missile-salvo') {
+      const right = cameraRight(this.yaw);
+      const wRef =
+        activeW ?? createWeapon({ wave: this.wave, rarity: 'rare', archetype: 'carbine', rng: this.rng });
+      for (const spread of [-0.28, 0, 0.28]) {
+        const dir = vec3Normalize([fwd[0] + right[0] * spread, fwd[1] + 0.12, fwd[2] + right[2] * spread]);
+        this.spawnMicroMissile(
+          [eye[0] + right[0] * spread * 1.2, eye[1] - 0.1, eye[2] + right[2] * spread * 1.2],
+          dir,
+          wRef,
+          Math.max(55, Math.round(baseDmg * 0.55))
+        );
+      }
+    } else if (chip.effect === 'instant-mag-overcharge') {
+      for (const w of this.weapons) {
+        if (!w.isAwm) w.ammo = w.magSize;
+      }
+      this.reloading = false;
+      this.reloadTimer = 0;
+      this.chipOverchargeTimer = 2.5;
+      this.spawnRing(this.playerX, this.playerY + 0.6, this.playerZ, [0.2, 0.96, 0.62], 3.2);
+    }
+  }
+
+  /** V13 Extraction Delve Stash & Secure Case Public APIs */
+  public toggleStashLoadoutUid(uid: string): void {
+    const idx = this.selectedStashLoadoutUids.indexOf(uid);
+    if (idx >= 0) {
+      this.selectedStashLoadoutUids.splice(idx, 1);
+    } else if (this.selectedStashLoadoutUids.length < 3) {
+      this.selectedStashLoadoutUids.push(uid);
+    }
+    this.emitHud(true);
+  }
+
+  public deleteStashItem(uid: string): void {
+    this.stashState = removeStashEntry(this.stashState, uid);
+    this.selectedStashLoadoutUids = this.selectedStashLoadoutUids.filter((id) => id !== uid);
+    saveVaultStash(this.stashState);
+    this.emitHud(true);
+  }
+
+  public lockWeaponToSecureCase(backpackIdx: number): boolean {
+    if (this.gameMode !== 'extraction-delve') return false;
+    if (backpackIdx < 0 || backpackIdx >= this.backpack.length) return false;
+    const [picked] = this.backpack.splice(backpackIdx, 1);
+    if (this.secureCaseItem) {
+      // Return previous locked item to backpack or chip satchel cleanly
+      if (this.secureCaseItem.kind === 'weapon' && this.backpack.length < this.backpackCapacity) {
+        this.backpack.push({ ...this.secureCaseItem.weapon });
+      } else if (this.secureCaseItem.kind === 'chip' && this.chipInventory.length < MAX_CHIP_INVENTORY) {
+        this.chipInventory.push(cloneTriggerChip(this.secureCaseItem.chip));
+      }
+    }
+    this.secureCaseItem = createStashWeaponEntry(picked);
+    this.sound.playChipTrigger();
+    this.emitHud(true);
+    return true;
+  }
+
+  public lockChipToSecureCase(chipId: string): boolean {
+    if (this.gameMode !== 'extraction-delve') return false;
+    const idx = this.chipInventory.findIndex((c) => c.id === chipId);
+    if (idx < 0) return false;
+    const [picked] = this.chipInventory.splice(idx, 1);
+    if (this.secureCaseItem) {
+      if (this.secureCaseItem.kind === 'weapon' && this.backpack.length < this.backpackCapacity) {
+        this.backpack.push({ ...this.secureCaseItem.weapon });
+      } else if (this.secureCaseItem.kind === 'chip' && this.chipInventory.length < MAX_CHIP_INVENTORY) {
+        this.chipInventory.push(cloneTriggerChip(this.secureCaseItem.chip));
+      }
+    }
+    this.secureCaseItem = createStashChipEntry(picked);
+    this.sound.playChipTrigger();
+    this.emitHud(true);
+    return true;
+  }
+
+  public unlockSecureCase(): boolean {
+    if (!this.secureCaseItem) return false;
+    if (this.secureCaseItem.kind === 'weapon') {
+      if (this.backpack.length >= this.backpackCapacity) return false;
+      this.backpack.push({ ...this.secureCaseItem.weapon });
+    } else {
+      if (this.chipInventory.length >= MAX_CHIP_INVENTORY) return false;
+      this.chipInventory.push(cloneTriggerChip(this.secureCaseItem.chip));
+    }
+    this.secureCaseItem = null;
+    this.emitHud(true);
+    return true;
+  }
+
+  public startDelveExtract(): boolean {
+    if (this.gameMode !== 'extraction-delve' || !this.delveRoomCleared || this.delveExtractActive) return false;
+    this.delveExtractActive = true;
+    this.delveExtractTimer = DELVE_EXTRACT_DURATION_SEC;
+    this.delveExtractSpawnTimer = 1.6;
+    this.sound.playTrainAlarm();
+    this.showBanner(`🟢 撤离舱已启动！坚守 ${DELVE_EXTRACT_DURATION_SEC}s 扛过追兵即可满载入库！`, '#35F2A1', 2.8);
+    this.emitHud(true);
+    return true;
+  }
+
+  public enterNextDelveDepth(): boolean {
+    if (this.gameMode !== 'extraction-delve' || !this.delveRoomCleared || this.delveExtractActive) return false;
+    if (this.delveDepth >= DELVE_MAX_DEPTH) return false;
+    this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
+    if (!this.mods.shieldLockedZero) this.shield = this.maxShield;
+    this.sound.playStyleRankUp();
+    this.initExtractionDelveDepth(this.delveDepth + 1);
+    this.emitHud(true);
+    return true;
+  }
+
+  /** V13 Destructible Modular Matrix Tesseract Boss Helpers */
+  private createTesseractParts(cx: number, cy: number, cz: number, scale: number): TesseractPart3D[] {
+    const defs: ReadonlyArray<{ kind: TesseractPartKind; label: string; rgb: Vec3; off: Vec3 }> = [
+      { kind: 'shield', label: '护盾棱镜 A', rgb: [0.0, 0.88, 1.0], off: [-2.15, 1.25, 2.15] },
+      { kind: 'shield', label: '护盾棱镜 B', rgb: [0.0, 0.88, 1.0], off: [2.15, 1.25, -2.15] },
+      { kind: 'laser', label: '激光发射块 A', rgb: [1.0, 0.22, 0.32], off: [2.15, 1.25, 2.15] },
+      { kind: 'laser', label: '激光发射块 B', rgb: [1.0, 0.22, 0.32], off: [-2.15, 1.25, -2.15] },
+      { kind: 'missile', label: '导弹蜂巢块 A', rgb: [1.0, 0.56, 0.12], off: [-2.15, -1.15, 2.15] },
+      { kind: 'missile', label: '导弹蜂巢块 B', rgb: [1.0, 0.56, 0.12], off: [2.15, -1.15, -2.15] },
+      { kind: 'gravity', label: '引力增幅块 A', rgb: [0.74, 0.36, 1.0], off: [2.15, -1.15, 2.15] },
+      { kind: 'gravity', label: '引力增幅块 B', rgb: [0.74, 0.36, 1.0], off: [-2.15, -1.15, -2.15] },
+    ];
+    const partHp = Math.round(420 * scale);
+    return defs.map((d, index) => ({
+      id: this.nextEntityId++,
+      index,
+      kind: d.kind,
+      label: d.label,
+      hp: partHp,
+      maxHp: partHp,
+      alive: true,
+      flash: 0,
+      localOffset: [...d.off] as Vec3,
+      worldPos: [cx + d.off[0], cy + d.off[1], cz + d.off[2]],
+      radius: 0.72,
+      rgb: d.rgb,
+    }));
+  }
+
+  public damageTesseractPart(enemy: EnemyEntity, part: TesseractPart3D, dmg: number, hitPos: Vec3): boolean {
+    if (!part.alive || enemy.dead) return false;
+    part.hp -= Math.max(1, Math.round(dmg));
+    part.flash = 1.0;
+    this.spawnBurst(hitPos[0], hitPos[1], hitPos[2], part.rgb, 10);
+    this.pushText(hitPos[0], hitPos[1] + 0.5, hitPos[2], String(Math.round(dmg)), '#FFB900', 18, true, false, undefined, 'damage');
+    if (part.hp > 0) {
+      this.sound.playHit(true, part.kind === 'shield' ? 'shield' : 'armor');
+      return false;
+    }
+
+    part.hp = 0;
+    part.alive = false;
+    this.sound.playTesseractPartBreak();
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+    this.triggerImpactFrame(enemy.id);
+    this.shakeMag = Math.max(this.shakeMag, 0.9);
+    this.spawnRing(part.worldPos[0], part.worldPos[1], part.worldPos[2], part.rgb, 5.2);
+    this.spawnBurst(part.worldPos[0], part.worldPos[1], part.worldPos[2], part.rgb, 30);
+    this.pushText(part.worldPos[0], part.worldPos[1] + 0.9, part.worldPos[2], `💥 击碎 ${part.label}!`, '#FFB900', 22, true, false, undefined, 'callout');
+    this.addStylePoints('part-break', '模块崩裂!', 38, '#FFB900');
+
+    // Sync Boss damage & check if all 8 blocks destroyed -> Exposed Core Overdrive!
+    const aliveParts = (enemy.modularParts ?? []).filter((p) => p.alive);
+    if (aliveParts.length === 0) {
+      enemy.phase2Triggered = true;
+      this.spawnRing(enemy.x, enemy.y + enemy.headOffsetY, enemy.z, [1.0, 0.24, 0.38], 11.0);
+      this.showBanner('🔥 魔方 8 块全碎！裸核暴走暴露（弱点暴击 ×2.5）！', '#FF4D6D', 2.8);
+    } else if (part.kind === 'shield' && !aliveParts.some((p) => p.kind === 'shield')) {
+      this.showBanner('🛡 护盾棱镜全灭！魔方核心减伤解除！', '#00E5FF', 2.4);
+    }
+    this.emitHud();
+    return true;
+  }
+
+  private updateTesseractAi(e: EnemyEntity, dt: number, speedMult: number): void {
+    const parts = e.modularParts ?? [];
+    const aliveParts = parts.filter((p) => p.alive);
+    const orbitSpeed = 1.05 + (8 - aliveParts.length) * 0.26;
+    e.modularOrbitAngle = ((e.modularOrbitAngle ?? 0) + dt * orbitSpeed) % (Math.PI * 2);
+
+    // Hover & orbit smoothly around target elevation (respects summit y=102 in vertical-tower!)
+    const baseFloor = Math.max(sampleDropFloorHeight(e.x, e.z), this.gameMode === 'vertical-tower' ? 102.0 : 0);
+    const targetY = baseFloor + 2.6 + Math.sin(this.elapsed * 2.1 + e.bobPhase) * 0.45;
+    e.y = lerp(e.y, targetY, Math.min(1, dt * 4.5));
+    const dx = this.playerX - e.x;
+    const dz = this.playerZ - e.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const b = this.getBounds();
+    if (dist > 13.5) {
+      e.vx = (dx / dist) * e.speed * speedMult;
+      e.vz = (dz / dist) * e.speed * speedMult;
+    } else {
+      e.vx = (-dz / dist) * e.speed * 0.65 * speedMult;
+      e.vz = (dx / dist) * e.speed * 0.65 * speedMult;
+    }
+    e.x = clamp(e.x + e.vx * dt, b.minX + 3.5, b.maxX - 3.5);
+    e.z = clamp(e.z + e.vz * dt, b.minZ + 3.5, b.maxZ - 3.5);
+
+    // Sync world positions of all 8 modular cubes
+    const ca = Math.cos(e.modularOrbitAngle);
+    const sa = Math.sin(e.modularOrbitAngle);
+    const centerY = e.y + e.headOffsetY;
+    const radiusScale = aliveParts.length <= 4 ? 0.86 : 1.0;
+    for (const p of parts) {
+      p.flash = Math.max(0, p.flash - dt * 5.0);
+      if (!p.alive) continue;
+      const lx = p.localOffset[0] * radiusScale;
+      const ly = p.localOffset[1] + Math.sin(this.elapsed * 3.0 + p.index) * 0.22;
+      const lz = p.localOffset[2] * radiusScale;
+      p.worldPos[0] = e.x + lx * ca - lz * sa;
+      p.worldPos[1] = centerY + ly;
+      p.worldPos[2] = e.z + lx * sa + lz * ca;
+    }
+
+    const mayhem = this.getMayhemDef();
+    const hasLaser = aliveParts.some((p) => p.kind === 'laser');
+    const hasMissile = aliveParts.some((p) => p.kind === 'missile');
+    const hasGravity = aliveParts.some((p) => p.kind === 'gravity');
+
+    // Skill 1: Laser Cube Sweeping Beam (permanently disabled once both laser cubes destroyed!)
+    if (hasLaser && (!this.bossLaser || !this.bossLaser.active)) {
+      e.laserCooldown = (e.laserCooldown ?? 5.0) - dt;
+      if (e.laserCooldown <= 0) {
+        e.laserCooldown = 6.8;
+        const heightY = 1.15;
+        this.bossLaser = {
+          active: true,
+          telegraph: true,
+          originX: e.x,
+          originY: baseFloor + heightY,
+          originZ: e.z,
+          yaw: Math.atan2(this.playerX - e.x, this.playerZ - e.z) - 0.8,
+          length: 34,
+          heightY,
+          life: 1.05,
+          maxLife: 1.05,
+        };
+      }
+    }
+
+    // Skill 2: Missile Hive Cubes launch interceptable / kick-parryable homing missiles
+    if (hasMissile) {
+      e.missileCooldown = (e.missileCooldown ?? 3.8) - dt;
+      if (e.missileCooldown <= 0) {
+        e.missileCooldown = 3.8;
+        const mCube = aliveParts.find((p) => p.kind === 'missile');
+        const mo = mCube ? mCube.worldPos : ([e.x, centerY, e.z] as Vec3);
+        const toP = vec3Normalize([this.playerX - mo[0], this.playerY + 1.1 - mo[1], this.playerZ - mo[2]]);
+        this.homingMissiles.push({
+          id: this.nextEntityId++,
+          x: mo[0],
+          y: mo[1],
+          z: mo[2],
+          vx: toP[0] * 16,
+          vy: toP[1] * 16,
+          vz: toP[2] * 16,
+          radius: 0.48,
+          hp: Math.round(90 + this.wave * 18),
+          damage: Math.round((27 + this.wave * 2.8) * mayhem.enemyDmgMult),
+          life: 5.5,
+          maxLife: 5.5,
+          rgb: [1.0, 0.56, 0.12],
+        });
+      }
+    }
+
+    // Skill 3: Gravity Amplifier Cubes call meteor strikes
+    if (hasGravity) {
+      e.meteorCooldown = (e.meteorCooldown ?? 4.8) - dt;
+      if (e.meteorCooldown <= 0) {
+        e.meteorCooldown = 4.8;
+        this.meteorStrikes.push({
+          id: this.nextEntityId++,
+          x: this.playerX + (this.rng() - 0.5) * 3.2,
+          y: Math.max(baseFloor, this.playerY),
+          z: this.playerZ + (this.rng() - 0.5) * 3.2,
+          radius: 3.4,
+          telegraphTimer: 1.35,
+          maxTelegraph: 1.35,
+          detonated: false,
+          beamLife: 0,
+          damage: Math.round((33 + this.wave * 3.0) * mayhem.enemyDmgMult),
+        });
+      }
+    }
+
+    // Core Plasma Volley (accelerates in Exposed Core Overdrive when all 8 cubes shattered!)
+    e.fireCooldown -= dt * (aliveParts.length === 0 ? 1.65 : 1.0);
+    if (e.fireCooldown <= 0) {
+      e.fireCooldown = 1.18;
+      const origin: Vec3 = [e.x, centerY, e.z];
+      const target: Vec3 = [this.playerX, this.playerY + 1.2, this.playerZ];
+      for (const spread of [-0.08, 0, 0.08]) {
+        this.spawnEnemyShot(origin, target, 29, (24 + this.wave * 2.8) * mayhem.enemyDmgMult, [1.0, 0.28, 0.42], spread, 0.56);
+      }
+    }
+  }
+
+  /** V13 Horde Bonk 3D Helpers */
+  private syncHordeOrbitals(): void {
+    const bladeRank = this.hordeOrbitalRanks['orbit-blades'] ?? 0;
+    const bladeCount = bladeRank > 0 ? 2 + bladeRank : 0;
+    this.orbitalBlades = [];
+    for (let i = 0; i < bladeCount; i++) {
+      this.orbitalBlades.push({ angle: (i / Math.max(1, bladeCount)) * Math.PI * 2, x: this.playerX, y: this.playerY + 1.0, z: this.playerZ });
+    }
+    const droneRank = this.hordeOrbitalRanks['auto-drones'] ?? 0;
+    const droneCount = droneRank > 0 ? Math.min(4, 1 + Math.ceil(droneRank * 0.6)) : 0;
+    this.autoDrones = [];
+    for (let i = 0; i < droneCount; i++) {
+      this.autoDrones.push({
+        angle: (i / Math.max(1, droneCount)) * Math.PI * 2,
+        x: this.playerX,
+        y: this.playerY + 2.1,
+        z: this.playerZ,
+        fireCooldown: 0.25 + i * 0.18,
+      });
+    }
+  }
+
+  private spawnHordeSlideArc(x: number, y: number, z: number): void {
+    const rank = this.hordeOrbitalRanks['slide-arc'] ?? 0;
+    if (rank <= 0) return;
+    const rad = 3.4 + rank * 0.85;
+    this.hazardPools.push({
+      id: this.nextEntityId++,
+      x,
+      y: Math.max(0.08, y + 0.08),
+      z,
+      radius: rad,
+      element: 'shock',
+      rgb: [0.72, 0.42, 1.0],
+      dps: Math.round((46 + rank * 24) * this.mods.damageMult),
+      life: 4.0,
+      maxLife: 4.0,
+      tickTimer: 0.05,
+    });
+    this.spawnRing(x, Math.max(0.15, y + 0.15), z, [0.72, 0.42, 1.0], rad);
+  }
+
+  private spawnXpGem(x: number, y: number, z: number, value: number, isGold: boolean): void {
+    // Cap gem count strictly <= HORDE_MAX_XP_GEMS by merging older green gems into a mega gold crystal!
+    if (this.xpGems.length >= HORDE_MAX_XP_GEMS) {
+      let mergedVal = value;
+      let mergedCount = 0;
+      for (let i = this.xpGems.length - 1; i >= 0 && mergedCount < 10; i--) {
+        if (!this.xpGems[i].isGold) {
+          mergedVal += this.xpGems[i].value;
+          this.xpGems.splice(i, 1);
+          mergedCount += 1;
+        }
+      }
+      this.xpGems.push({ id: this.nextEntityId++, x, y, z, value: mergedVal, isGold: true, age: 0 });
+      return;
+    }
+    this.xpGems.push({ id: this.nextEntityId++, x, y, z, value, isGold, age: 0 });
+  }
+
+  private openHordeUpgradeDraft(): void {
+    if (this.phase !== 'playing') return;
+    this.clearCameraFeedback();
+    this.upgradeTitle = `⚡ 割草潮汐 Lv.${this.hordeLevel} 进化！选 1 项轨道副武器或强化`;
+    this.pendingExtraUpgrades = 0;
+    this.routeChoices = [];
+    const orbitalDefs = buildHordeOrbitalUpgradeDefs(this.hordeOrbitalRanks);
+    const stdDefs = pickUpgradeDraft(this.appliedUpgrades, this.rng, this.hunterId);
+    const choices: UpgradeDef[] = [];
+    if (orbitalDefs.length > 0) {
+      const shuffled = [...orbitalDefs].sort(() => this.rng() - 0.5);
+      choices.push(...shuffled.slice(0, Math.min(2, shuffled.length)));
+    }
+    for (const d of stdDefs) {
+      if (choices.length >= 3) break;
+      choices.push(d);
+    }
+    this.upgradeChoices = choices.slice(0, 3);
+    this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.28));
+    if (!this.mods.shieldLockedZero) this.shield = this.maxShield;
+    this.keys.clear();
+    this.clearTouchInputs();
+    this.phase = 'upgrade';
+    this.releasePointerLock();
+    this.emitHud(true);
+  }
+
+  private openTowerFloorDraft(floorLabel: string): void {
+    if (this.phase !== 'playing') return;
+    this.clearCameraFeedback();
+    this.upgradeTitle = `🌋 抵达 ${floorLabel}！选 1 项强化或动作触发芯片`;
+    this.pendingExtraUpgrades = 0;
+    this.routeChoices = [];
+    const chip = pickRandomTriggerChip(this.rng, this.towerHighestFloor >= 4 ? 'legendary' : 'epic');
+    const chipId = `v13-chip-${chip.id}`;
+    this.pendingChipChoices.set(chipId, chip);
+    const chipCard: UpgradeDef = {
+      id: chipId,
+      code: 'CHIP · 触发器',
+      name: `🧩 ${chip.name}`,
+      rarity: chip.rarity,
+      desc: chip.desc,
+      tag: chip.shortTag,
+    };
+    const std = pickUpgradeDraft(this.appliedUpgrades, this.rng, this.hunterId);
+    this.upgradeChoices = [chipCard, ...std.slice(0, 2)];
+    this.hp = Math.min(this.maxHp, this.hp + Math.round(this.maxHp * 0.35));
+    if (!this.mods.shieldLockedZero) this.shield = this.maxShield;
+    this.keys.clear();
+    this.clearTouchInputs();
+    this.phase = 'upgrade';
+    this.releasePointerLock();
+    this.emitHud(true);
+  }
+
+  /** V13 Worlds 5 (Vertical Tower), 6A (Extraction Delve) & 6B (Horde Bonk) Per-Frame Update */
+  private updateV13WorldModes(_dt: number, worldDt: number): void {
+    // 1. Vertical Escape Tower (Rising Lava + 10s Adrenaline + Floor Checkpoints + Summit Tesseract Boss)
+    if (this.gameMode === 'vertical-tower') {
+      if (!this.towerBossSpawned) {
+        const riseSpd = computeTowerLavaSpeed(this.runElapsedSec, this.towerLavaY, this.playerY);
+        this.towerLavaY = Math.min(TOWER_LAVA_LOCK_Y, this.towerLavaY + riseSpd * worldDt);
+      } else {
+        this.towerLavaY = Math.min(TOWER_LAVA_LOCK_Y, this.towerLavaY + 0.6 * worldDt);
+      }
+
+      if (this.towerAdrenalineEnabled && !this.towerBossSpawned) {
+        this.adrenalineTimer = Math.max(0, this.adrenalineTimer - worldDt);
+        if (this.adrenalineTimer <= 0) {
+          this.triggerGameOver('⏱ 10 秒多巴胺续命耗尽！请持续击杀敌人或抢登下一层检查点！');
+          return;
+        }
+      }
+
+      // Check floor milestones (22m, 44m, 66m, 88m) & Summit (102m)
+      for (const fl of TOWER_FLOORS) {
+        if (fl.index <= this.towerHighestFloor) continue;
+        if (this.playerY >= fl.y - 0.8) {
+          this.towerHighestFloor = fl.index;
+          this.wave = Math.max(this.wave, fl.index);
+          if (this.towerAdrenalineEnabled) {
+            this.adrenalineTimer = TOWER_ADRENALINE_MAX_SEC;
+          }
+          const cpNode = this.objectiveNodes.find((o) => o.id === `vt-cp-${fl.index}`);
+          if (cpNode) {
+            cpNode.completed = true;
+            cpNode.flash = 1.0;
+          }
+          this.sound.playStyleRankUp();
+          if (fl.y >= TOWER_TARGET_HEIGHT_M - 0.5 && !this.towerBossSpawned) {
+            this.towerBossSpawned = true;
+            this.towerLavaY = Math.min(this.towerLavaY, TOWER_LAVA_LOCK_Y);
+            const arena = this.getArena();
+            this.spawnEnemy('tesseract', [...arena.bossSpawn]);
+            this.showBanner('🧊 登顶 102m！熔岩锁定 · 决战可破坏魔方矩阵 Boss！', '#FF4D8D', 3.0);
+          } else {
+            // Populate upper-tier enemies ahead of the player
+            const nextPads = this.getArena().enemySpawnPads.filter((p) => p[1] >= fl.y + 4 && p[1] <= fl.y + 26);
+            for (const p of nextPads.slice(0, 4)) {
+              if (this.enemies.length >= 16) break;
+              const k: EnemyKind = this.rng() < 0.35 ? 'drone' : this.rng() < 0.7 ? 'trooper' : 'stalker';
+              this.spawnEnemy(k, [p[0], k === 'drone' ? p[1] + 2.5 : p[1], p[2]]);
+            }
+            this.openTowerFloorDraft(fl.label);
+            return;
+          }
+        }
+      }
+    }
+
+    // 2. Extraction Delve (5-Depth Room Clear -> Green Extract Pod vs Red Delve Gate)
+    if (this.gameMode === 'extraction-delve') {
+      if (!this.delveRoomCleared && this.enemies.length === 0) {
+        this.delveRoomCleared = true;
+        const cfg = getDelveDepthConfig(this.delveDepth);
+        this.sound.playBeaconComplete();
+        // Unlock Green Extract Pod & (if depth < 5) Red Delve Gate
+        for (const obj of this.objectiveNodes) {
+          if (obj.kind === 'extract-pod') {
+            obj.active = true;
+            obj.locked = false;
+            obj.flash = 1.0;
+          } else if (obj.kind === 'delve-gate') {
+            const hasMore = this.delveDepth < DELVE_MAX_DEPTH;
+            obj.active = hasMore;
+            obj.locked = !hasMore;
+            obj.flash = hasMore ? 1.0 : 0;
+          }
+        }
+        // Spawn vault loot fountain + guaranteed chip on depth >= 2!
+        const minRar: RarityId = cfg.depth >= 4 ? 'legendary' : cfg.depth >= 2 ? 'epic' : 'rare';
+        for (let i = 0; i < cfg.lootCount; i++) {
+          const ang = (i / Math.max(1, cfg.lootCount)) * Math.PI * 2;
+          const drop = this.dropLootAt(Math.cos(ang) * 3.5, Math.sin(ang) * 3.5, this.wave + cfg.depth, minRar);
+          this.protectedRewardLootIds.add(drop.id);
+        }
+        if (cfg.depth >= 2 || cfg.hasVaultChest) {
+          this.grantTriggerChip(pickRandomTriggerChip(this.rng, cfg.depth >= 4 ? 'legendary' : 'epic'), false);
+        }
+        this.showBanner(
+          cfg.depth >= DELVE_MAX_DEPTH
+            ? '🏆 终层肃清！请前往西侧【🟢 撤离舱】带全部神装回永久保险库！'
+            : `✨ 第 ${cfg.depth} 层肃清！西侧【🟢 绿舱撤离入库】vs 东侧【🔴 红门深潜第 ${cfg.depth + 1} 层】`,
+          '#35F2A1',
+          3.2
+        );
+        this.emitHud(true);
+      }
+
+      if (this.delveExtractActive) {
+        this.delveExtractTimer = Math.max(0, this.delveExtractTimer - worldDt);
+        this.delveExtractSpawnTimer -= worldDt;
+        if (this.delveExtractSpawnTimer <= 0 && this.enemies.length < 10 && this.delveExtractTimer > 1.5) {
+          this.delveExtractSpawnTimer = 3.2;
+          const pads = this.getArena().enemySpawnPads;
+          const p = pads[Math.floor(this.rng() * pads.length) % pads.length] ?? [0, 0, -20];
+          this.spawnEnemy(this.rng() < 0.45 ? 'raider' : 'trooper', [p[0], p[1], p[2]]);
+        }
+        if (this.delveExtractTimer <= 0) {
+          this.delveExtractActive = false;
+          // Commit backpack weapons + equipped/inventory chips + secure case into persistent 24-slot Vault Stash!
+          const toStore: StashItemEntry[] = [];
+          if (this.secureCaseItem) {
+            toStore.push(this.secureCaseItem);
+            this.secureCaseItem = null;
+          }
+          for (const w of this.backpack) {
+            toStore.push(createStashWeaponEntry(w));
+          }
+          for (const ch of this.chipInventory) {
+            toStore.push(createStashChipEntry(ch));
+          }
+          if (toStore.length === 0 && this.weapons[0] && !this.weapons[0].isAwm) {
+            toStore.push(createStashWeaponEntry(this.weapons[0]));
+          }
+          const pushed = pushToVaultStash(this.stashState, toStore);
+          this.stashState = {
+            ...pushed.next,
+            totalExtractions: pushed.next.totalExtractions + 1,
+            deepestDelve: Math.max(pushed.next.deepestDelve, this.delveDepth),
+          };
+          saveVaultStash(this.stashState);
+          this.triggerVictory({
+            title: `🔐 秘藏深潜 · 第 ${this.delveDepth} 层成功撤离！`,
+            subtitle: `安全入库 ${pushed.storedCount} 件战利品（保险库 ${this.stashState.items.length}/${this.stashState.maxCapacity} 格）· 累计撤离 ${this.stashState.totalExtractions} 次`,
+            elapsedSec: this.runElapsedSec,
+            shardsBonus: 8 + this.delveDepth * 5,
+          });
+          return;
+        }
+      }
+    }
+
+    // 3. Horde Bonk 3D (5-Min Survivor Chaos + Magnetic XP Gems + 4 Orbital Sub-Weapons)
+    if (this.gameMode === 'horde-bonk') {
+      this.hordeTimeLeft = Math.max(0, this.hordeTimeLeft - worldDt);
+      const elapsedHorde = HORDE_DURATION_SEC - this.hordeTimeLeft;
+      this.wave = Math.max(1, 1 + Math.floor(elapsedHorde / 35));
+
+      // Continuous enemy tide strictly capped at HORDE_MAX_ENEMIES (38)
+      this.hordeSpawnTimer -= worldDt;
+      if (this.hordeSpawnTimer <= 0 && this.enemies.length < HORDE_MAX_ENEMIES) {
+        const rate = Math.max(0.32, 1.05 - elapsedHorde / 420);
+        this.hordeSpawnTimer = rate;
+        const pads = this.getArena().enemySpawnPads;
+        const packSize = elapsedHorde > 180 ? 3 : elapsedHorde > 75 ? 2 : 1;
+        for (let k = 0; k < packSize && this.enemies.length < HORDE_MAX_ENEMIES; k++) {
+          const p = pads[Math.floor(this.rng() * pads.length) % pads.length] ?? [0, 0, -26];
+          const kind = pickHordeEnemyKind(elapsedHorde, this.rng);
+          const affix: EliteAffixId | undefined =
+            elapsedHorde > 90 && this.rng() < 0.14
+              ? ELITE_AFFIX_LIST[Math.floor(this.rng() * ELITE_AFFIX_LIST.length) % ELITE_AFFIX_LIST.length]
+              : undefined;
+          this.spawnEnemy(kind, [p[0] + (this.rng() - 0.5) * 3.0, kind === 'drone' ? 3.2 : p[1], p[2] + (this.rng() - 0.5) * 3.0], affix);
+        }
+      }
+
+      // 3-Min Mini-Boss (Archon) & 5-Min Final Boss (Tesseract)
+      if (!this.hordeBoss3MinSpawned && elapsedHorde >= 180) {
+        this.hordeBoss3MinSpawned = true;
+        this.spawnEnemy('archon', [...this.getArena().bossSpawn]);
+        this.showBanner('⚠ 3 分钟狂潮节点 · 猩红执政官空降！', '#FF3B30', 2.8);
+      }
+      if (!this.hordeBossFinalSpawned && this.hordeTimeLeft <= 0) {
+        this.hordeBossFinalSpawned = true;
+        this.spawnEnemy('tesseract', [...this.getArena().bossSpawn]);
+        this.showBanner('🧊 5 分钟倒计时归零！击溃终极魔方矩阵收割全图！', '#D875FF', 3.0);
+      }
+
+      // Magnetic XP Gems pickup & auto level-up draft
+      for (let i = this.xpGems.length - 1; i >= 0; i--) {
+        const g = this.xpGems[i];
+        g.age += worldDt;
+        const dx = this.playerX - g.x;
+        const dy = this.playerY + 0.85 - g.y;
+        const dz = this.playerZ - g.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < 11.5) {
+          const pullSpd = 12 + (11.5 - dist) * 2.2;
+          const inv = 1 / Math.max(0.05, dist);
+          g.x += dx * inv * pullSpd * worldDt;
+          g.y += dy * inv * pullSpd * worldDt;
+          g.z += dz * inv * pullSpd * worldDt;
+        }
+        if (dist <= 1.55) {
+          this.xpGems.splice(i, 1);
+          this.hordeXp += g.value;
+          this.sound.playXpPickup(g.isGold);
+          if (this.hordeXp >= this.hordeXpNext) {
+            this.hordeXp -= this.hordeXpNext;
+            this.hordeLevel += 1;
+            this.hordeXpNext = getHordeXpForLevel(this.hordeLevel);
+            this.openHordeUpgradeDraft();
+            return;
+          }
+        }
+      }
+
+      // Orbital Sub-Weapon #1: Orbiting Phase Blades
+      const bladeRank = this.hordeOrbitalRanks['orbit-blades'] ?? 0;
+      if (bladeRank > 0 && this.orbitalBlades.length > 0) {
+        this.hordeOrbitAngle = (this.hordeOrbitAngle + worldDt * (3.2 + bladeRank * 0.65)) % (Math.PI * 2);
+        const orbitRad = 2.65 + bladeRank * 0.28;
+        for (const [eid, cd] of this.hordeBladeHitCds.entries()) {
+          if (cd - worldDt <= 0) this.hordeBladeHitCds.delete(eid);
+          else this.hordeBladeHitCds.set(eid, cd - worldDt);
+        }
+        const bladeDmg = Math.round((44 + bladeRank * 24 + this.wave * 10) * this.mods.damageMult);
+        for (let i = 0; i < this.orbitalBlades.length; i++) {
+          const ob = this.orbitalBlades[i];
+          ob.angle = this.hordeOrbitAngle + (i / this.orbitalBlades.length) * Math.PI * 2;
+          ob.x = this.playerX + Math.cos(ob.angle) * orbitRad;
+          ob.y = this.playerY + 1.05;
+          ob.z = this.playerZ + Math.sin(ob.angle) * orbitRad;
+          for (const e of [...this.enemies]) {
+            if (e.dead || !this.enemies.includes(e) || this.hordeBladeHitCds.has(e.id)) continue;
+            if (Math.hypot(e.x - ob.x, e.y + e.bodyHeight * 0.5 - ob.y, e.z - ob.z) <= e.bodyRadius + 1.05) {
+              this.hordeBladeHitCds.set(e.id, 0.34);
+              this.damageEnemy(e, bladeDmg, 'cryo', false, 1.25, false, true, [ob.x, ob.y, ob.z], false, false, {
+                killSource: 'skill',
+              });
+              this.hitMarkerHeadshot = false;
+            }
+          }
+        }
+      }
+
+      // Orbital Sub-Weapon #2: Autonomous Hover Turret Drones
+      const droneRank = this.hordeOrbitalRanks['auto-drones'] ?? 0;
+      if (droneRank > 0 && this.autoDrones.length > 0) {
+        const droneDmg = Math.round((34 + droneRank * 18 + this.wave * 8) * this.mods.damageMult);
+        const fireInt = Math.max(0.24, 0.72 - droneRank * 0.09);
+        for (let i = 0; i < this.autoDrones.length; i++) {
+          const ad = this.autoDrones[i];
+          ad.angle = -this.elapsed * 1.6 + (i / this.autoDrones.length) * Math.PI * 2;
+          ad.x = this.playerX + Math.cos(ad.angle) * 1.45;
+          ad.y = this.playerY + 2.25 + Math.sin(this.elapsed * 4 + i) * 0.14;
+          ad.z = this.playerZ + Math.sin(ad.angle) * 1.45;
+          ad.fireCooldown -= worldDt;
+          if (ad.fireCooldown <= 0 && this.enemies.length > 0) {
+            let bestE: EnemyEntity | null = null;
+            let bestD = 28;
+            for (const e of this.enemies) {
+              if (e.dead) continue;
+              const d = Math.hypot(e.x - ad.x, e.y + e.bodyHeight * 0.5 - ad.y, e.z - ad.z);
+              if (d < bestD) {
+                bestD = d;
+                bestE = e;
+              }
+            }
+            if (bestE) {
+              ad.fireCooldown = fireInt;
+              this.tracers.push({
+                x0: ad.x,
+                y0: ad.y,
+                z0: ad.z,
+                x1: bestE.x,
+                y1: bestE.y + bestE.bodyHeight * 0.6,
+                z1: bestE.z,
+                rgb: [1.0, 0.82, 0.2],
+                life: 0.12,
+                maxLife: 0.12,
+                width: 2,
+              });
+              this.damageEnemy(bestE, droneDmg, 'shock', droneRank >= 4, 1.4, false, true, undefined, false, false, {
+                killSource: 'skill',
+              });
+              this.hitMarkerHeadshot = false;
+            }
+          }
+        }
+      }
+
+      // Orbital Sub-Weapon #4: Periodic Auto Orbital Singularity Strike on densest enemy cluster
+      const strikeRank = this.hordeOrbitalRanks['orbital-strike'] ?? 0;
+      if (strikeRank > 0 && this.enemies.length > 0) {
+        this.hordeOrbitalStrikeTimer -= worldDt;
+        if (this.hordeOrbitalStrikeTimer <= 0) {
+          this.hordeOrbitalStrikeTimer = Math.max(2.6, 6.2 - strikeRank * 0.7);
+          const anchor = this.enemies[Math.floor(this.rng() * this.enemies.length)] ?? this.enemies[0];
+          const rad = 4.6 + strikeRank * 0.85;
+          const sDmg = Math.round((125 + strikeRank * 48 + this.wave * 20) * this.mods.damageMult);
+          this.spawnRing(anchor.x, Math.max(0.25, anchor.y + 0.25), anchor.z, [1.0, 0.3, 0.45], rad);
+          this.spawnBurst(anchor.x, anchor.y + 0.9, anchor.z, [1.0, 0.3, 0.45], 24);
+          this.sound.playNova();
+          for (const e of [...this.enemies]) {
+            if (e.dead || !this.enemies.includes(e)) continue;
+            if (Math.hypot(e.x - anchor.x, e.z - anchor.z) <= rad + e.bodyRadius) {
+              this.damageEnemy(e, sDmg, 'incendiary', true, 1.4, false, true, undefined, false, false, {
+                killSource: 'skill',
+                isExplosive: true,
+              });
+            }
+          }
+          this.hitMarkerHeadshot = false;
+        }
+      }
     }
   }
 
@@ -15489,6 +20325,10 @@ export class FpsGameEngine {
       this.awmBoltCurDuration > 0
         ? clamp(1 - this.awmBoltTimer / this.awmBoltCurDuration, 0.001, 1)
         : 0;
+    const jiahaoEmoteProgress =
+      this.jiahaoEmoteKind !== 'none' && this.jiahaoEmoteTimer > 0 && this.jiahaoEmoteDuration > 0
+        ? clamp(1 - this.jiahaoEmoteTimer / this.jiahaoEmoteDuration, 0.001, 1)
+        : 0;
 
     return {
       phase: this.phase,
@@ -15541,6 +20381,9 @@ export class FpsGameEngine {
         inspectKind: this.inspectKind,
         meleeSwingProgress,
         meleeSwingHeavy: this.meleeSwingHeavy,
+        meleeComboStep: this.meleeComboStep,
+        knifeDrawVariant: this.knifeDrawVariant,
+        knifeDrawStyle: this.knifeDrawStyle,
         elementSwitchDip,
         knifeDrawProgress,
         inspectChainCount: this.inspectChainCount,
@@ -15550,6 +20393,10 @@ export class FpsGameEngine {
         weaponDrawProgress,
         boltPullProgress,
         proneAlpha: this.proneAlpha,
+        tacticalStanceAlpha: this.tacticalStanceAlpha,
+        jiahaoEmoteKind: this.jiahaoEmoteKind,
+        jiahaoEmoteProgress,
+        jiahaoEmoteBottleReleased: this.jiahaoEmoteBottleReleased,
       },
       enemies: this.enemies,
       crates: this.crates,
@@ -15570,6 +20417,7 @@ export class FpsGameEngine {
       bossLaser: this.bossLaser,
       mines: this.mines,
       thrownWeapons: this.thrownWeapons,
+      thrownIcedTeaBottles: this.thrownIcedTeaBottles,
       loots: this.loots,
       inspectedLootId: this.inspectedLootCache?.id ?? null,
       enemyProjectiles: this.enemyProjectiles,
@@ -15582,7 +20430,7 @@ export class FpsGameEngine {
       crosshairPrefs: { ...this.crosshairPrefs },
       crosshairSpreadPx: activeW
         ? clamp(
-            (activeW.spreadRad * 240 + this.crosshairBloom) * lerp(1.0, activeW.adsSpreadMult * 0.75, this.adsAlpha),
+            (activeW.spreadRad * 240 + this.crosshairBloom) * this.computeAimSpreadMult(activeW),
             4,
             46
           )
@@ -15646,6 +20494,8 @@ export class FpsGameEngine {
       impactVictimId: this.phase === 'playing' && this.impactFrameTimer > 0 ? this.impactVictimId : null,
       impactVictimPose: this.phase === 'playing' && this.impactFrameTimer > 0 ? this.impactVictimPose : null,
       jiahaoFootC4Timer: this.phase === 'playing' ? this.jiahaoFootC4Timer : 0,
+      jiahaoFootC4MaxTimer: this.phase === 'playing' ? this.jiahaoFootC4MaxTimer : 0.6,
+      jiahaoFootC4Stage: this.phase === 'playing' ? this.jiahaoFootC4Stage : null,
       jiahaoJetBoostAlpha:
         this.phase === 'playing'
           ? clamp(this.jiahaoJetBoostTimer / this.jiahaoJetBoostDuration, 0, 1)
@@ -15654,13 +20504,92 @@ export class FpsGameEngine {
         this.phase === 'playing'
           ? clamp(this.jiahaoJetStallTimer / this.jiahaoJetStallDuration, 0, 1)
           : 0,
+      jiahaoKineticBoostAlpha:
+        this.phase === 'playing' && this.hunterId === 'jiahao'
+          ? clamp(this.jiahaoKineticBoostTimer / Math.max(0.1, this.getEffectiveJiahaoKineticDuration()), 0, 1)
+          : 0,
+      laserActive: this.isLaserBeamVisible(),
+      laserFocused: this.tacticalStanceAlpha > 0.12,
+      laserHitPos: this.laserHitValid ? this.laserHitPosBuf : null,
+      laserHitDist: this.laserHitDist,
+      laserHitEnemy: this.laserHitEnemy,
+      awmScopeZoom: this.awmScopeZoom,
+      awmScopeZoomAlpha: this.awmScopeZoomAlpha,
+      kickAnimAlpha: this.phase === 'playing' ? clamp(this.kickAnimTimer / 0.28, 0, 1) : 0,
+      towerLavaActive: this.gameMode === 'vertical-tower',
+      towerLavaY: this.towerLavaY,
+      xpGems: this.xpGems,
+      orbitalBlades: this.orbitalBlades,
+      autoDrones: this.autoDrones,
+      ...this.computeJiahaoThirdPersonCameraState(jiahaoEmoteProgress),
+    };
+  }
+
+  /** V13.1 Compute wall-safe & floor-safe 360-deg third-person orbit camera state for Weilong's iced-tea shot */
+  private computeJiahaoThirdPersonCameraState(emoteP: number): {
+    jiahaoThirdPersonAlpha: number;
+    jiahaoEmoteBodyYaw: number;
+    jiahaoEmoteCamYaw: number;
+    jiahaoEmoteCamPitch: number;
+    jiahaoEmoteCamDist: number;
+  } {
+    if (
+      this.phase !== 'playing' ||
+      this.hunterId !== 'jiahao' ||
+      this.jiahaoEmoteKind !== 'iced-tea-shot' ||
+      emoteP <= 0
+    ) {
+      return {
+        jiahaoThirdPersonAlpha: 0,
+        jiahaoEmoteBodyYaw: this.yaw,
+        jiahaoEmoteCamYaw: this.yaw,
+        jiahaoEmoteCamPitch: this.pitch,
+        jiahaoEmoteCamDist: 0,
+      };
+    }
+
+    const sm = (lo: number, hi: number, x: number): number => {
+      const u = clamp((x - lo) / Math.max(1e-5, hi - lo), 0, 1);
+      return u * u * (3 - 2 * u);
+    };
+    const alpha = sm(0.0, 0.1, emoteP) * (1 - sm(0.9, 1.0, emoteP));
+    const camYaw = this.jiahaoEmoteBodyYaw + this.jiahaoEmoteCamYawOffset;
+    const camPitch = this.jiahaoEmoteCamPitch;
+    const camFwd = cameraForward(camYaw, camPitch);
+    const backDir: Vec3 = [-camFwd[0], -camFwd[1], -camFwd[2]];
+    const pivot: Vec3 = [this.playerX, this.playerY + 1.32, this.playerZ];
+    let safeDist = this.jiahaoEmoteCamDist;
+
+    // Pull orbit camera cleanly in front of walls/pillars/ceilings
+    const camBlock = raycastWorldGeometry(pivot, backDir, safeDist + 0.3);
+    if (camBlock.hit) {
+      safeDist = clamp(camBlock.dist - 0.3, 0.78, safeDist);
+    }
+    // Keep camera safely above the ground when orbiting at upward-tilted low angles
+    const camX = pivot[0] + backDir[0] * safeDist;
+    const camY = pivot[1] + backDir[1] * safeDist;
+    const camZ = pivot[2] + backDir[2] * safeDist;
+    const floorAtCam = sampleDropFloorHeight(camX, camZ, this.arenaId, pivot[1] + 0.5);
+    if (camY < floorAtCam + 0.28 && backDir[1] < -0.02) {
+      const maxDistForFloor = (pivot[1] - (floorAtCam + 0.28)) / -backDir[1];
+      safeDist = clamp(maxDistForFloor, 0.78, safeDist);
+    }
+
+    return {
+      jiahaoThirdPersonAlpha: alpha,
+      jiahaoEmoteBodyYaw: this.jiahaoEmoteBodyYaw,
+      jiahaoEmoteCamYaw: camYaw,
+      jiahaoEmoteCamPitch: camPitch,
+      jiahaoEmoteCamDist: safeDist,
     };
   }
 
   public buildHudSnapshot(): HudSnapshot {
     const hunterDef = this.getHunterDef();
     const mayhem = this.getMayhemDef();
-    const bossEntity = this.enemies.find((e) => (e.kind === 'boss' || e.kind === 'archon') && !e.dead);
+    const bossEntity = this.enemies.find(
+      (e) => (e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract') && !e.dead
+    );
     const isOpenVoidMap = this.getArena().hasGroundPlane === false;
     const goblinEntity = this.enemies.find((e) => {
       if (e.kind !== 'goblin' || e.dead) return false;
@@ -15686,8 +20615,8 @@ export class FpsGameEngine {
       .sort((a, b) => a.distance - b.distance);
     const playerStats: PlayerStatsSummary = {
       moveSpeed: Number(this.moveSpeed.toFixed(2)),
-      damageMult: Number(this.mods.damageMult.toFixed(2)),
-      fireRateMult: Number(this.mods.fireRateMult.toFixed(2)),
+      damageMult: Number(compressMultiplier(this.mods.damageMult, 1.45, 2.25).toFixed(2)),
+      fireRateMult: Number(compressMultiplier(this.mods.fireRateMult, 1.35, 1.8).toFixed(2)),
       reloadSpeedMult: Number(this.mods.reloadSpeedMult.toFixed(2)),
       critChanceBonus: Number(this.mods.critChanceBonus.toFixed(2)),
       critMultBonus: Number(this.mods.critMultBonus.toFixed(2)),
@@ -15794,7 +20723,12 @@ export class FpsGameEngine {
       boss: bossEntity
         ? {
             name: bossEntity.name,
-            kind: bossEntity.kind === 'archon' ? 'archon' : 'boss',
+            kind:
+              bossEntity.kind === 'tesseract'
+                ? 'tesseract'
+                : bossEntity.kind === 'archon'
+                  ? 'archon'
+                  : 'boss',
             shield: Math.ceil(bossEntity.shield),
             maxShield: bossEntity.maxShield,
             armor: Math.ceil(bossEntity.armor),
@@ -15805,6 +20739,13 @@ export class FpsGameEngine {
             crystalsAlive,
             stunned: bossEntity.state === 'stunned',
             overdrive: Boolean(bossEntity.phase2Triggered),
+            ...(bossEntity.kind === 'tesseract' && bossEntity.modularParts
+              ? {
+                  partsAlive: bossEntity.modularParts.filter((p) => p.alive).length,
+                  partsTotal: bossEntity.modularParts.length,
+                  shieldPartsAlive: bossEntity.modularParts.filter((p) => p.alive && p.kind === 'shield').length,
+                }
+              : {}),
           }
         : null,
       upgradeChoices: this.upgradeChoices,
@@ -15821,7 +20762,8 @@ export class FpsGameEngine {
       enchantScrolls: this.enchantScrolls,
       waveMode: this.waveMode,
       adrenalineTimer: Number(this.adrenalineTimer.toFixed(1)),
-      adrenalineMaxTimer: this.adrenalineMaxTimer,
+      adrenalineMaxTimer:
+        this.gameMode === 'vertical-tower' ? TOWER_ADRENALINE_MAX_SEC : this.adrenalineMaxTimer,
       beaconProgress: this.vaultBeacon ? Math.round(this.vaultBeacon.progress) : 0,
       beaconInside: Boolean(this.vaultBeacon?.inside),
       pylonsAlive: this.riftPylons.filter((p) => p.active && p.hp > 0).length,
@@ -15837,6 +20779,7 @@ export class FpsGameEngine {
       skyCoresBroken: this.objectiveNodes.filter((n) => n.kind === 'sky-core' && n.completed).length,
       skyCoresTotal: this.objectiveNodes.filter((n) => n.kind === 'sky-core').length,
       skyBossSpawned: this.skyBossSpawned,
+      skyVoidRespawns: this.skyVoidRespawns,
       trainCarIndex: this.gameMode === 'train-heist' ? this.getTrainCarIndex() : 1,
       trainEngineDestroyed: this.trainEngineDestroyed,
       trainEscapeActive: this.trainEscapeActive,
@@ -15889,7 +20832,12 @@ export class FpsGameEngine {
       activeMusicBpm: this.getActiveMusicBpm(),
       isProne: this.isProne,
       dragonStepStreak: this.dragonStepStreak,
+      jiahaoAutoDragonStep: this.jiahaoAutoDragonStep,
+      jiahaoMissPenaltyMode: this.jiahaoMissPenaltyMode,
+      jiahaoMissStreak: this.jiahaoMissStreak,
       jiahaoFootC4Timer: Number(this.jiahaoFootC4Timer.toFixed(2)),
+      jiahaoFootC4MaxTimer: Number(this.jiahaoFootC4MaxTimer.toFixed(2)),
+      jiahaoFootC4Stage: this.phase === 'playing' ? this.jiahaoFootC4Stage : null,
       awmBoltPct:
         !this.isKnifeActive() &&
         this.getActiveWeapon()?.isAwm &&
@@ -15902,6 +20850,59 @@ export class FpsGameEngine {
             )
           : 0,
       activeC4Count: this.activeGrenades.filter((g) => g.isStickyC4 && !g.isFootSelfC4).length,
+      tacticalStanceActive: this.tacticalStanceAlpha > 0.35,
+      tacticalStancePreferred: this.tacticalStancePreferred,
+      laserEnabled: this.laserEnabled,
+      awmScopeZoom: this.awmScopeZoom,
+      jiahaoAwmTier: this.jiahaoAwmTier,
+      jiahaoAwmXp: this.jiahaoAwmXp,
+      jiahaoAwmXpNext: getJiahaoAwmXpForTier(this.jiahaoAwmTier),
+      jiahaoAwmOverclocks: this.jiahaoAwmOverclocks,
+      jiahaoPrecisionStacks: this.jiahaoPrecisionStacks,
+      jiahaoParryEmpoweredShots: this.jiahaoParryEmpoweredShots,
+      jiahaoEmoteKind: this.jiahaoEmoteKind,
+      kickReadyPct:
+        this.kickCooldown <= 0
+          ? 100
+          : Math.round((1 - this.kickCooldown / Math.max(0.1, this.kickMaxCooldown)) * 100),
+      pogoStreak: this.pogoStreak,
+      recoilJumpEnabled: this.recoilJumpEnabled,
+      equippedChips: this.equippedChips.map((c) => ({ ...c })),
+      chipInventory: this.chipInventory.map((c) => ({ ...c })),
+      chipFlashToast: this.chipFlashToast,
+      towerLavaY: Number(this.towerLavaY.toFixed(1)),
+      towerPlayerHeightM: Math.max(0, Math.round(this.playerY)),
+      towerTargetHeightM: TOWER_TARGET_HEIGHT_M,
+      towerFloorIndex: this.towerHighestFloor,
+      towerTotalFloors: TOWER_FLOORS.length,
+      towerAdrenalineEnabled: this.towerAdrenalineEnabled,
+      towerBest: this.towerBestCache ? { ...this.towerBestCache } : null,
+      delveDepth: this.delveDepth,
+      delveMaxDepth: DELVE_MAX_DEPTH,
+      delveRoomCleared: this.delveRoomCleared,
+      delveExtractActive: this.delveExtractActive,
+      delveExtractTimer: Number(this.delveExtractTimer.toFixed(1)),
+      secureCaseItem: this.secureCaseItem ? { ...this.secureCaseItem } : null,
+      stashState: {
+        ...this.stashState,
+        items: this.stashState.items.map((it) => ({ ...it })),
+      },
+      selectedStashLoadoutUids: [...this.selectedStashLoadoutUids],
+      hordeTimeLeft: Number(this.hordeTimeLeft.toFixed(1)),
+      hordeMaxTime: HORDE_DURATION_SEC,
+      hordeLevel: this.hordeLevel,
+      hordeXp: this.hordeXp,
+      hordeXpNext: this.hordeXpNext,
+      hordeOrbitalRanks: { ...this.hordeOrbitalRanks },
+      hordeBestKills: this.hordeBestKills,
+      canRetryBoss: this.canRetryActiveBoss(),
+      introCard:
+        this.phase === 'playing' && this.introCard
+          ? {
+              ...this.introCard,
+              timeLeft: Number(this.introCard.timeLeft.toFixed(2)),
+            }
+          : null,
     };
   }
 

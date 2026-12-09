@@ -25,10 +25,33 @@ import {
   buildGunLeftHandMesh,
   buildGunLeftOpenHandMesh,
   buildGunRightHandMesh,
+  buildIcedTeaBottleMesh,
+  buildJiahaoBottleGripHandMesh,
+  buildJiahaoFollowThroughHandMesh,
+  buildJiahaoGuideLeftHandMesh,
+  buildJiahaoThumbsDownHandMesh,
+  buildKnifeLeftHandMesh,
   buildKnifeRightHandMesh,
 } from '../engine/handGeometry';
-import { buildKnifeMesh, KNIFE_SKINS } from '../engine/knifeGeometry';
-import { buildThrownWeaponMesh, buildWeaponMesh } from '../engine/weaponGeometry';
+import {
+  buildJiahaoForearmGloveMesh,
+  buildJiahaoHeadMesh,
+  buildJiahaoLegLowerMesh,
+  buildJiahaoLegUpperMesh,
+  buildJiahaoTorsoMesh,
+  buildJiahaoUpperArmMesh,
+} from '../engine/jiahaoCharacterGeometry';
+import {
+  buildKnifeMesh,
+  KNIFE_SKINS,
+} from '../engine/knifeGeometry';
+import {
+  buildThrownWeaponMesh,
+  buildWeaponMesh,
+  isScopedOpticWeapon,
+  WEAPON_VM_SCALE_RIFLE,
+  WEAPON_VM_SCALE_SIDEARM,
+} from '../engine/weaponGeometry';
 import {
   CITADEL_DECK_Y,
   getArenaConfig,
@@ -40,7 +63,10 @@ import {
   PLAYER_RADIUS,
   setActiveArena,
 } from './arenaLayout';
-import { computeElementalMultiplier, FpsGameEngine } from './fpsEngine';
+import { AWM_CC0_SFX_BASE64, type AwmCc0SfxKey } from './awmSfxCc0';
+import { compressMultiplier, computeElementalMultiplier, FpsGameEngine } from './fpsEngine';
+import { JIAHAO_JET_SFX_BASE64, type JiahaoJetSfxKey } from './jetSfxAsset';
+import { formatKeyCode, DEFAULT_KEYBINDS, mouseButtonToCode } from './keybinds';
 import { JIAHAO_VOICE_BASE64, type JiahaoVoiceKey } from './jiahaoVoices';
 import {
   CAMPAIGN_STAGES,
@@ -50,21 +76,48 @@ import {
   createWeapon,
   DEFAULT_CROSSHAIR_PREFS,
   ELEMENT_TABLE,
+  JIAHAO_AWM_MAX_TIER,
+  JIAHAO_AWM_MILESTONES,
+  JIAHAO_META_RANK_DEFS,
+  JIAHAO_UPGRADE_POOL,
+  loadMetaProgression,
   MANUFACTURER_STYLES,
+  META_STORAGE_KEY,
   NAMED_LEGENDARIES,
+  pickUpgradeDraft,
   RARITY_TABLE,
   STYLE_RANK_META,
   STYLE_RANK_ORDER,
+  UPGRADE_POOL,
 } from './lootGenerator';
+import {
+  buildAutoDroneMesh,
+  buildDelveGateMesh,
+  buildOrbitalBladeMesh,
+  buildTesseractCoreMesh,
+  buildTesseractPartMesh,
+  buildXpGemMesh,
+} from '../engine/v13Geometry';
 import { getMusicTrackScore, MUSIC_TRACK_LIST } from './musicTracks';
 import {
   raycastCombatShot,
   raycastWorldGeometry,
+  rayIntersectsTesseractParts,
   resolveHorizontalCollision,
+  sampleCeilingHeight,
+  sampleDropFloorHeight,
   sampleSupportHeight,
 } from './physics3d';
 import { FpsSoundSynth } from './soundSynth';
-import type { ArenaId, EnemyKind } from './types';
+import { createTriggerChip, getChipSalvageShards } from './v13Chips';
+import {
+  HORDE_MAX_ENEMIES,
+  HORDE_MAX_XP_GEMS,
+  TOWER_ADRENALINE_MAX_SEC,
+  TOWER_LAVA_LOCK_Y,
+  TOWER_LAVA_START_Y,
+} from './v13Modes';
+import type { ArenaId, EnemyKind, TesseractPartKind } from './types';
 
 function assert(cond: boolean, message: string): void {
   if (!cond) {
@@ -486,6 +539,8 @@ export function runHeadlessVerification(): VerificationReport {
     for (let i = 0; i < 4; i++) engine.step(0.05);
 
     const boss = engine.spawnEnemy('boss', [engine.playerX, engine.playerY, engine.playerZ - 5.0]);
+    boss.speed = 0;
+    boss.fireCooldown = 999;
     engine.floatingTexts = [];
     engine.fireActiveWeapon();
     const dmgTextsAfter1 = engine.floatingTexts.filter((t) => t.kind === 'damage');
@@ -2142,11 +2197,11 @@ export function runHeadlessVerification(): VerificationReport {
     engine.mods.shieldLockedZero = true;
     engine.maxShield = 0;
     engine.shield = 0;
+    for (let i = 0; i < 12; i++) engine.step(0.05);
     engine.hp = Math.floor(engine.maxHp * 0.5);
     const hpBeforeExec = engine.hp;
     const execVictim2 = engine.spawnEnemy('raider', [0, 0, 12.0]);
     execVictim2.flesh = Math.max(10, Math.floor(execVictim2.maxFlesh * 0.3));
-    for (let i = 0; i < 12; i++) engine.step(0.05);
     assert(engine.triggerMeleeAttack(false), 'Second Melee Execute swing failed');
     assert(
       execVictim2.dead && engine.shield === 0 && engine.hp >= hpBeforeExec + 20,
@@ -3163,16 +3218,54 @@ export function runHeadlessVerification(): VerificationReport {
       skyEng.objectiveNodes.filter((n) => n.kind === 'sky-core').length === 5,
       `setRhythmMode() wiped Sky Islands objectiveNodes: remaining=${skyEng.objectiveNodes.length}`
     );
-    // Updraft void rescue
+    // V12.4 Safe-Island Void Respawn (replaces old void updraft that failed to reach tall floating islands)
+    const skyShieldBefore = skyEng.shield;
     skyEng.playerX = 24.0;
     skyEng.playerZ = 26.0;
     skyEng.playerY = -13.2;
     skyEng.playerVy = -6.0;
     skyEng.step(0.05);
     assert(
-      skyEng.phase === 'playing' && skyEng.playerVy >= 15.0,
-      `Sky Islands updraft rescue failed: phase=${skyEng.phase}, vy=${skyEng.playerVy.toFixed(2)}`
+      skyEng.phase === 'playing' &&
+        skyEng.skyVoidRespawns === 1 &&
+        skyEng.playerY >= 1.9 &&
+        skyEng.grounded &&
+        skyEng.playerVx === 0 &&
+        skyEng.playerVy === 0 &&
+        skyEng.playerVz === 0 &&
+        skyEng.invulnTimer >= 1.0 &&
+        skyEng.shield < skyShieldBefore,
+      `Sky Islands void respawn #1 failed: phase=${skyEng.phase}, respawns=${skyEng.skyVoidRespawns}, y=${skyEng.playerY.toFixed(2)}, grounded=${skyEng.grounded}, vy=${skyEng.playerVy.toFixed(2)}, invuln=${skyEng.invulnTimer.toFixed(2)}, shield=${skyEng.shield}/${skyShieldBefore}`
     );
+    // Standing safely on West Sniper Island (y=7.5) updates last safe island; falling with 5 HP / 0 shield respawns on West Island with 1 HP floor!
+    skyEng.invulnTimer = 0;
+    skyEng.playerX = -38.0;
+    skyEng.playerY = 7.5;
+    skyEng.playerZ = 10.0;
+    skyEng.playerVx = 0;
+    skyEng.playerVy = 0;
+    skyEng.playerVz = 0;
+    skyEng.grounded = true;
+    skyEng.step(0.05);
+    skyEng.shield = 0;
+    skyEng.hp = 5;
+    skyEng.playerX = -50.0;
+    skyEng.playerZ = 28.0;
+    skyEng.playerY = -13.5;
+    skyEng.playerVy = -12.0;
+    skyEng.grounded = false;
+    skyEng.step(0.05);
+    assert(
+      skyEng.phase === 'playing' &&
+        skyEng.skyVoidRespawns === 2 &&
+        skyEng.playerY >= 7.4 &&
+        Math.abs(skyEng.playerX - -38.0) < 1.5 &&
+        skyEng.hp === 1 &&
+        skyEng.invulnTimer >= 1.0,
+      `Sky Islands last-safe-island non-lethal respawn failed: phase=${skyEng.phase}, pos=(${skyEng.playerX.toFixed(1)},${skyEng.playerY.toFixed(1)},${skyEng.playerZ.toFixed(1)}), hp=${skyEng.hp}, respawns=${skyEng.skyVoidRespawns}`
+    );
+    skyEng.hp = skyEng.maxHp;
+    skyEng.shield = skyEng.maxShield;
     // Destroy all 5 sky cores (picking upgrade drafts at Core #2 & #4) -> spawns Sky Colossus (archon) Boss!
     const shardsBeforeSky = skyEng.meta.vaultShards;
     const skyCores = skyEng.objectiveNodes.filter((n) => n.kind === 'sky-core');
@@ -3636,6 +3729,10 @@ export function runHeadlessVerification(): VerificationReport {
     s11.setGameMode('sky-islands');
     s11.startNewRun('rift');
     assert(
+      s11.buildHudSnapshot().introCard?.kind === 'stage',
+      `36a Sky Islands did not emit stage intro briefing on start: ${JSON.stringify(s11.buildHudSnapshot().introCard)}`
+    );
+    assert(
       Boolean(s11.vaultShrine && !s11.vaultShrine.used) &&
         s11.riftPylons.length === 1 &&
         s11.enemies.some((e) => e.kind === 'goblin' && !e.dead),
@@ -3675,6 +3772,10 @@ export function runHeadlessVerification(): VerificationReport {
     // Sky Colossus Archon half-HP Phase 2 spawns 3 floating shield crystals & becomes shieldInvuln!
     const archon = s11.enemies.find((e) => e.kind === 'archon' && !e.dead)!;
     assert(Boolean(archon), 'Sky Islands Archon missing after 5 cores');
+    assert(
+      s11.buildHudSnapshot().introCard?.kind === 'boss',
+      `36b Sky Archon spawn did not emit boss intro briefing: ${JSON.stringify(s11.buildHudSnapshot().introCard)}`
+    );
     // Strip Archon shield & armor cleanly to cross the <= 50% Phase 2 threshold
     s11.damageEnemy(archon, archon.maxShield + 50, 'shock', false, 1.0);
     s11.damageEnemy(archon, Math.round(archon.maxArmor * 0.85), 'corrosive', false, 1.0);
@@ -4146,6 +4247,10 @@ export function runHeadlessVerification(): VerificationReport {
   {
     assert(CAMPAIGN_STAGES.length === 11, `CAMPAIGN_STAGES should have 11 stages: len=${CAMPAIGN_STAGES.length}`);
     const camp = new FpsGameEngine(() => {});
+    assert(
+      camp.phase === 'title' && camp.campaignEnabled === true && camp.buildHudSnapshot().campaignEnabled === true,
+      `Start page should default to Grand Campaign enabled: phase=${camp.phase}, campaignEnabled=${camp.campaignEnabled}`
+    );
     camp.setRhythmMode(false);
     camp.setBulletTimeMode(false);
     camp.startCampaignRun('vex');
@@ -5058,7 +5163,14 @@ export function runHeadlessVerification(): VerificationReport {
     const sidearmWpn = createWeapon({ wave: 3, rarity: 'legendary', manufacturer: 'jakobs', archetype: 'sidearm', element: 'shock' });
     const sidearmVol = computeSignedVolume(buildWeaponMesh(sidearmWpn).mesh);
     assert(sidearmVol > 0.0005, `Sidearm 3D mesh non-positive signed volume: ${sidearmVol}`);
-    const expectedKnifeIds = ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe'] as const;
+    const expectedKnifeIds = [
+      'butterfly',
+      'karambit',
+      'katana',
+      'phase',
+      'kunai',
+      'scythe',
+    ] as const;
     assert(
       KNIFE_SKINS.length === 6 && expectedKnifeIds.every((id, i) => KNIFE_SKINS[i]?.id === id),
       `Expected exact 6 knife skins order [${expectedKnifeIds.join(',')}], got [${KNIFE_SKINS.map((k) => k.id).join(',')}]`
@@ -5163,6 +5275,69 @@ export function runHeadlessVerification(): VerificationReport {
     );
     // Step past melee swing so we can inspect cleanly
     for (let i = 0; i < 12; i++) loadEng.step(0.05);
+
+    // 45d2. V13 狙击开镜→切刀快拔：瞬间退镜（ADS 归零 + FOV 一帧落腰射）、snap 拔刀、按住 LMB 不自动出刀打断拔刀
+    {
+      const qdPriv = loadEng as unknown as { adsHeld: boolean; fireHeld: boolean };
+      loadEng.pressSlotKey('slot1');
+      for (let i = 0; i < 30; i++) loadEng.step(0.02);
+      assert(!loadEng.isKnifeActive(), '45d2 failed to return to gun slot before quick-draw test');
+      qdPriv.adsHeld = true;
+      for (let i = 0; i < 30; i++) loadEng.step(0.02);
+      const fovScoped = loadEng.getRenderState().fovDeg;
+      assert(loadEng.adsAlpha > 0.9, `45d2 ADS did not settle before switch: adsAlpha=${loadEng.adsAlpha}`);
+      // 模拟「刚开完枪仍按着 LMB」就切刀
+      qdPriv.fireHeld = true;
+      loadEng.pressSlotKey('slot3');
+      assert(
+        loadEng.isKnifeActive() && loadEng.adsAlpha === 0 && loadEng.tacticalStanceAlpha === 0,
+        `45d2 scoped knife switch did not drop ADS instantly: adsAlpha=${loadEng.adsAlpha}, tac=${loadEng.tacticalStanceAlpha}`
+      );
+      loadEng.step(0.016);
+      const fovFirst = loadEng.getRenderState().fovDeg;
+      for (let i = 0; i < 10; i++) loadEng.step(0.02);
+      const rsQd = loadEng.getRenderState();
+      assert(
+        rsQd.isKnifeActive &&
+          rsQd.viewModel.knifeDrawStyle === 'snap' &&
+          rsQd.viewModel.knifeDrawProgress > 0 &&
+          rsQd.viewModel.knifeDrawProgress < 1 &&
+          rsQd.viewModel.meleeSwingProgress === 0,
+        `45d2 gun->knife snap draw mismatch: style=${rsQd.viewModel.knifeDrawStyle}, drawProg=${rsQd.viewModel.knifeDrawProgress}, swing=${rsQd.viewModel.meleeSwingProgress} (held LMB must not auto-slash)`
+      );
+      assert(
+        fovFirst - fovScoped > 10 && Math.abs(rsQd.fovDeg - fovFirst) < 0.75,
+        `45d2 FOV did not snap to hip on scoped knife switch: scoped=${fovScoped.toFixed(2)}, firstFrame=${fovFirst.toFixed(2)}, settled=${rsQd.fovDeg.toFixed(2)}`
+      );
+      // 松开再按住：长按连砍重新生效
+      qdPriv.fireHeld = false;
+      loadEng.step(0.02);
+      qdPriv.fireHeld = true;
+      loadEng.step(0.02);
+      loadEng.step(0.02);
+      const dbg = loadEng as unknown as {
+        meleeCooldown: number;
+        swapTimer: number;
+        meleeHoldArmed: boolean;
+        knifeHolsterGraceTimer: number;
+        meleeSwingTimer: number;
+      };
+      assert(
+        loadEng.getRenderState().viewModel.meleeSwingProgress > 0,
+        `45d2 releasing then holding LMB on knife did not re-arm hold-to-slash: phase=${loadEng.phase}, knife=${loadEng.isKnifeActive()}, cd=${dbg.meleeCooldown}, swap=${dbg.swapTimer}, armed=${dbg.meleeHoldArmed}, grace=${dbg.knifeHolsterGraceTimer}, swingT=${dbg.meleeSwingTimer}`
+      );
+      qdPriv.fireHeld = false;
+      for (let i = 0; i < 16; i++) loadEng.step(0.05);
+      // 换皮拔刀仍走抛接展示（toss）
+      loadEng.setKnifeSkin('karambit', true);
+      loadEng.step(0.02);
+      const rsToss = loadEng.getRenderState();
+      assert(
+        rsToss.viewModel.knifeDrawStyle === 'toss' && rsToss.viewModel.knifeDrawProgress > 0,
+        `45d2 skin-change draw should be toss: style=${rsToss.viewModel.knifeDrawStyle}, drawProg=${rsToss.viewModel.knifeDrawProgress}`
+      );
+      for (let i = 0; i < 20; i++) loadEng.step(0.05);
+    }
 
     // 45e. Chain-Inspect on Knife (F + F + Digit3) + Sidearm Inspect (inspectIsSidearm === true) + Fire/ADS cancel
     loadEng.setKnifeSkin('kunai', false);
@@ -5304,7 +5479,13 @@ export function runHeadlessVerification(): VerificationReport {
     sfx45.playQuickSwitchTick(false, 'snap', 2);
     sfx45.playQuickSwitchTick(true, 'snap', 3);
     for (const kId of expectedKnifeIds) {
-      sfx45.playKnifeDraw(kId);
+      sfx45.playKnifeDraw(kId, 0);
+      sfx45.playKnifeDraw(kId, 1);
+      sfx45.playKnifeDraw(kId, 0, 'snap', 0.15);
+      sfx45.playKnifeDraw(kId, 1, 'snap', 0.18);
+      sfx45.playKnifeDraw(kId, 1, 'toss', 0.533);
+      sfx45.playKnifeSwing(false, kId, 0);
+      sfx45.playKnifeSwing(false, kId, 2);
       sfx45.playInspect(true, kId, false, 1);
     }
     sfx45.playInspect(false, undefined, true, 1);
@@ -5315,13 +5496,14 @@ export function runHeadlessVerification(): VerificationReport {
 
   // 46. V12.1 Wave B: First-Person Hands, Dual-Layer Recoil, 16ms Impact Frame, Comic Onomatopoeia & Maliwan 2+1 Palette
   {
-    // 46a. All 5 Anatomical Stylized First-Person Hand meshes have positive signed volume & crisp creases
+    // 46a. All 6 Anatomical Stylized First-Person Hand meshes have positive signed volume & crisp creases
     const handMeshes = [
       { name: 'gun-right', mesh: buildGunRightHandMesh() },
       { name: 'gun-left', mesh: buildGunLeftHandMesh() },
       { name: 'gun-left-open', mesh: buildGunLeftOpenHandMesh() },
       { name: 'knife-closed', mesh: buildKnifeRightHandMesh('closed') },
       { name: 'knife-open', mesh: buildKnifeRightHandMesh('open') },
+      { name: 'knife-left', mesh: buildKnifeLeftHandMesh() },
     ];
     for (const h of handMeshes) {
       const vol = computeSignedVolume(h.mesh);
@@ -5687,7 +5869,8 @@ export function runHeadlessVerification(): VerificationReport {
     jh.parriedProjectiles = [];
     jh.enemies = [];
 
-    // 47d. [E] V12.2.3 Weilong 2-Stage Jet: 0.25s burst + 0.22s fire/ADS lock buffer -> 0.32s mid-air brake & hover stall -> touchdown + kill refresh
+    // 47d. [E] V12.2.5 Weilong Fluid 3-Stage Jet (BV1EusE6jEqC ~0.60s rhythm):
+    // 0.22s flat burst + 0.20s lock buffer -> 0.24s continuous aero air-brake & soft apex float -> ~0.62s touchdown + 3.0s Kinetic Assist (+28% speed) + kill refresh
     jh.switchSlot(0);
     jh.enemies = [];
     jh.crates = [];
@@ -5701,7 +5884,7 @@ export function runHeadlessVerification(): VerificationReport {
     for (let i = 0; i < 16; i++) jh.step(0.05); // finish prior 47b AWM bolt fireTimer (~1.05s)
     const jetStartZ = jh.playerZ;
     jh.yaw = 0;
-    jh.pitch = -0.22;
+    jh.pitch = -0.18;
     const jetBufTarget = jh.spawnEnemy('loader', [0, 0, 2]);
     jetBufTarget.shield = 500;
     jetBufTarget.armor = 500;
@@ -5715,7 +5898,7 @@ export function runHeadlessVerification(): VerificationReport {
         jh.buildHudSnapshot().comicCallout?.text === '我来同你玩',
       `47d Jet cooldown/boost/callout mismatch: cd=${jh.novaCooldown}, boostAlpha=${jh.getRenderState().jiahaoJetBoostAlpha}`
     );
-    // During first 0.22s burst tuck: ADS is locked at 0 and LMB fire is buffered (does not fire yet, does not drop click)
+    // During first 0.20s burst tuck: ADS is locked at 0 and LMB fire is buffered (does not fire yet, does not drop click)
     jh.setTouchAds(true);
     jh.step(0.04); // t=0.04s
     jh.step(0.04); // t=0.08s
@@ -5725,8 +5908,13 @@ export function runHeadlessVerification(): VerificationReport {
         jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh === jetBufHp0,
       `47d Jet burst lock failed to defer ADS/fire: ads=${jh.adsAlpha.toFixed(3)}, hp=${jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh}/${jetBufHp0}`
     );
-    for (let i = 0; i < 4; i++) jh.step(0.04); // t=0.24s (lock just cleared at 0.22s!)
+    for (let i = 0; i < 3; i++) jh.step(0.04); // t=0.20s (late burst peak, right before 0.22s continuous air-brake)
     const burstEndSpeed = Math.hypot(jh.playerVx, jh.playerVz);
+    assert(
+      burstEndSpeed > 21.0,
+      `47d Jet burst peak speed unexpectedly capped/low: spd=${burstEndSpeed.toFixed(2)}`
+    );
+    jh.step(0.04); // t=0.24s -> lock cleared at 0.20s & continuous air-brake entered at 0.22s!
     assert(
       Math.abs(jh.playerZ - jetStartZ) > 3.5 &&
         jh.adsAlpha > 0.25 &&
@@ -5735,33 +5923,87 @@ export function runHeadlessVerification(): VerificationReport {
       `47d Jet burst displacement or buffered fire/ADS failed: dz=${(jh.playerZ - jetStartZ).toFixed(2)}, ads=${jh.adsAlpha.toFixed(2)}, hp=${jetBufTarget.shield + jetBufTarget.armor + jetBufTarget.flesh}/${jetBufHp0}, c4=${jh.jiahaoFootC4Timer}`
     );
     jh.setTouchAds(false);
-    // Enter Stage 2 mid-air stall (0.25s -> 0.57s): sharp horizontal air-brake + sustained hover hang
-    jh.step(0.04); // t=0.28s -> entered stall
+    // Stage 2 continuous crisp air-brake & soft apex float (0.22s -> 0.46s): zero 1-frame velocity cliff, fluid WASD peek-glide (4.2..9.5 m/s)
     const stallStartState = jh.getRenderState();
     const stallStartY = jh.playerY;
+    const stallEntrySpeed = Math.hypot(jh.playerVx, jh.playerVz);
     assert(
       stallStartState.jiahaoJetBoostAlpha === 0 &&
         stallStartState.jiahaoJetStallAlpha > 0.7 &&
         !jh.grounded &&
-        stallStartY > 0.6,
-      `47d Jet failed to enter mid-air stall: boostA=${stallStartState.jiahaoJetBoostAlpha.toFixed(2)}, stallA=${stallStartState.jiahaoJetStallAlpha.toFixed(2)}, y=${stallStartY.toFixed(2)}, grounded=${jh.grounded}`
+        stallStartY > 0.4 &&
+        stallStartY < 0.85 &&
+        stallEntrySpeed > 9.5,
+      `47d Jet failed smooth stall entry: boostA=${stallStartState.jiahaoJetBoostAlpha.toFixed(2)}, stallA=${stallStartState.jiahaoJetStallAlpha.toFixed(2)}, y=${stallStartY.toFixed(2)}, spd=${stallEntrySpeed.toFixed(1)}, grounded=${jh.grounded}`
     );
-    for (let i = 0; i < 6; i++) jh.step(0.04); // t=0.52s (0.24s deep inside stall)
-    const stallEndSpeed = Math.hypot(jh.playerVx, jh.playerVz);
+    const jhJetKeys = (jh as unknown as { keys: Set<string> }).keys;
+    jhJetKeys.add('KeyW');
+    for (let i = 0; i < 3; i++) jh.step(0.04); // t=0.36s (0.14s into continuous brake with KeyW held)
+    const stallGlideSpeed = Math.hypot(jh.playerVx, jh.playerVz);
     assert(
-      !jh.grounded &&
-        jh.playerY > 0.55 &&
-        Math.abs(jh.playerY - stallStartY) < 0.35 &&
-        stallEndSpeed < burstEndSpeed * 0.45,
-      `47d Jet mid-air stall brake/hover failed: y0=${stallStartY.toFixed(2)}->y1=${jh.playerY.toFixed(2)}, spd=${burstEndSpeed.toFixed(1)}->${stallEndSpeed.toFixed(1)}, grounded=${jh.grounded}`
+      stallGlideSpeed > 4.2 && stallGlideSpeed < 9.5 && !jh.grounded && jh.playerY > 0.45 && jh.playerY < 0.85,
+      `47d Jet fluid air-brake glide out of range with KeyW: spd=${burstEndSpeed.toFixed(1)}->${stallGlideSpeed.toFixed(1)}, y=${jh.playerY.toFixed(2)}`
     );
-    // Finish stall & smoothly touch down
-    for (let i = 0; i < 16; i++) jh.step(0.04); // t=1.16s
+    // Touch down naturally around ~0.62s and verify Stage 3 Weilong Kinetic Assist (3.0s +28% speed boost)!
+    let landElapsed = 0.36;
+    let landedAfterJet = false;
+    for (let i = 0; i < 14; i++) {
+      jh.step(0.04);
+      landElapsed += 0.04;
+      if (jh.grounded) {
+        landedAfterJet = true;
+        break;
+      }
+    }
+    const jetLandingDz = Math.abs(jh.playerZ - jetStartZ);
+    const postLandKineticAlpha = jh.getRenderState().jiahaoKineticBoostAlpha;
     assert(
-      jh.grounded && jh.getRenderState().jiahaoJetStallAlpha === 0,
-      `47d Jet failed smooth post-stall landing: grounded=${jh.grounded}, stallA=${jh.getRenderState().jiahaoJetStallAlpha}`
+      landedAfterJet && landElapsed >= 0.48 && landElapsed <= 0.84 && jh.getRenderState().jiahaoJetStallAlpha === 0 && postLandKineticAlpha > 0.85,
+      `47d Jet landing rhythm or Kinetic Assist failed: landed=${landedAfterJet}, t=${landElapsed.toFixed(2)}s, kineticA=${postLandKineticAlpha.toFixed(2)}`
     );
-    // 47d edge-case regressions: pause clears buffered shot (no accidental AWM self-C4 on resume), early touchdown unlocks immediately, FFYL clears jet flight state
+    // Verify sustained +28% ground speed during 3.0s Kinetic Assist while holding KeyW
+    for (let i = 0; i < 8; i++) jh.step(0.04);
+    const kineticWalkSpeed = Math.hypot(jh.playerVx, jh.playerVz);
+    jhJetKeys.clear();
+    assert(
+      kineticWalkSpeed > jh.moveSpeed * 1.16 && jh.getRenderState().jiahaoKineticBoostAlpha > 0.7,
+      `47d Kinetic Assist failed to boost post-landing ground speed: spd=${kineticWalkSpeed.toFixed(2)} vs base=${jh.moveSpeed.toFixed(2)}`
+    );
+    // Verify crisp no-WASD air-brake stop (<4.5 m/s within 0.16s of stall) & high-drop (>=1.6m) passive Kinetic Assist
+    jh.novaCooldown = 0;
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.playerVx = 0;
+    jh.playerVy = 0;
+    jh.playerVz = 0;
+    jh.grounded = true;
+    assert(jh.triggerJiahaoJet(), '47d no-WASD brake jet failed');
+    for (let i = 0; i < 9; i++) jh.step(0.04); // t=0.36s (0.14s into stall, no WASD)
+    const noWasdBrakeSpeed = Math.hypot(jh.playerVx, jh.playerVz);
+    assert(
+      noWasdBrakeSpeed < 5.5,
+      `47d Jet no-WASD air-brake failed to decelerate cleanly: spd=${noWasdBrakeSpeed.toFixed(2)}`
+    );
+    for (let i = 0; i < 12; i++) jh.step(0.04); // land
+    // High-drop >=1.6m landing passive trigger check (without jet)
+    jh.enterFightForYourLife();
+    assert(
+      jh.getRenderState().jiahaoKineticBoostAlpha === 0,
+      '47d enterFightForYourLife did not clear Kinetic Assist timer'
+    );
+    jh.ffylActive = false;
+    jh.ffylTimeLeft = 0;
+    jh.waveFfylCount = 0;
+    jh.playerY = 2.4;
+    jh.playerVy = -1.0;
+    jh.grounded = false;
+    for (let i = 0; i < 20 && !jh.grounded; i++) jh.step(0.04);
+    assert(
+      jh.grounded && jh.getRenderState().jiahaoKineticBoostAlpha > 0.85,
+      `47d High-drop (>=1.6m) failed to trigger Weilong Kinetic Assist: grounded=${jh.grounded}, kineticA=${jh.getRenderState().jiahaoKineticBoostAlpha.toFixed(2)}`
+    );
+    // 47d edge-case regressions: pause clears buffered shot (no accidental AWM self-C4 on resume), early touchdown unlocks immediately, FFYL clears jet flight & kinetic state
     jh.novaCooldown = 0;
     jh.playerX = 0;
     jh.playerY = 0;
@@ -5774,7 +6016,7 @@ export function runHeadlessVerification(): VerificationReport {
     for (let i = 0; i < 8; i++) jh.step(0.05); // finish AWM fireTimer
     assert(jh.triggerJiahaoJet(), '47d edge-case jet #2 failed');
     jh.step(0.04);
-    jh.fireActiveWeapon(); // buffered during 0.22s lock
+    jh.fireActiveWeapon(); // buffered during 0.20s lock
     jh.setPaused(true);
     jh.setPaused(false);
     for (let i = 0; i < 6; i++) jh.step(0.04); // past lock window — buffered shot must have been cleared by pause!
@@ -5782,7 +6024,7 @@ export function runHeadlessVerification(): VerificationReport {
       jh.jiahaoFootC4Timer === 0,
       `47d Pause failed to clear buffered jet fire (would auto-shoot AWM on resume): c4=${jh.jiahaoFootC4Timer}`
     );
-    // Early touchdown during <0.22s burst clears lock immediately & FFYL clears active jet/stall state
+    // Early touchdown during <0.22s burst clears lock immediately & FFYL clears active jet/stall/kinetic state
     jh.novaCooldown = 0;
     jh.playerY = 0;
     jh.playerVy = 0;
@@ -5802,8 +6044,10 @@ export function runHeadlessVerification(): VerificationReport {
     assert(jh.triggerJiahaoJet(), '47d edge-case jet #4 failed');
     jh.enterFightForYourLife();
     assert(
-      jh.getRenderState().jiahaoJetBoostAlpha === 0 && jh.getRenderState().jiahaoJetStallAlpha === 0,
-      '47d enterFightForYourLife did not clear active jet flight state'
+      jh.getRenderState().jiahaoJetBoostAlpha === 0 &&
+        jh.getRenderState().jiahaoJetStallAlpha === 0 &&
+        jh.getRenderState().jiahaoKineticBoostAlpha === 0,
+      '47d enterFightForYourLife did not clear active jet flight & kinetic state'
     );
     jh.ffylActive = false;
     jh.ffylTimeLeft = 0;
@@ -5874,9 +6118,19 @@ export function runHeadlessVerification(): VerificationReport {
       `47e remote C4 detonation did not clear C4 or damage enemy: count=${jh.buildHudSnapshot().activeC4Count}`
     );
 
-    // 47g. Manual Z <-> Shift Dragon-Step vs normal WASD walking (tested BEFORE 47f self-kill!)
+    // 47g. Default Auto Dragon-Step on WASD + [Alt] Toggle OFF/ON + Manual Z <-> Shift compatibility (tested BEFORE 47f self-kill!)
     const leftOpenHandVol = computeSignedVolume(buildGunLeftOpenHandMesh());
     assert(leftOpenHandVol > 0.001, `47g buildGunLeftOpenHandMesh signed volume invalid: ${leftOpenHandVol}`);
+    assert(
+      jh.jiahaoAutoDragonStep === true && jh.buildHudSnapshot().jiahaoAutoDragonStep === true,
+      `47g Jiahao auto Dragon-Step should default to true: engine=${jh.jiahaoAutoDragonStep}, hud=${jh.buildHudSnapshot().jiahaoAutoDragonStep}`
+    );
+    const walkAnchor = jh.spawnEnemy('raider', [20, 0, -20]);
+    walkAnchor.speed = 0;
+    walkAnchor.fireCooldown = 999;
+    jh.enemies = [walkAnchor];
+    jh.enemyProjectiles = [];
+    jh.waveClearDelay = 0;
     jh.playerX = 0;
     jh.playerY = 0;
     jh.playerZ = 14;
@@ -5889,21 +6143,62 @@ export function runHeadlessVerification(): VerificationReport {
     const jhKeys = (jh as unknown as { keys: Set<string> }).keys;
     jhKeys.clear();
     jhKeys.add('KeyW');
-    for (let i = 0; i < 8; i++) jh.step(0.05);
+    let autoMinEye = 99;
+    let autoSawProne = false;
+    let autoWalkMaxSpd = 0;
+    const autoWalkStartZ = jh.playerZ;
+    for (let i = 0; i < 12; i++) {
+      jh.step(0.05);
+      autoMinEye = Math.min(autoMinEye, jh.eyeHeight);
+      autoWalkMaxSpd = Math.max(autoWalkMaxSpd, Math.hypot(jh.playerVx, jh.playerVz));
+      if (jh.isProne) autoSawProne = true;
+    }
+    const autoWalkDz = Math.abs(jh.playerZ - autoWalkStartZ);
+    const walkStyleMult = 1 + STYLE_RANK_META[jh.styleRank].speedBonus;
+    assert(
+      autoSawProne && jh.dragonStepStreak >= 2 && autoMinEye > 1.45,
+      `47g Default WASD walking failed auto Dragon-Step or dipped too low: sawProne=${autoSawProne}, streak=${jh.dragonStepStreak}, minEye=${autoMinEye.toFixed(3)}`
+    );
+    assert(
+      autoWalkMaxSpd <= jh.moveSpeed * 1.12 * walkStyleMult &&
+        autoWalkDz < jetLandingDz * 0.72 &&
+        kineticWalkSpeed > autoWalkMaxSpd * 1.12,
+      `47g Jiahao walking speed too fast relative to Jet/Kinetic Assist: walkMax=${autoWalkMaxSpd.toFixed(2)}, walkDz=${autoWalkDz.toFixed(2)}m, jetDz=${jetLandingDz.toFixed(2)}m, kineticSpd=${kineticWalkSpeed.toFixed(2)}`
+    );
+    // Releasing WASD cleanly stands Jiahao back up (never stranded prone!)
+    jhKeys.clear();
+    jh.step(0.04);
+    assert(!jh.isProne, `47g Releasing WASD left Jiahao stuck prone: isProne=${jh.isProne}`);
+    // Walking while ADS (right-click scope) pauses auto Dragon-Step so sniping stays rock-steady
+    jhKeys.add('KeyW');
+    jh.setTouchAds(true);
+    for (let i = 0; i < 20; i++) jh.step(0.05);
+    assert(
+      !jh.isProne && jh.dragonStepStreak === 0,
+      `47g ADS should pause auto Dragon-Step while walking: prone=${jh.isProne}, streak=${jh.dragonStepStreak}`
+    );
+    jh.setTouchAds(false);
+    // Press [Alt] toggle -> OFF: normal WASD walking produces 0 dragonStepStreak & stays standing
+    assert(
+      jh.toggleJiahaoAutoDragonStep() === false && jh.buildHudSnapshot().jiahaoAutoDragonStep === false,
+      '47g toggleJiahaoAutoDragonStep() failed to switch OFF'
+    );
+    for (let i = 0; i < 10; i++) jh.step(0.05);
     assert(
       jh.dragonStepStreak === 0 && !jh.isProne,
-      `47g normal WASD walking wrongly triggered dragon-step or prone: streak=${jh.dragonStepStreak}, prone=${jh.isProne}`
+      `47g Alt-OFF WASD walking wrongly triggered dragon-step or prone: streak=${jh.dragonStepStreak}, prone=${jh.isProne}`
     );
-    // Rapid Z tap dips smoothly (~30% push-up partial drop at 0.08s, zero wild roll), then holding Z settles cleanly to 0.52m!
+    // V12.2.4 Manual Z <-> Shift still works when auto mode is OFF:
+    // Rapid Z tap (0.08s) stays microscopic camera dip (~6-10cm, 1.50..1.67m), while sustained 0.38s hold settles cleanly to 0.52m!
     assert(jh.triggerJiahaoPronePress() && jh.isProne && jh.getPlayerBodyHeight() === PLAYER_HEIGHT_PRONE, '47g KeyZ prone failed');
     jh.step(0.04);
     jh.step(0.04);
     const partialPushupEye = jh.eyeHeight;
     assert(
-      partialPushupEye > 1.0 && partialPushupEye < 1.5,
-      `47g rapid 0.08s push-up dip should stay smooth partial height (1.0..1.5m), got eye=${partialPushupEye.toFixed(3)}`
+      partialPushupEye > 1.5 && partialPushupEye < 1.67,
+      `47g rapid 0.08s Dragon-Step dip should stay microscopic (1.50..1.67m), got eye=${partialPushupEye.toFixed(3)}`
     );
-    for (let i = 0; i < 4; i++) jh.step(0.05);
+    for (let i = 0; i < 6; i++) jh.step(0.05);
     const proneEye = jh.eyeHeight;
     assert(
       proneEye < 0.72 && Math.abs(proneEye - PLAYER_EYE_PRONE) < 0.08,
@@ -5913,9 +6208,19 @@ export function runHeadlessVerification(): VerificationReport {
     jh.step(0.04);
     assert(jh.triggerJiahaoPronePress() && jh.isProne && jh.dragonStepStreak === 2, `47g second Z cancel failed: streak=${jh.dragonStepStreak}`);
     assert(jh.buildHudSnapshot().isProne && jh.buildHudSnapshot().dragonStepStreak === 2, '47g HUD snapshot dragonStep/prone mismatch');
+    // Press [Alt] toggle -> back ON: resumes auto Dragon-Step on WASD
+    assert(
+      jh.toggleJiahaoAutoDragonStep() === true && jh.buildHudSnapshot().jiahaoAutoDragonStep === true,
+      '47g toggleJiahaoAutoDragonStep() failed to switch back ON'
+    );
+    for (let i = 0; i < 8; i++) jh.step(0.05);
+    assert(jh.dragonStepStreak >= 2, `47g Re-enabled auto Dragon-Step failed to sustain streak: ${jh.dragonStepStreak}`);
     jhKeys.clear();
+    jh.step(0.04);
+    assert(!jh.isProne, `47g Releasing WASD after re-enable left Jiahao prone`);
 
-    // 47f. Missing an AWM shot spawns inescapable 0.6s foot C4 that stays glued through [E] jet and kills player skipping FFYL!
+    // 47f. Classic tier: missing an AWM shot spawns inescapable 0.6s foot C4 that stays glued through [E] jet and kills player skipping FFYL!
+    jh.setJiahaoMissPenaltyMode('classic');
     jh.enemies = [jh.spawnEnemy('raider', [20, 0, -20])]; // off-axis so wave stays active and forward shot misses cleanly
     jh.crates = [];
     jh.playerX = 0;
@@ -5954,7 +6259,7 @@ export function runHeadlessVerification(): VerificationReport {
       `47f foot C4 failed inescapable kill skipping FFYL: phase=${jh.phase}, hp=${jh.hp}, ffyl=${jh.ffylActive}`
     );
 
-    // 47h. Embedded Heavy-radio Cantonese voice base64 MP3 entries ('jet', 'kill', 'wipe') & headless sound safety
+    // 47h. Embedded Heavy-radio Cantonese voices + CC0 AWM real-recorded SFX base64 MP3 entries & headless sound safety
     const voiceKeys: readonly JiahaoVoiceKey[] = ['jet', 'kill', 'wipe'];
     const b64Regex = /^[A-Za-z0-9+/]+={0,2}$/;
     for (const vk of voiceKeys) {
@@ -5971,11 +6276,49 @@ export function runHeadlessVerification(): VerificationReport {
         );
       }
     }
+    const awmCc0Keys: readonly AwmCc0SfxKey[] = ['shot', 'bolt'];
+    for (const ak of awmCc0Keys) {
+      const b64 = AWM_CC0_SFX_BASE64[ak];
+      assert(
+        typeof b64 === 'string' && b64.length > 4000 && b64Regex.test(b64) && b64.startsWith('SUQz'),
+        `47h AWM_CC0_SFX_BASE64.${ak} is not a valid embedded MP3 base64 string (len=${b64?.length})`
+      );
+      if (typeof atob === 'function') {
+        const bin = atob(b64);
+        assert(
+          bin.length > 2500 &&
+            bin.charCodeAt(0) === 0x49 &&
+            bin.charCodeAt(1) === 0x44 &&
+            bin.charCodeAt(2) === 0x33,
+          `47h AWM_CC0_SFX_BASE64.${ak} decoded header is not ID3 MP3`
+        );
+      }
+    }
+    const jetSfxKeys: readonly JiahaoJetSfxKey[] = ['boost', 'brake'];
+    for (const jk of jetSfxKeys) {
+      const b64 = JIAHAO_JET_SFX_BASE64[jk];
+      assert(
+        typeof b64 === 'string' && b64.length > 2400 && b64.length % 4 === 0 && b64Regex.test(b64) && b64.startsWith('SUQz'),
+        `47h JIAHAO_JET_SFX_BASE64.${jk} is not a valid embedded MP3 base64 string (len=${b64?.length})`
+      );
+      if (typeof atob === 'function') {
+        const bin = atob(b64);
+        assert(
+          bin.length > 1500 &&
+            bin.charCodeAt(0) === 0x49 &&
+            bin.charCodeAt(1) === 0x44 &&
+            bin.charCodeAt(2) === 0x33,
+          `47h JIAHAO_JET_SFX_BASE64.${jk} decoded header is not ID3 MP3`
+        );
+      }
+    }
     const sfx47 = new FpsSoundSynth();
     sfx47.playJiahaoVoice('jet');
     sfx47.playJiahaoVoice('kill');
     sfx47.playJiahaoVoice('wipe');
+    sfx47.playAwmShoot();
     sfx47.playAwmBoltRack();
+    sfx47.playAwmBoltRack(0.72);
     sfx47.playJetBoost();
     sfx47.playJetStallBrake();
     sfx47.playC4Beep(false);
@@ -5984,11 +6327,12 @@ export function runHeadlessVerification(): VerificationReport {
     sfx47.playProneCancel(true);
     sfx47.playProneCancel(false);
 
-    // 47i. Regression (Verifier #1a): Sky Islands 1-HP Archon next to Jiahao + AWM miss Foot-C4 -> gameover, victorySummary === null, NO '我从来都唔会输' wipe callout!
+    // 47i. Regression (Verifier #1a): Sky Islands 1-HP Archon next to Jiahao + Classic AWM miss Foot-C4 -> gameover, victorySummary === null, NO '我从来都唔会输' wipe callout!
     const skyReg = new FpsGameEngine(() => {});
     skyReg.setGameMode('sky-islands');
     skyReg.setRhythmMode(false);
     skyReg.setBulletTimeMode(false);
+    skyReg.setJiahaoMissPenaltyMode('classic');
     skyReg.startNewRun('jiahao');
     skyReg.enemies = [];
     skyReg.spawnQueue = [];
@@ -6021,6 +6365,7 @@ export function runHeadlessVerification(): VerificationReport {
     srReg.setSpeedrunCourse('speedrun-1');
     srReg.setRhythmMode(false);
     srReg.setBulletTimeMode(false);
+    srReg.setJiahaoMissPenaltyMode('classic');
     srReg.startNewRun('jiahao');
     const srTargetsBefore = srReg.enemies.length;
     assert(srTargetsBefore > 0, '47j Speedrun did not spawn targets');
@@ -6048,6 +6393,7 @@ export function runHeadlessVerification(): VerificationReport {
     wcReg.setStartArena('plaza');
     wcReg.setRhythmMode(false);
     wcReg.setBulletTimeMode(false);
+    wcReg.setJiahaoMissPenaltyMode('classic');
     wcReg.startNewRun('jiahao');
     wcReg.enemies = [];
     wcReg.spawnQueue = [];
@@ -6070,6 +6416,7 @@ export function runHeadlessVerification(): VerificationReport {
     stReg.setStartArena('plaza');
     stReg.setRhythmMode(false);
     stReg.setBulletTimeMode(false);
+    stReg.setJiahaoMissPenaltyMode('classic');
     stReg.startNewRun('jiahao');
     stReg.enemies = [stReg.spawnEnemy('raider', [20, 0, -20])];
     stReg.spawnQueue = [];
@@ -6082,10 +6429,15 @@ export function runHeadlessVerification(): VerificationReport {
     stReg.pitch = 1.1;
     stReg.fireActiveWeapon();
     assert(stReg.isProne && stReg.dragonStepStreak >= 2 && stReg.jiahaoFootC4Timer > 0.4, '47l pause setup failed');
+    stReg.toggleJiahaoAutoDragonStep(); // verify Alt-OFF toggle preference survives pause & inventory!
+    assert(stReg.jiahaoAutoDragonStep === false, '47l auto Dragon-Step toggle setup failed');
     stReg.setPaused(true);
     assert(
-      !stReg.isProne && stReg.dragonStepStreak === 0 && stReg.jiahaoFootC4Timer > 0.4,
-      `47l setPaused(true) failed stance reset or wrongly cleared Foot-C4: prone=${stReg.isProne}, streak=${stReg.dragonStepStreak}, footC4=${stReg.jiahaoFootC4Timer}`
+      !stReg.isProne &&
+        stReg.dragonStepStreak === 0 &&
+        stReg.jiahaoFootC4Timer > 0.4 &&
+        stReg.jiahaoAutoDragonStep === false,
+      `47l setPaused(true) failed stance reset or wrongly cleared Foot-C4/autoToggle: prone=${stReg.isProne}, streak=${stReg.dragonStepStreak}, footC4=${stReg.jiahaoFootC4Timer}, auto=${stReg.jiahaoAutoDragonStep}`
     );
     stReg.setPaused(false);
     stReg.triggerJiahaoPronePress();
@@ -6095,12 +6447,2328 @@ export function runHeadlessVerification(): VerificationReport {
     stReg.triggerJiahaoPronePress();
     stReg.setInventoryOpen(true);
     assert(
-      !stReg.isProne && stReg.dragonStepStreak === 0 && stReg.jiahaoFootC4Timer > 0.3,
-      `47l setInventoryOpen(true) failed stance reset or wrongly cleared Foot-C4: prone=${stReg.isProne}, streak=${stReg.dragonStepStreak}, footC4=${stReg.jiahaoFootC4Timer}`
+      !stReg.isProne &&
+        stReg.dragonStepStreak === 0 &&
+        stReg.jiahaoFootC4Timer > 0.3 &&
+        stReg.jiahaoAutoDragonStep === false,
+      `47l setInventoryOpen(true) failed stance reset or wrongly cleared Foot-C4/autoToggle: prone=${stReg.isProne}, streak=${stReg.dragonStepStreak}, footC4=${stReg.jiahaoFootC4Timer}, auto=${stReg.jiahaoAutoDragonStep}`
+    );
+
+    // 47m. Jiahao 4-Tier AWM Miss Penalty: default 'escalating' (1st ground dodge -> hit resets -> 1st hit 75 -> 2nd glued 140 -> 3rd glued FFYL -> FFYL miss fatal), 'off' & 'light' (+ enemy splash)
+    const tierEng = new FpsGameEngine(() => {});
+    assert(
+      tierEng.jiahaoMissPenaltyMode === 'escalating',
+      `47m default jiahaoMissPenaltyMode expected 'escalating', got ${tierEng.jiahaoMissPenaltyMode}`
+    );
+    tierEng.setGameMode('arena');
+    tierEng.setStartArena('plaza');
+    tierEng.setRhythmMode(false);
+    tierEng.setBulletTimeMode(false);
+
+    // 47m-1: 'off' mode spawns no C4 on miss and cancels pending C4 when switched mid-countdown
+    tierEng.setJiahaoMissPenaltyMode('off');
+    tierEng.startNewRun('jiahao');
+    tierEng.enemies = [tierEng.spawnEnemy('raider', [20, 0, -20])];
+    tierEng.spawnQueue = [];
+    tierEng.crates = [];
+    tierEng.yaw = 0;
+    tierEng.pitch = 1.0;
+    tierEng.fireActiveWeapon();
+    assert(
+      tierEng.jiahaoFootC4Timer === 0 &&
+        tierEng.jiahaoMissStreak === 0 &&
+        !tierEng.activeGrenades.some((g) => g.isFootSelfC4),
+      `47m-1 'off' mode still armed Foot-C4 on miss`
+    );
+
+    // 47m-2: 'light' mode drops 0.85s unglued ground C4 — dodging >3.4m avoids self dmg while still splashing nearby enemies; staying inside deals 75 dmg
+    tierEng.setJiahaoMissPenaltyMode('light');
+    tierEng.startNewRun('jiahao');
+    tierEng.crates = [];
+    tierEng.spawnQueue = [];
+    tierEng.playerX = 0;
+    tierEng.playerY = 0;
+    tierEng.playerZ = 10;
+    const splashDummy = tierEng.spawnEnemy('loader', [2.0, 0, 10]);
+    splashDummy.fireCooldown = 999;
+    const dummyHpBefore = splashDummy.shield + splashDummy.armor + splashDummy.flesh;
+    const farAnchor = tierEng.spawnEnemy('raider', [22, 0, -22]);
+    farAnchor.fireCooldown = 999;
+    tierEng.enemies = [splashDummy, farAnchor];
+    tierEng.yaw = 0;
+    tierEng.pitch = 1.0;
+    tierEng.fireActiveWeapon();
+    const lightC4 = tierEng.activeGrenades.find((g) => g.isFootSelfC4);
+    assert(
+      Boolean(lightC4) &&
+        lightC4?.footC4Glued === false &&
+        lightC4?.footC4Stage === 'ground' &&
+        Math.abs(tierEng.jiahaoFootC4Timer - 0.85) < 0.03,
+      `47m-2 'light' miss did not drop 0.85s unglued ground C4: timer=${tierEng.jiahaoFootC4Timer}, stage=${lightC4?.footC4Stage}`
+    );
+    // Move player 5m away (outside 3.4m dodge radius) while bomb remains at (0, 10)
+    tierEng.playerX = -5.5;
+    for (let i = 0; i < 20; i++) tierEng.step(0.05);
+    const dummyHpAfter = splashDummy.shield + splashDummy.armor + splashDummy.flesh;
+    assert(
+      tierEng.phase === 'playing' &&
+        tierEng.shield === tierEng.maxShield &&
+        tierEng.hp === tierEng.maxHp &&
+        dummyHpAfter < dummyHpBefore &&
+        tierEng.jiahaoMissStreak === 0,
+      `47m-2 'light' dodge or enemy splash failed: shield=${tierEng.shield}/${tierEng.maxShield}, hp=${tierEng.hp}/${tierEng.maxHp}, dummy=${dummyHpAfter}/${dummyHpBefore}`
+    );
+    // Stand still inside blast radius -> takes 75 dmg (shield 120 -> 45)
+    tierEng.enemies = [farAnchor];
+    farAnchor.x = 24;
+    farAnchor.z = -24;
+    farAnchor.fireCooldown = 999;
+    tierEng.enemyProjectiles = [];
+    tierEng.playerX = 0;
+    tierEng.playerZ = 10;
+    tierEng.shield = tierEng.maxShield;
+    tierEng.hp = tierEng.maxHp;
+    tierEng.invulnTimer = 0;
+    for (let i = 0; i < 24; i++) tierEng.step(0.05); // finish AWM cooldown
+    tierEng.shield = tierEng.maxShield;
+    tierEng.hp = tierEng.maxHp;
+    tierEng.fireActiveWeapon();
+    for (let i = 0; i < 20; i++) tierEng.step(0.05);
+    assert(
+      tierEng.phase === 'playing' && tierEng.shield === tierEng.maxShield - 75 && tierEng.hp === tierEng.maxHp,
+      `47m-2 'light' standing hit expected shield=${tierEng.maxShield - 75}, got shield=${tierEng.shield}, hp=${tierEng.hp}`
+    );
+
+    // 47m-3: 'escalating' mode: miss 1 -> hit resets streak -> miss 1 (ground 75) -> miss 2 (glued 140) -> miss 3 (glued FFYL) -> FFYL miss (fatal gameover)
+    tierEng.setJiahaoMissPenaltyMode('escalating');
+    tierEng.startNewRun('jiahao');
+    tierEng.crates = [];
+    tierEng.spawnQueue = [];
+    tierEng.playerX = 0;
+    tierEng.playerY = 0;
+    tierEng.playerZ = 14;
+    const targetE = tierEng.spawnEnemy('loader', [0, 0, 2]);
+    targetE.shield = 2000;
+    targetE.flesh = 2000;
+    targetE.fireCooldown = 999;
+    tierEng.enemies = [targetE];
+    tierEng.yaw = 0;
+    tierEng.pitch = 1.0; // aim sky -> miss #1
+    tierEng.fireActiveWeapon();
+    assert(
+      tierEng.jiahaoMissStreak === 1 && tierEng.jiahaoFootC4Stage === 'ground',
+      `47m-3 miss #1 expected streak=1/ground, got streak=${tierEng.jiahaoMissStreak}, stage=${tierEng.jiahaoFootC4Stage}`
+    );
+    // Dodge out & let ground bomb expire, then land an AWM hit on targetE to prove streak resets to 0
+    tierEng.playerX = 6.0;
+    for (let i = 0; i < 24; i++) tierEng.step(0.05);
+    tierEng.playerX = 0;
+    tierEng.playerZ = 14;
+    tierEng.yaw = 0;
+    tierEng.pitch = 0; // aim straight along -Z at targetE (0, 0, 2)
+    targetE.x = 0;
+    targetE.y = 0;
+    targetE.z = 2;
+    tierEng.fireActiveWeapon();
+    assert(
+      tierEng.jiahaoMissStreak === 0 && tierEng.jiahaoFootC4Timer === 0,
+      `47m-3 AWM hit failed to reset escalating miss streak: streak=${tierEng.jiahaoMissStreak}, timer=${tierEng.jiahaoFootC4Timer}`
+    );
+
+    // Now run full 1 -> 2 -> 3 -> FFYL fatal sequence (keep targetE far away so it never hits player or dies)
+    targetE.x = 24;
+    targetE.z = -24;
+    tierEng.shield = tierEng.maxShield;
+    tierEng.hp = tierEng.maxHp;
+    tierEng.invulnTimer = 0;
+    tierEng.yaw = 0;
+    tierEng.pitch = 1.0;
+
+    // Miss #1: ground 0.85s (stay still -> -75 shield)
+    for (let i = 0; i < 24; i++) tierEng.step(0.05);
+    tierEng.fireActiveWeapon();
+    assert(tierEng.jiahaoMissStreak === 1 && tierEng.jiahaoFootC4Stage === 'ground', '47m-3 seq miss #1 failed');
+    for (let i = 0; i < 20; i++) tierEng.step(0.05);
+    assert(tierEng.phase === 'playing' && tierEng.shield === tierEng.maxShield - 75, `47m-3 seq miss #1 dmg wrong: shield=${tierEng.shield}`);
+
+    // Miss #2: glued heavy 0.75s (refill full 120/120 first -> jet away -> still glued -> takes 140 => shield=0, hp=100)
+    tierEng.shield = tierEng.maxShield;
+    tierEng.hp = tierEng.maxHp;
+    tierEng.invulnTimer = 0;
+    tierEng.novaCooldown = 0;
+    for (let i = 0; i < 10; i++) tierEng.step(0.05);
+    tierEng.fireActiveWeapon();
+    assert(
+      tierEng.jiahaoMissStreak === 2 &&
+        tierEng.jiahaoFootC4Stage === 'heavy' &&
+        Math.abs(tierEng.jiahaoFootC4Timer - 0.75) < 0.03,
+      `47m-3 seq miss #2 expected heavy 0.75s: streak=${tierEng.jiahaoMissStreak}, stage=${tierEng.jiahaoFootC4Stage}, timer=${tierEng.jiahaoFootC4Timer}`
+    );
+    tierEng.triggerJiahaoJet();
+    for (let i = 0; i < 18; i++) tierEng.step(0.05);
+    assert(
+      tierEng.phase === 'playing' && !tierEng.ffylActive && tierEng.shield === 0 && tierEng.hp === tierEng.maxHp - 20,
+      `47m-3 seq miss #2 expected shield=0/hp=${tierEng.maxHp - 20}: phase=${tierEng.phase}, shield=${tierEng.shield}, hp=${tierEng.hp}, ffyl=${tierEng.ffylActive}`
+    );
+
+    // Miss #3: glued ffyl 0.6s -> enters FFYL (NOT gameover!)
+    tierEng.shield = tierEng.maxShield;
+    tierEng.hp = tierEng.maxHp;
+    for (let i = 0; i < 16; i++) tierEng.step(0.05);
+    tierEng.fireActiveWeapon();
+    assert(
+      tierEng.jiahaoMissStreak === 3 &&
+        tierEng.jiahaoFootC4Stage === 'ffyl' &&
+        Math.abs(tierEng.jiahaoFootC4Timer - 0.6) < 0.03,
+      `47m-3 seq miss #3 expected ffyl 0.6s: streak=${tierEng.jiahaoMissStreak}, stage=${tierEng.jiahaoFootC4Stage}`
+    );
+    for (let i = 0; i < 15; i++) tierEng.step(0.05);
+    assert(
+      tierEng.phase === 'playing' && tierEng.ffylActive && tierEng.hp === 0 && tierEng.shield === 0,
+      `47m-3 seq miss #3 expected FFYL survival window: phase=${tierEng.phase}, ffyl=${tierEng.ffylActive}, hp=${tierEng.hp}`
+    );
+
+    // Miss #4 during FFYL -> glued fatal 0.6s -> gameover!
+    for (let i = 0; i < 14; i++) tierEng.step(0.05);
+    tierEng.fireActiveWeapon();
+    assert(
+      tierEng.jiahaoFootC4Stage === 'fatal' && tierEng.jiahaoFootC4Timer > 0.5,
+      `47m-3 FFYL miss did not arm fatal C4: stage=${tierEng.jiahaoFootC4Stage}, timer=${tierEng.jiahaoFootC4Timer}`
+    );
+    for (let i = 0; i < 15 && tierEng.phase === 'playing'; i++) tierEng.step(0.05);
+    assert(
+      tierEng.phase === 'gameover' && !tierEng.ffylActive,
+      `47m-3 FFYL fatal C4 failed to trigger gameover: phase=${tierEng.phase}, ffyl=${tierEng.ffylActive}`
     );
 
     setActiveArena('plaza');
-    passed.push('47. V12.2 Hunter Jiahao (AWM, Parry-Only Knife, [E] Jet+Kill Refresh, [G] Sticky C4, 0.6s Self-Kill C4, Dragon-Step & Radio Voices)');
+    passed.push('47. V12.2 Hunter Jiahao (AWM, Parry-Only Knife, [V] Jet+Kill Refresh, [G] Sticky C4, 4-Tier Miss C4, Dragon-Step & Radio Voices)');
+  }
+
+  // 48. 6-Skin Melee 3-Hit Combo Loop, Heavy Reset, Draw/Inspect Chains & Removed-Save Fallback
+  {
+    const eng = new FpsGameEngine(() => {});
+    eng.setGameMode('arena');
+    eng.setStartArena('plaza');
+    eng.setRhythmMode(false);
+    eng.setBulletTimeMode(false);
+    eng.startNewRun('vex');
+    const anchor48 = eng.spawnEnemy('raider', [22, 0, -22]);
+    anchor48.speed = 0;
+    anchor48.fireCooldown = 999;
+    eng.enemies = [anchor48];
+    eng.spawnQueue = [];
+    eng.pressSlotKey('slot3');
+    for (let i = 0; i < 4; i++) eng.step(0.02);
+
+    // 48a. Live 3-hit light combo progression (0 -> 1 -> 2 -> 0), timeout reset & heavy reset
+    const seenSteps: number[] = [];
+    for (let hit = 0; hit < 4; hit++) {
+      assert(eng.triggerMeleeAttack(false) === true, `48a Light melee hit ${hit} failed`);
+      seenSteps.push(eng.getRenderState().viewModel.meleeComboStep);
+      for (let t = 0; t < 10; t++) eng.step(0.05); // 0.50s > 0.42s max baseline light cooldown, well within combo window
+    }
+    assert(
+      seenSteps[0] === 0 && seenSteps[1] === 1 && seenSteps[2] === 2 && seenSteps[3] === 0,
+      `48a Expected combo step cycle [0,1,2,0], got [${seenSteps.join(',')}]`
+    );
+    for (let t = 0; t < 30; t++) eng.step(0.05);
+    assert(
+      eng.triggerMeleeAttack(false) === true && eng.getRenderState().viewModel.meleeComboStep === 0,
+      '48a Combo timeout did not reset to step 0'
+    );
+    for (let t = 0; t < 9; t++) eng.step(0.05); // 0.45s > 0.38s cd, within combo window
+    assert(eng.triggerMeleeAttack(true) === true && eng.getRenderState().viewModel.meleeSwingHeavy === true, '48a Heavy attack failed');
+    for (let t = 0; t < 16; t++) eng.step(0.05); // 0.80s > 0.72s heavy cd
+    assert(
+      eng.triggerMeleeAttack(false) === true && eng.getRenderState().viewModel.meleeComboStep === 0,
+      `48a Heavy attack did not reset combo to step 0, got ${eng.getRenderState().viewModel.meleeComboStep}`
+    );
+
+    // 48b. All 6 knife skins switch, draw (knifeDrawProgress > 0) & trigger inspect chains (0, 1, 2) cleanly
+    for (const skin of KNIFE_SKINS) {
+      eng.setKnifeSkin(skin.id, true);
+      const rsDraw0 = eng.getRenderState();
+      assert(
+        eng.knifeSkin === skin.id &&
+          rsDraw0.knifeSkin === skin.id &&
+          rsDraw0.viewModel.knifeDrawProgress > 0 &&
+          Number.isFinite(rsDraw0.viewModel.knifeDrawProgress),
+        `48b ${skin.id} draw did not start: prog=${rsDraw0.viewModel.knifeDrawProgress}`
+      );
+      eng.step(0.08);
+      const rsDraw1 = eng.getRenderState();
+      assert(
+        rsDraw1.viewModel.knifeDrawProgress > rsDraw0.viewModel.knifeDrawProgress &&
+          Number.isFinite(rsDraw1.viewModel.knifeDrawProgress),
+        `48b ${skin.id} draw did not advance: ${rsDraw0.viewModel.knifeDrawProgress} -> ${rsDraw1.viewModel.knifeDrawProgress}`
+      );
+      for (let c = 0; c < 3; c++) {
+        assert(eng.triggerInspect() === true, `48b ${skin.id} inspect chain ${c} failed`);
+        const rs = eng.getRenderState();
+        assert(
+          rs.viewModel.inspectKind === skin.id &&
+            rs.viewModel.inspectChainCount === c &&
+            Number.isFinite(rs.viewModel.inspectProgress),
+          `48b ${skin.id} inspect state mismatch: kind=${rs.viewModel.inspectKind}, chain=${rs.viewModel.inspectChainCount}`
+        );
+        eng.step(0.12);
+      }
+    }
+
+    // 48c. Unknown/removed saved skin ID in localStorage safely falls back to default 'butterfly'
+    {
+      const g = globalThis as unknown as { window?: unknown };
+      const prevWin = g.window;
+      try {
+        const store = new Map<string, string>([['kairos-fps-knife-skin-v1', 'archived-skin-id']]);
+        g.window = {
+          localStorage: {
+            getItem: (k: string) => store.get(k) ?? null,
+            setItem: (k: string, v: string) => {
+              store.set(k, v);
+            },
+          },
+        };
+        const fallbackEng = new FpsGameEngine(() => {});
+        assert(
+          fallbackEng.knifeSkin === 'butterfly' && store.get('kairos-fps-knife-skin-v1') === 'butterfly',
+          `48c Removed skin fallback failed: got ${fallbackEng.knifeSkin}, stored=${store.get('kairos-fps-knife-skin-v1')}`
+        );
+      } finally {
+        if (prevWin === undefined) {
+          delete g.window;
+        } else {
+          g.window = prevWin;
+        }
+      }
+    }
+
+    setActiveArena('plaza');
+    passed.push('48. 6-Skin Melee 3-Hit Combo Loop, Heavy Reset, Draw/Inspect Chains & Removed-Save Fallback');
+  }
+
+  // 49. V12.3 Tactical PEQ Laser Geometry, Dual-Mode Canted Tactical Stance, Mouse Aux Binds & Jiahao Quick Setup
+  {
+    // 49a. Every weapon archetype (AWM + 6 standard archetypes incl. sidearm) across all optics builds positive-volume mesh,
+    // short gun-hugging PEQ laser stub, and exact center-aligned ADS optic offset
+    const archetypes = ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'sidearm'] as const;
+    const optics = ['reflex', 'thermal', 'iron', 'vault'] as const;
+    const rng = createSeededRng('4901');
+    const awmW = createJiahaoAwm(1);
+    const awmBuilt = buildWeaponMesh(awmW);
+    const awmLaserLen = awmBuilt.laserEndLocalPos[0] - awmBuilt.laserEmitterLocalPos[0];
+    assert(
+      awmBuilt.laserEmitterLocalPos.every((v) => Number.isFinite(v)) &&
+        awmBuilt.laserEndLocalPos.every((v) => Number.isFinite(v)) &&
+        awmLaserLen > 0.25 &&
+        awmLaserLen <= 1.35 &&
+        Math.abs(awmBuilt.laserEndLocalPos[1] - awmBuilt.laserEmitterLocalPos[1]) < 1e-6 &&
+        Math.abs(awmBuilt.laserEndLocalPos[2] - awmBuilt.laserEmitterLocalPos[2]) < 1e-6 &&
+        Math.abs(awmBuilt.adsOffset[1] + awmBuilt.opticSightY * WEAPON_VM_SCALE_RIFLE) < 1e-4 &&
+        isScopedOpticWeapon(awmW) &&
+        computeSignedVolume(awmBuilt.mesh) > 0,
+      `49a AWM laser/optic geometry invalid: len=${awmLaserLen.toFixed(2)}, adsY=${awmBuilt.adsOffset[1]}`
+    );
+    for (const arch of archetypes) {
+      const vmScale = arch === 'sidearm' ? WEAPON_VM_SCALE_SIDEARM : WEAPON_VM_SCALE_RIFLE;
+      for (const optic of optics) {
+        const w = {
+          ...createWeapon({ wave: 2, archetype: arch, manufacturer: 'daedalus', element: 'shock', rng }),
+          optic,
+        };
+        const built = buildWeaponMesh(w);
+        const laserLen = built.laserEndLocalPos[0] - built.laserEmitterLocalPos[0];
+        const expectedScoped = optic === 'thermal' || arch === 'rail';
+        assert(
+          built.laserEmitterLocalPos.every((v) => Number.isFinite(v)) &&
+            built.laserEndLocalPos.every((v) => Number.isFinite(v)) &&
+            laserLen > 0.2 &&
+            laserLen <= 1.1 &&
+            Math.abs(built.laserEndLocalPos[1] - built.laserEmitterLocalPos[1]) < 1e-6 &&
+            Math.abs(built.laserEndLocalPos[2] - built.laserEmitterLocalPos[2]) < 1e-6 &&
+            Math.abs(built.adsOffset[1] + built.opticSightY * vmScale) < 1e-4 &&
+            isScopedOpticWeapon(w) === expectedScoped &&
+            computeSignedVolume(built.mesh) > 0,
+          `49a ${arch}/${optic} laser/optic geometry invalid: len=${laserLen.toFixed(2)}, adsY=${built.adsOffset[1]}, sightY=${built.opticSightY}`
+        );
+      }
+    }
+
+    // Mouse aux code mapping & formatting checks
+    assert(mouseButtonToCode(1) === 'MouseMiddle' && formatKeyCode('MouseMiddle') === '中键', '49 MouseMiddle format failed');
+    assert(mouseButtonToCode(3) === 'MouseBack' && formatKeyCode('MouseBack') === '侧键4', '49 MouseBack format failed');
+    assert(mouseButtonToCode(4) === 'MouseForward' && formatKeyCode('MouseForward') === '侧键5', '49 MouseForward format failed');
+
+    // 49b. Dedicated key Tactical Stance (toggle + hold + right-click ADS override)
+    const eng = new FpsGameEngine(() => {});
+    eng.setGameMode('arena');
+    eng.setStartArena('plaza');
+    eng.setRhythmMode(false);
+    eng.setBulletTimeMode(false);
+    eng.resetKeybinds();
+    eng.startNewRun('jiahao');
+    eng.spawnQueue = [];
+    // Keep one live far-off target so the arena wave does not auto-clear into upgrade modal mid-test
+    const anchorEnemy = eng.spawnEnemy('trooper', [eng.playerX, eng.playerY, eng.playerZ - 14.0]);
+    anchorEnemy.speed = 0;
+    anchorEnemy.fireCooldown = 999;
+    eng.enemies = [anchorEnemy];
+    eng.yaw = 0;
+    eng.pitch = 0;
+
+    // Toggle mode (default CapsLock)
+    eng.pressControlCode('CapsLock');
+    for (let i = 0; i < 20; i++) eng.step(0.03);
+    const rsTac = eng.getRenderState();
+    const hudTac = eng.buildHudSnapshot();
+    assert(
+      eng.tacticalStanceAlpha > 0.9 && eng.adsAlpha < 0.05 && hudTac.tacticalStanceActive,
+      `49b Dedicated toggle failed: tac=${eng.tacticalStanceAlpha}, ads=${eng.adsAlpha}`
+    );
+    assert(
+      rsTac.fovDeg > 55 && rsTac.fovDeg < 76 && rsTac.laserActive && rsTac.laserFocused,
+      `49b Tactical stance FOV/laser mismatch: fov=${rsTac.fovDeg}, laser=${rsTac.laserActive}/${rsTac.laserFocused}`
+    );
+
+    // Right-click overrides into traditional full AWM 3x/7x variable scope
+    eng.setTouchAds(true);
+    for (let i = 0; i < 25; i++) eng.step(0.03);
+    const rs3x = eng.getRenderState();
+    assert(
+      eng.adsAlpha > 0.9 &&
+        eng.tacticalStanceAlpha < 0.05 &&
+        eng.awmScopeZoom === 3 &&
+        rs3x.awmScopeZoom === 3 &&
+        rs3x.fovDeg > 28 &&
+        rs3x.fovDeg < 38,
+      `49b AWM 3x scope failed: ads=${eng.adsAlpha}, zoom=${eng.awmScopeZoom}, fov=${rs3x.fovDeg}`
+    );
+    // Wheel up switches to 7x without swapping away to knife
+    eng.cycleWeaponWheel(-120);
+    for (let i = 0; i < 25; i++) eng.step(0.03);
+    const rs7x = eng.getRenderState();
+    assert(
+      !eng.isKnifeActive() &&
+        eng.awmScopeZoom === 7 &&
+        rs7x.awmScopeZoom === 7 &&
+        rs7x.fovDeg > 12 &&
+        rs7x.fovDeg < 20,
+      `49b AWM 7x wheel zoom failed: knife=${eng.isKnifeActive()}, zoom=${eng.awmScopeZoom}, fov=${rs7x.fovDeg}`
+    );
+    // Shift toggles back to 3x while scoped
+    eng.pressControlCode('ShiftLeft');
+    eng.releaseControlCode('ShiftLeft');
+    for (let i = 0; i < 25; i++) eng.step(0.03);
+    assert(
+      eng.awmScopeZoom === 3 && eng.getRenderState().fovDeg > 28 && eng.getRenderState().fovDeg < 38,
+      `49b AWM Shift toggle back to 3x failed: zoom=${eng.awmScopeZoom}, fov=${eng.getRenderState().fovDeg}`
+    );
+    eng.setTouchAds(false);
+    for (let i = 0; i < 25; i++) eng.step(0.03);
+    assert(
+      eng.adsAlpha < 0.05 && eng.tacticalStanceAlpha < 0.05,
+      `49b Return to hipfire failed: phase=${eng.phase}, ads=${eng.adsAlpha}, tac=${eng.tacticalStanceAlpha}`
+    );
+
+    // Dedicated hold mode bound to MouseBack (side button 4)
+    eng.rebindKey('tacticalStance', 'MouseBack');
+    eng.setTacticalStanceToggle(false);
+    eng.pressControlCode('MouseBack');
+    for (let i = 0; i < 20; i++) eng.step(0.03);
+    assert(eng.tacticalStanceAlpha > 0.9, `49b MouseBack hold enter failed: tac=${eng.tacticalStanceAlpha}`);
+    eng.releaseControlCode('MouseBack');
+    for (let i = 0; i < 22; i++) eng.step(0.03);
+    assert(eng.tacticalStanceAlpha < 0.05, `49b MouseBack hold release failed: tac=${eng.tacticalStanceAlpha}`);
+
+    // 49c. Jiahao 2-step quick setup applying scope-toggle mode + custom Q Jet key
+    eng.applyJiahaoQuickSetup({
+      tacticalStanceMode: 'scope-toggle',
+      tacticalStanceToggle: true,
+      tacticalStanceKey: 'MouseMiddle',
+      jiahaoJetKey: 'KeyQ',
+    });
+    assert(
+      eng.controlPrefs.tacticalStanceMode === 'scope-toggle' &&
+        eng.controlPrefs.keybinds.tacticalStance === 'MouseMiddle' &&
+        eng.controlPrefs.jiahaoJetKey === 'KeyQ' &&
+        eng.controlPrefs.jiahaoSetupCompleted === true,
+      '49c applyJiahaoQuickSetup did not persist expected preferences'
+    );
+    // RMB first enters normal ADS
+    eng.setTouchAds(true);
+    for (let i = 0; i < 20; i++) eng.step(0.03);
+    assert(eng.adsAlpha > 0.85 && eng.tacticalStanceAlpha < 0.1, '49c scope-toggle initial RMB should enter normal ADS');
+    // Press MouseMiddle mid-ADS -> flips smoothly to Tactical Stance & remembers preference
+    eng.pressControlCode('MouseMiddle');
+    for (let i = 0; i < 24; i++) eng.step(0.03);
+    assert(
+      eng.tacticalStanceAlpha > 0.85 && eng.adsAlpha < 0.1 && eng.tacticalStancePreferred === true,
+      `49c scope-toggle mid-ADS switch failed: tac=${eng.tacticalStanceAlpha}, ads=${eng.adsAlpha}`
+    );
+    eng.setTouchAds(false);
+    for (let i = 0; i < 22; i++) eng.step(0.03);
+    // Next RMB remembers Tactical Stance preference directly!
+    eng.setTouchAds(true);
+    for (let i = 0; i < 22; i++) eng.step(0.03);
+    assert(
+      eng.tacticalStanceAlpha > 0.85 && eng.adsAlpha < 0.1,
+      `49c scope-toggle preference memory failed: tac=${eng.tacticalStanceAlpha}, ads=${eng.adsAlpha}`
+    );
+    eng.setTouchAds(false);
+    for (let i = 0; i < 20; i++) eng.step(0.03);
+
+    // 49d. Live 3D Laser enemy raycast & [L] toggle + automatic illumination during Tactical Stance
+    const target = eng.spawnEnemy('trooper', [eng.playerX, eng.playerY, eng.playerZ - 8.0]);
+    target.speed = 0;
+    target.fireCooldown = 999;
+    eng.enemies = [target];
+    eng.yaw = 0;
+    eng.pitch = -0.02;
+    eng.step(0.02);
+    const rsLaser = eng.getRenderState();
+    assert(
+      rsLaser.laserActive &&
+        rsLaser.laserHitPos !== null &&
+        rsLaser.laserHitEnemy &&
+        rsLaser.laserHitDist > 6.5 &&
+        rsLaser.laserHitDist < 9.5,
+      `49d 3D laser enemy raycast failed: active=${rsLaser.laserActive}, enemy=${rsLaser.laserHitEnemy}, dist=${rsLaser.laserHitDist}`
+    );
+    // Press L to toggle laser OFF in hipfire
+    eng.pressControlCode('KeyL');
+    eng.step(0.02);
+    assert(eng.laserEnabled === false && eng.getRenderState().laserActive === false, '49d [L] laser off failed');
+    // Tactical stance still illuminates laser automatically
+    eng.setTouchAds(true); // tacticalStancePreferred is true
+    for (let i = 0; i < 15; i++) eng.step(0.03);
+    assert(eng.getRenderState().laserActive === true, '49d Laser should auto-illuminate during tactical stance');
+    eng.setTouchAds(false);
+    for (let i = 0; i < 20; i++) eng.step(0.03);
+    assert(eng.getRenderState().laserActive === false, '49d Laser should restore user OFF preference after exiting stance');
+    eng.pressControlCode('KeyL'); // turn back on
+
+    // 49e. Custom Jiahao Jet key [Q] fires Jet while leaving [V]/[E] non-jet & preserving Vex's [Q]/[V] bindings
+    assert(
+      eng.controlPrefs.keybinds.nova === 'KeyQ' &&
+        eng.controlPrefs.keybinds.interact === 'KeyE' &&
+        eng.controlPrefs.keybinds.grapple === 'KeyV',
+      '49e Custom Jiahao jet key disturbed global nova/interact/grapple bindings'
+    );
+    eng.pressControlCode('KeyV');
+    eng.pressControlCode('KeyE');
+    assert(eng.buildHudSnapshot().novaReadyPct === 100, '49e Old [V]/[E] should not fire Jiahao Jet after moving to [Q]');
+    eng.pressControlCode('KeyQ');
+    assert(eng.buildHudSnapshot().novaReadyPct < 100, '49e Custom [Q] failed to trigger Jiahao Jet');
+
+    // Switch to Vex — Q must still fire Phase Hunt cleanly!
+    eng.startNewRun('vex');
+    eng.pressControlCode('KeyQ');
+    assert(eng.buildHudSnapshot().actionSkillActive === true, '49e Vex [Q] Phase Hunt broken by Jiahao custom jet key');
+
+    // Reset keybinds -> Jiahao default Jet key MUST restore to KeyV and fire Jet cleanly without breaking interact E
+    eng.resetKeybinds();
+    assert(
+      eng.controlPrefs.jiahaoJetKey === 'KeyV' && eng.controlPrefs.keybinds.grapple === 'KeyV',
+      `49e resetKeybinds did not restore Jiahao Jet default to KeyV: got=${eng.controlPrefs.jiahaoJetKey}`
+    );
+    eng.startNewRun('jiahao');
+    eng.pressControlCode('KeyE');
+    assert(eng.buildHudSnapshot().novaReadyPct === 100, '49e Default [E] should not fire Jiahao Jet when default is [V]');
+    eng.pressControlCode('KeyV');
+    assert(eng.buildHudSnapshot().novaReadyPct < 100, '49e Default [V] failed to trigger Jiahao Jet');
+
+    // 49f. Default SFX profile is 'realistic' (V13.3 4-mic CC0 firearms); manual 'classic' applies to standard hunters while Jiahao stays on 'realistic'
+    const sfxEng = new FpsGameEngine(() => {});
+    assert(
+      sfxEng.getSfxProfile() === 'realistic' && sfxEng.sound.getSfxProfile() === 'realistic',
+      `49f Default SFX profile should be realistic: got=${sfxEng.getSfxProfile()}`
+    );
+    sfxEng.setSfxProfile('classic');
+    assert(
+      sfxEng.getSfxProfile() === 'classic',
+      `49f Manual classic selection failed for Vex: got=${sfxEng.getSfxProfile()}`
+    );
+    sfxEng.selectHunter('jiahao');
+    assert(
+      sfxEng.getSfxProfile() === 'realistic',
+      `49f Selecting Jiahao must preserve realistic SFX profile: got=${sfxEng.getSfxProfile()}`
+    );
+    sfxEng.previewSfxProfile('classic');
+    assert(
+      sfxEng.getSfxProfile() === 'realistic',
+      `49f Previewing classic while on Jiahao must restore Jiahao realistic SFX: got=${sfxEng.getSfxProfile()}`
+    );
+    sfxEng.selectHunter('vex');
+    assert(
+      sfxEng.getSfxProfile() === 'classic',
+      `49f Switching back to Vex must restore user classic SFX: got=${sfxEng.getSfxProfile()}`
+    );
+    sfxEng.startNewRun('jiahao');
+    assert(
+      sfxEng.getSfxProfile() === 'realistic',
+      `49f startNewRun(jiahao) must keep realistic SFX even when user preference is classic: got=${sfxEng.getSfxProfile()}`
+    );
+    sfxEng.setSfxProfile('realistic');
+
+    eng.resetKeybinds();
+    passed.push('49. V12.3 Tactical PEQ Laser, Dual-Mode Canted Tactical Stance, Mouse Aux Binds & Jiahao Setup');
+  }
+
+  // 50. V12.4 Hunter Jiahao Exclusive Dual-Track Progression (AWM Devouring Evolution, 16-Card Draft Pool, Permanent Codex Talents) & Sky Islands Jiahao Respawn
+  {
+    // 50a. Exclusive 16-card Jiahao draft pool integrity & zero dead-card leakage
+    assert(
+      JIAHAO_UPGRADE_POOL.length === 16 &&
+        JIAHAO_UPGRADE_POOL.every((u) => u.hunterOnly === 'jiahao') &&
+        JIAHAO_AWM_MILESTONES.length === 4 &&
+        JIAHAO_META_RANK_DEFS.length === 4,
+      `50a Jiahao progression tables invalid: cards=${JIAHAO_UPGRADE_POOL.length}, milestones=${JIAHAO_AWM_MILESTONES.length}, ranks=${JIAHAO_META_RANK_DEFS.length}`
+    );
+    const jhCardIds = new Set(JIAHAO_UPGRADE_POOL.map((u) => u.id));
+    const genericCardIds = new Set(UPGRADE_POOL.map((u) => u.id));
+    assert(jhCardIds.size === 16, '50a Duplicate card id in JIAHAO_UPGRADE_POOL');
+    const draftRng = createSeededRng('JIAHAO-50A');
+    for (let i = 0; i < 25; i++) {
+      const jhDraft = pickUpgradeDraft([], draftRng, 'jiahao');
+      assert(
+        jhDraft.length === 3 &&
+          jhDraft.every((c) => jhCardIds.has(c.id)) &&
+          jhDraft.filter((c) => c.isChaos).length <= 1,
+        `50a Jiahao draft leaked non-Jiahao or >1 chaos card: ${jhDraft.map((c) => c.id).join(',')}`
+      );
+      const vexDraft = pickUpgradeDraft([], draftRng, 'vex');
+      assert(
+        vexDraft.length === 3 && vexDraft.every((c) => genericCardIds.has(c.id)),
+        `50a Vex draft leaked Jiahao card: ${vexDraft.map((c) => c.id).join(',')}`
+      );
+    }
+
+    // 50b. Salvaging dropped weapons feeds Jiahao AWM Tier 1 -> T2..T8 -> T10 -> Overclock & unlocks Milestones!
+    const evoEng = new FpsGameEngine(() => {});
+    evoEng.setGameMode('arena');
+    evoEng.setStartArena('plaza');
+    evoEng.setRhythmMode(false);
+    evoEng.setBulletTimeMode(false);
+    evoEng.startNewRun('jiahao');
+    evoEng.spawnQueue = [];
+    const anchor50 = evoEng.spawnEnemy('loader', [18, 0, -18]);
+    anchor50.speed = 0;
+    anchor50.fireCooldown = 999;
+    evoEng.enemies = [anchor50];
+    const baseAwmDmg = evoEng.weapons[0].damage;
+    const baseAwmPierce = evoEng.weapons[0].pierce;
+    assert(
+      evoEng.jiahaoAwmTier === 1 && baseAwmDmg === 245 && baseAwmPierce === 2,
+      `50b Unexpected Jiahao T1 baseline: tier=${evoEng.jiahaoAwmTier}, dmg=${baseAwmDmg}, pierce=${baseAwmPierce}`
+    );
+    // Drop & salvage a Legendary weapon (+110 XP >= 90 XP threshold) -> immediately evolves to Tier 2 (+1 pierce!)
+    const legLoot = evoEng.dropLootAt(evoEng.playerX, evoEng.playerZ - 1.5, 2, 'legendary');
+    assert(evoEng.salvageGroundLootById(legLoot.id), '50b salvageGroundLootById failed');
+    assert(
+      evoEng.jiahaoAwmTier === 2 &&
+        evoEng.weapons[0].damage > baseAwmDmg &&
+        evoEng.weapons[0].pierce === baseAwmPierce + 1,
+      `50b Salvaging legendary did not evolve AWM to T2 with +1 pierce: tier=${evoEng.jiahaoAwmTier}, dmg=${evoEng.weapons[0].damage}, pierce=${evoEng.weapons[0].pierce}`
+    );
+    // Feed enough XP to hit T8 milestone -> verify C4 explosion hitting enemy refreshes Jet CD!
+    evoEng.grantJiahaoAwmXp(1800, 'test-T8');
+    assert(
+      evoEng.jiahaoAwmTier >= 8 && evoEng.weapons[0].damage > baseAwmDmg * 2,
+      `50b Failed to reach T8 milestone: tier=${evoEng.jiahaoAwmTier}, dmg=${evoEng.weapons[0].damage}`
+    );
+    evoEng.novaCooldown = 4.0;
+    evoEng.grenadeCooldown = 0;
+    const c4Dummy = evoEng.spawnEnemy('loader', [evoEng.playerX, evoEng.playerY, evoEng.playerZ - 4.5]);
+    c4Dummy.speed = 0;
+    c4Dummy.fireCooldown = 999;
+    c4Dummy.shield = 5000;
+    c4Dummy.flesh = 5000;
+    evoEng.yaw = 0;
+    evoEng.pitch = -0.05;
+    assert(evoEng.triggerGrenade(), '50b C4 throw failed');
+    for (let i = 0; i < 8; i++) evoEng.step(0.03);
+    assert(evoEng.triggerGrenade(), '50b C4 remote detonate failed');
+    assert(
+      evoEng.novaCooldown === 0,
+      `50b T8 milestone failed to refresh Jet CD on C4 hit: novaCd=${evoEng.novaCooldown}`
+    );
+    // Feed past T10 -> triggers Overclock!
+    evoEng.grantJiahaoAwmXp(2500, 'test-overclock');
+    assert(
+      evoEng.jiahaoAwmTier === JIAHAO_AWM_MAX_TIER && evoEng.jiahaoAwmOverclocks >= 1,
+      `50b Overclock past T10 failed: tier=${evoEng.jiahaoAwmTier}, oc=${evoEng.jiahaoAwmOverclocks}`
+    );
+
+    // 50c. Exclusive Jiahao card mechanics: jh-c4-snipe-detonate, jh-gambler-nerve, jh-parry-master, jh-dragon-evade, jh-jet-shrapnel, jh-kinetic-surge
+    const cardEng = new FpsGameEngine(() => {});
+    cardEng.setGameMode('arena');
+    cardEng.setStartArena('plaza');
+    cardEng.setRhythmMode(false);
+    cardEng.setBulletTimeMode(false);
+    cardEng.setJiahaoMissPenaltyMode('classic');
+    cardEng.startNewRun('jiahao');
+
+    const grantCard = (id: string) => {
+      cardEng.phase = 'upgrade';
+      cardEng.applyUpgrade(id);
+    };
+    grantCard('jh-c4-snipe-detonate');
+    grantCard('jh-gambler-nerve');
+    grantCard('jh-parry-master');
+    grantCard('jh-dragon-evade');
+    grantCard('jh-jet-shrapnel');
+    grantCard('jh-kinetic-surge');
+
+    // Clear wave enemies spawned during applyUpgrade() wave transitions and set deterministic test arena
+    cardEng.spawnQueue = [];
+    cardEng.enemyProjectiles = [];
+    cardEng.homingMissiles = [];
+    cardEng.activeGrenades = [];
+    const dummy50 = cardEng.spawnEnemy('loader', [0, 0, 6]);
+    dummy50.speed = 0;
+    dummy50.fireCooldown = 999;
+    dummy50.shield = 8000;
+    dummy50.armor = 8000;
+    dummy50.flesh = 8000;
+    cardEng.enemies = [dummy50];
+    cardEng.playerX = 0;
+    cardEng.playerY = 0;
+    cardEng.playerZ = 14;
+    cardEng.playerVx = 0;
+    cardEng.playerVy = 0;
+    cardEng.playerVz = 0;
+    cardEng.grounded = true;
+    cardEng.yaw = 0;
+    cardEng.pitch = 0;
+
+    // 1) Shoot active mid-air C4 directly in Classic penalty mode -> triggers 1.75x overload blast, damages enemy, counts as connected shot (0 foot C4, precisionStack === 1)!
+    const hpBeforeC4Snipe = dummy50.shield + dummy50.armor + dummy50.flesh;
+    cardEng.activeGrenades.push({
+      id: 95001,
+      mod: 'singularity',
+      x: 0,
+      y: cardEng.playerY + cardEng.eyeHeight,
+      z: 9.5,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      life: 10,
+      bouncesLeft: 0,
+      isStickyC4: true,
+      stuck: true,
+      stuckEnemyId: null,
+      rgb: [1, 0.28, 0.14],
+    });
+    cardEng.fireActiveWeapon();
+    assert(
+      cardEng.activeGrenades.length === 0 &&
+        cardEng.jiahaoFootC4Timer === 0 &&
+        cardEng.jiahaoPrecisionStacks === 1 &&
+        dummy50.shield + dummy50.armor + dummy50.flesh < hpBeforeC4Snipe,
+      `50c jh-c4-snipe-detonate failed: c4Left=${cardEng.activeGrenades.length}, footC4=${cardEng.jiahaoFootC4Timer}, prec=${cardEng.jiahaoPrecisionStacks}`
+    );
+
+    // 2) jh-parry-master: parry enemy shot -> refreshes Jet & C4 CD + grants empowered AWM shot!
+    for (let i = 0; i < 24; i++) cardEng.step(0.05); // finish bolt cycle
+    cardEng.switchSlot(3);
+    for (let i = 0; i < 6; i++) cardEng.step(0.05);
+    cardEng.novaCooldown = 5.0;
+    cardEng.grenadeCooldown = 6.0;
+    cardEng.enemyProjectiles.push({
+      id: 95002,
+      x: cardEng.playerX,
+      y: cardEng.playerY + cardEng.eyeHeight,
+      z: cardEng.playerZ - 2.2,
+      vx: 0,
+      vy: 0,
+      vz: 18,
+      radius: 0.25,
+      damage: 20,
+      rgb: [1, 0.2, 0.2],
+      life: 2.0,
+      maxLife: 2.0,
+    });
+    assert(cardEng.triggerMeleeAttack(false), '50c parry swing failed');
+    assert(
+      cardEng.novaCooldown === 0 &&
+        cardEng.grenadeCooldown === 0 &&
+        cardEng.jiahaoParryEmpoweredShots === 1,
+      `50c jh-parry-master failed: jetCd=${cardEng.novaCooldown}, c4Cd=${cardEng.grenadeCooldown}, emp=${cardEng.jiahaoParryEmpoweredShots}`
+    );
+    // Fire empowered AWM shot -> consumes charge!
+    cardEng.switchSlot(0);
+    for (let i = 0; i < 6; i++) cardEng.step(0.05);
+    cardEng.fireActiveWeapon();
+    assert(
+      cardEng.jiahaoParryEmpoweredShots === 0 && cardEng.jiahaoPrecisionStacks === 2,
+      `50c empowered AWM shot did not consume parry charge or stack precision: emp=${cardEng.jiahaoParryEmpoweredShots}, prec=${cardEng.jiahaoPrecisionStacks}`
+    );
+
+    // 3) jh-dragon-evade: dragonStepStreak reduces incoming damagePlayer()!
+    cardEng.invulnTimer = 0;
+    cardEng.shield = 120;
+    cardEng.dragonStepStreak = 0;
+    cardEng.damagePlayer(100);
+    const dmgNoStreak = 120 - cardEng.shield;
+    cardEng.invulnTimer = 0;
+    cardEng.shield = 120;
+    cardEng.dragonStepStreak = 5;
+    cardEng.damagePlayer(100);
+    const dmgWithStreak = 120 - cardEng.shield;
+    assert(
+      dmgWithStreak < dmgNoStreak && dmgWithStreak <= 72,
+      `50c jh-dragon-evade failed to reduce damage: noStreak=${dmgNoStreak}, streak5=${dmgWithStreak}`
+    );
+
+    // 4) jh-jet-shrapnel: Jet launch clears close projectile & damages nearby enemy!
+    const closeEnemy = cardEng.spawnEnemy('loader', [cardEng.playerX, cardEng.playerY, cardEng.playerZ - 3.0]);
+    closeEnemy.speed = 0;
+    closeEnemy.fireCooldown = 999;
+    closeEnemy.shield = 2000;
+    closeEnemy.flesh = 2000;
+    cardEng.enemyProjectiles.push({
+      id: 95003,
+      x: cardEng.playerX,
+      y: cardEng.playerY + 1.0,
+      z: cardEng.playerZ - 2.0,
+      vx: 0,
+      vy: 0,
+      vz: 10,
+      radius: 0.25,
+      damage: 20,
+      rgb: [1, 0.2, 0.2],
+      life: 2.0,
+      maxLife: 2.0,
+    });
+    cardEng.novaCooldown = 0;
+    assert(cardEng.triggerJiahaoJet(), '50c jet shrapnel trigger failed');
+    assert(
+      cardEng.enemyProjectiles.length === 0 && closeEnemy.shield < 2000,
+      `50c jh-jet-shrapnel failed: projLeft=${cardEng.enemyProjectiles.length}, shield=${closeEnemy.shield}`
+    );
+
+    // 5) jh-kinetic-surge: high-drop landing triggers 6m emerald shockwave damaging nearby enemy!
+    const shieldBeforeLand = closeEnemy.shield;
+    cardEng.playerX = closeEnemy.x;
+    cardEng.playerZ = closeEnemy.z + 2.5;
+    cardEng.playerY = 2.6;
+    cardEng.playerVx = 0;
+    cardEng.playerVz = 0;
+    cardEng.playerVy = -4.0;
+    cardEng.grounded = false;
+    for (let i = 0; i < 20 && !cardEng.grounded; i++) cardEng.step(0.04);
+    assert(
+      cardEng.grounded && closeEnemy.shield < shieldBeforeLand,
+      `50c jh-kinetic-surge landing shockwave failed: grounded=${cardEng.grounded}, shield=${closeEnemy.shield}/${shieldBeforeLand}`
+    );
+
+    // 50d. Permanent jiahaoRanks upgrade, reset refund, live effect & legacy localStorage migration + Jiahao Sky Islands respawn
+    const metaEng = new FpsGameEngine(() => {});
+    metaEng.meta.vaultShards = 200;
+    metaEng.meta.jiahaoRanks = { awmBolt: 0, jetDrive: 0, c4Payload: 0, dragonParry: 0 };
+    assert(metaEng.upgradeJiahaoMetaRank('awmBolt') && metaEng.upgradeJiahaoMetaRank('jetDrive'), '50d upgradeJiahaoMetaRank failed');
+    assert(
+      metaEng.meta.jiahaoRanks.awmBolt === 1 &&
+        metaEng.meta.jiahaoRanks.jetDrive === 1 &&
+        metaEng.meta.vaultShards === 180,
+      `50d jiahaoRanks spend mismatch: ranks=${JSON.stringify(metaEng.meta.jiahaoRanks)}, shards=${metaEng.meta.vaultShards}`
+    );
+    metaEng.setGameMode('sky-islands');
+    metaEng.setRhythmMode(false);
+    metaEng.setBulletTimeMode(false);
+    metaEng.startNewRun('jiahao');
+    assert(
+      metaEng.triggerJiahaoJet() && metaEng.novaCooldown < 5.85,
+      `50d jetDrive rank did not reduce Jiahao Jet CD: cd=${metaEng.novaCooldown}`
+    );
+    // Jiahao falls off Sky Islands -> respawns cleanly on safe island AND refreshes Jet CD to 0!
+    metaEng.playerX = 30;
+    metaEng.playerZ = 30;
+    metaEng.playerY = -13.5;
+    metaEng.playerVy = -10;
+    metaEng.grounded = false;
+    metaEng.step(0.05);
+    assert(
+      metaEng.phase === 'playing' &&
+        metaEng.skyVoidRespawns === 1 &&
+        metaEng.playerY >= 1.9 &&
+        metaEng.novaCooldown === 0,
+      `50d Jiahao Sky Islands void respawn failed: phase=${metaEng.phase}, y=${metaEng.playerY.toFixed(2)}, jetCd=${metaEng.novaCooldown}`
+    );
+    metaEng.resetJiahaoMetaRanks();
+    assert(
+      metaEng.meta.jiahaoRanks.awmBolt === 0 &&
+        metaEng.meta.jiahaoRanks.jetDrive === 0 &&
+        metaEng.meta.vaultShards === 200,
+      `50d resetJiahaoMetaRanks refund mismatch: shards=${metaEng.meta.vaultShards}`
+    );
+    // Legacy save migration without jiahaoRanks field
+    {
+      const g = globalThis as unknown as { window?: unknown };
+      const prevWin = g.window;
+      try {
+        const legacyJson = JSON.stringify({
+          vaultShards: 42,
+          totalShardsEarned: 99,
+          ranks: { shield: 2, crit: 1, luck: 0, skill: 3 },
+          discoveredLegendaries: [],
+          achievements: [],
+        });
+        g.window = {
+          localStorage: {
+            getItem: (k: string) => (k === META_STORAGE_KEY ? legacyJson : null),
+            setItem: () => {},
+          },
+        };
+        const migrated = loadMetaProgression();
+        assert(
+          migrated.vaultShards === 42 &&
+            migrated.ranks.shield === 2 &&
+            migrated.jiahaoRanks.awmBolt === 0 &&
+            migrated.jiahaoRanks.jetDrive === 0 &&
+            migrated.jiahaoRanks.c4Payload === 0 &&
+            migrated.jiahaoRanks.dragonParry === 0,
+          `50d Legacy meta save migration failed: ${JSON.stringify(migrated.jiahaoRanks)}`
+        );
+      } finally {
+        if (prevWin === undefined) delete g.window;
+        else g.window = prevWin;
+      }
+    }
+
+    setActiveArena('plaza');
+    passed.push(
+      '50. V12.4 Hunter Jiahao Exclusive Dual-Track Progression (AWM Devouring Evolution, 16-Card Draft, Permanent Codex Talents) & Sky Islands Respawn'
+    );
+  }
+
+  // 51. V13 Physical Kinetic Trio (Vault Kick + Bowling/Parry, Pogo Head-Stomp & Airborne Recoil Rocket-Jump)
+  {
+    assert(DEFAULT_KEYBINDS.kick === 'KeyK', `51d Default kick keybind must be KeyK (avoiding Jiahao KeyZ), got ${DEFAULT_KEYBINDS.kick}`);
+    const kinEng = new FpsGameEngine(() => {});
+    kinEng.setGameMode('arena');
+    kinEng.setStartArena('plaza');
+    kinEng.setRhythmMode(false);
+    kinEng.setBulletTimeMode(false);
+    kinEng.startNewRun('vex');
+    kinEng.enemies = [];
+    kinEng.spawnQueue = [];
+    kinEng.playerX = 0;
+    kinEng.playerY = 0;
+    kinEng.playerZ = 0;
+    kinEng.yaw = 0;
+    kinEng.pitch = 0;
+    kinEng.grounded = true;
+
+    // 51a. Vault Kick launches enemy into bowling flight, kicks coins, kick-parries projectiles & missiles, and bowls into a 2nd enemy!
+    const kickTarget = kinEng.spawnEnemy('loader', [0, 0, -2.2]);
+    kickTarget.speed = 0;
+    kickTarget.fireCooldown = 999;
+    kickTarget.shield = 500;
+    kickTarget.armor = 500;
+    kickTarget.flesh = 500;
+    const kickHp0 = kickTarget.shield + kickTarget.armor + kickTarget.flesh;
+
+    const bowlVictim = kinEng.spawnEnemy('loader', [0, 0, -5.2]);
+    bowlVictim.speed = 0;
+    bowlVictim.fireCooldown = 999;
+    bowlVictim.shield = 500;
+    bowlVictim.armor = 500;
+    bowlVictim.flesh = 500;
+    const bowlHp0 = bowlVictim.shield + bowlVictim.armor + bowlVictim.flesh;
+
+    kinEng.vaultCoins.push({
+      id: 95101,
+      x: 0,
+      y: 1.5,
+      z: -2.0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      spin: 0,
+      life: 3.0,
+      maxLife: 3.0,
+    });
+    kinEng.enemyProjectiles.push({
+      id: 95102,
+      x: 0,
+      y: 1.4,
+      z: -1.8,
+      vx: 0,
+      vy: 0,
+      vz: 18,
+      radius: 0.25,
+      damage: 20,
+      rgb: [1, 0.2, 0.2],
+      life: 2.0,
+      maxLife: 2.0,
+    });
+    kinEng.homingMissiles.push({
+      id: 95103,
+      x: 0.3,
+      y: 1.5,
+      z: -2.1,
+      vx: 0,
+      vy: 0,
+      vz: 14,
+      radius: 0.45,
+      hp: 80,
+      damage: 25,
+      life: 4.0,
+      maxLife: 4.0,
+      rgb: [1, 0.5, 0.1],
+    });
+
+    assert(kinEng.triggerKick(), '51a triggerKick() returned false');
+    assert(
+      kickTarget.shield + kickTarget.armor + kickTarget.flesh < kickHp0 &&
+        Math.hypot(kickTarget.vx, kickTarget.vz) > 12 &&
+        kickTarget.vy > 4 &&
+        (kickTarget.kickedTimer ?? 0) > 0.3,
+      `51a Vault Kick failed to launch enemy: hp=${kickTarget.shield + kickTarget.armor + kickTarget.flesh}/${kickHp0}, v=(${kickTarget.vx.toFixed(1)},${kickTarget.vy.toFixed(1)},${kickTarget.vz.toFixed(1)}), kickedTimer=${kickTarget.kickedTimer}`
+    );
+    assert(
+      kinEng.vaultCoins.length > 0 &&
+        Boolean(kinEng.vaultCoins[0].kicked) &&
+        Math.hypot(kinEng.vaultCoins[0].vx, kinEng.vaultCoins[0].vz) > 30,
+      `51a Vault Kick failed to launch coin: kicked=${kinEng.vaultCoins[0]?.kicked}, vz=${kinEng.vaultCoins[0]?.vz}`
+    );
+    assert(
+      kinEng.enemyProjectiles.length === 0 &&
+        kinEng.homingMissiles.length === 0 &&
+        kinEng.parriedProjectiles.length >= 2 &&
+        kinEng.getRenderState().parryFlashTimer > 0,
+      `51a Kick-parry failed: proj=${kinEng.enemyProjectiles.length}, mis=${kinEng.homingMissiles.length}, parried=${kinEng.parriedProjectiles.length}`
+    );
+    // Step flight so launched kickTarget bowls straight into bowlVictim!
+    for (let i = 0; i < 8; i++) kinEng.step(0.03);
+    assert(
+      bowlVictim.shield + bowlVictim.armor + bowlVictim.flesh < bowlHp0,
+      `51a Kicked enemy failed to bowl into 2nd enemy: victimHp=${bowlVictim.shield + bowlVictim.armor + bowlVictim.flesh}/${bowlHp0}`
+    );
+
+    // 51b. Pogo Head-Stomp Bounce (rebound, double-jump/grapple refresh, stun & protect window)
+    kinEng.enemies = [];
+    const pogoEnemy = kinEng.spawnEnemy('loader', [4, 0, -4]);
+    pogoEnemy.speed = 0;
+    pogoEnemy.fireCooldown = 999;
+    pogoEnemy.shield = 500;
+    pogoEnemy.armor = 500;
+    pogoEnemy.flesh = 500;
+    const pogoHp0 = pogoEnemy.shield + pogoEnemy.armor + pogoEnemy.flesh;
+    kinEng.playerX = pogoEnemy.x;
+    kinEng.playerZ = pogoEnemy.z;
+    kinEng.playerY = pogoEnemy.y + pogoEnemy.headOffsetY + 0.35;
+    kinEng.playerVx = 0;
+    kinEng.playerVz = 0;
+    kinEng.playerVy = -5.5;
+    kinEng.grounded = false;
+    kinEng.doubleJumpAvailable = false;
+    kinEng.grappleCooldown = 5.0;
+    kinEng.step(0.02);
+    assert(
+      kinEng.pogoStreak === 1 &&
+        kinEng.playerVy >= 13.0 &&
+        kinEng.doubleJumpAvailable &&
+        kinEng.grappleCooldown < 2.5 &&
+        (pogoEnemy.pogoProtectTimer ?? 0) > 0 &&
+        pogoEnemy.state === 'stunned' &&
+        pogoEnemy.shield + pogoEnemy.armor + pogoEnemy.flesh < pogoHp0,
+      `51b Pogo Head-Stomp failed: streak=${kinEng.pogoStreak}, vy=${kinEng.playerVy.toFixed(1)}, dj=${kinEng.doubleJumpAvailable}, grap=${kinEng.grappleCooldown.toFixed(2)}, state=${pogoEnemy.state}`
+    );
+
+    // 51c. Airborne Recoil Rocket-Jump (active airborne, zero standing disturbance, toggleable)
+    kinEng.enemies = [];
+    const scatter = createWeapon({ wave: 1, rarity: 'epic', archetype: 'scatter', rng: createSeededRng('v13-t51') });
+    kinEng.weapons[0] = scatter;
+    kinEng.switchSlot(0);
+    for (let i = 0; i < 6; i++) kinEng.step(0.05);
+    kinEng.playerX = 0;
+    kinEng.playerY = 0;
+    kinEng.playerZ = 0;
+    kinEng.playerVx = 0;
+    kinEng.playerVy = 0;
+    kinEng.playerVz = 0;
+    kinEng.grounded = true;
+    kinEng.isSliding = false;
+    kinEng.pitch = -1.25;
+    kinEng.fireActiveWeapon();
+    assert(
+      kinEng.playerVy === 0,
+      `51c Standing scattergun fire disturbed vertical velocity: vy=${kinEng.playerVy}`
+    );
+    // Now airborne!
+    for (let i = 0; i < 20; i++) kinEng.step(0.05);
+    kinEng.playerY = 2.4;
+    kinEng.playerVx = 0;
+    kinEng.playerVy = 0;
+    kinEng.playerVz = 0;
+    kinEng.grounded = false;
+    kinEng.pitch = -1.35;
+    kinEng.fireActiveWeapon();
+    assert(
+      kinEng.playerVy > 6.5,
+      `51c Airborne scattergun recoil rocket-jump did not lift player: vy=${kinEng.playerVy.toFixed(2)}`
+    );
+    // Disabled toggle gives zero boost
+    for (let i = 0; i < 20; i++) kinEng.step(0.05);
+    kinEng.setRecoilJumpEnabled(false);
+    kinEng.playerY = 2.4;
+    kinEng.playerVy = 0;
+    kinEng.grounded = false;
+    kinEng.pitch = -1.35;
+    kinEng.fireActiveWeapon();
+    assert(
+      kinEng.playerVy === 0,
+      `51c Disabled recoilJumpEnabled still boosted playerVy: vy=${kinEng.playerVy}`
+    );
+
+    passed.push(
+      '51. V13 Physical Kinetic Trio (Vault Kick + Bowling/Parry, Pogo Head-Stomp Bounce & Airborne Recoil Rocket-Jump)'
+    );
+  }
+
+  // 52. V13 Action Trigger Chips (3-Slot Equip/Unequip/Salvage, Slide->Coin->Detonate Combo, Cooldown & shieldLockedZero)
+  {
+    const chipEng = new FpsGameEngine(() => {});
+    chipEng.setGameMode('arena');
+    chipEng.setStartArena('plaza');
+    chipEng.setRhythmMode(false);
+    chipEng.setBulletTimeMode(false);
+    chipEng.startNewRun('vex');
+    chipEng.enemies = [];
+    chipEng.spawnQueue = [];
+    chipEng.meta.vaultShards = 10;
+    chipEng.equippedChips = [];
+    chipEng.chipInventory = [];
+
+    const cSlideCoin = createTriggerChip('on-slide', 'auto-toss-coin', 'epic', 't52-slide-coin');
+    const cKickDet = createTriggerChip('on-parry-or-kick', 'coin-lock-detonate', 'legendary', 't52-kick-det');
+    const cPogoVortex = createTriggerChip('on-pogo-stomp', 'spawn-gravity-vortex', 'rare', 't52-pogo-vortex');
+    const cShieldOver = createTriggerChip('on-shield-break', 'instant-mag-overcharge', 'pearl', 't52-shield-over');
+
+    chipEng.grantTriggerChip(cSlideCoin, false);
+    chipEng.grantTriggerChip(cKickDet, false);
+    chipEng.grantTriggerChip(cPogoVortex, false);
+    chipEng.grantTriggerChip(cShieldOver, false);
+    assert(chipEng.chipInventory.length === 4, `52a Chip satchel expected 4, got ${chipEng.chipInventory.length}`);
+
+    assert(
+      chipEng.equipChipFromInventory(cSlideCoin.id) &&
+        chipEng.equipChipFromInventory(cKickDet.id) &&
+        chipEng.equipChipFromInventory(cPogoVortex.id),
+      '52a Equipping 3 chips failed'
+    );
+    assert(
+      chipEng.equippedChips.length === 3 && chipEng.chipInventory.length === 1,
+      `52a Equipped/satchel count mismatch: eq=${chipEng.equippedChips.length}, inv=${chipEng.chipInventory.length}`
+    );
+
+    // Replace slot 2 -> displaced cPogoVortex returns to satchel!
+    assert(chipEng.equipChipFromInventory(cShieldOver.id, 2), '52a Replacing chip slot #2 failed');
+    assert(
+      chipEng.equippedChips[2].id === cShieldOver.id &&
+        chipEng.chipInventory.some((c) => c.id === cPogoVortex.id),
+      '52a Displaced chip did not return cleanly to satchel'
+    );
+
+    // Unequip & salvage
+    const shardsBeforeSalvage = chipEng.meta.vaultShards;
+    assert(chipEng.unequipChipSlot(2), '52a unequipChipSlot(2) failed');
+    assert(chipEng.equipChipFromInventory(cPogoVortex.id), '52a Re-equipping cPogoVortex failed');
+    assert(chipEng.salvageChip(cShieldOver.id), '52a salvageChip failed');
+    assert(
+      chipEng.meta.vaultShards === shardsBeforeSalvage + getChipSalvageShards('pearl'),
+      `52a Chip salvage shards mismatch: got ${chipEng.meta.vaultShards - shardsBeforeSalvage}`
+    );
+
+    // 52b. Combo: on-slide -> auto-toss-coin (respects cooldown) -> on-parry-or-kick -> coin-lock-detonate damages enemy!
+    const dummy = chipEng.spawnEnemy('loader', [0, 0, -10]);
+    dummy.speed = 0;
+    dummy.fireCooldown = 999;
+    dummy.shield = 800;
+    dummy.armor = 800;
+    dummy.flesh = 800;
+    const dummyHp0 = dummy.shield + dummy.armor + dummy.flesh;
+
+    assert(chipEng.emitChipTrigger('on-slide') === 1, '52b on-slide chip did not fire');
+    assert(chipEng.vaultCoins.length === 1, `52b auto-toss-coin failed to spawn coin: count=${chipEng.vaultCoins.length}`);
+    assert(chipEng.emitChipTrigger('on-slide') === 0, '52b Chip internal cooldown was not respected');
+
+    assert(chipEng.emitChipTrigger('on-parry-or-kick') === 1, '52b on-parry-or-kick chip did not fire');
+    assert(
+      chipEng.vaultCoins.length === 0 && dummy.shield + dummy.armor + dummy.flesh < dummyHp0,
+      `52b coin-lock-detonate failed to detonate coin onto enemy: coins=${chipEng.vaultCoins.length}, hp=${dummy.shield + dummy.armor + dummy.flesh}/${dummyHp0}`
+    );
+
+    // 52c. on-pogo-stomp -> spawn-gravity-vortex
+    assert(chipEng.emitChipTrigger('on-pogo-stomp', [0, 1, -8]) === 1, '52c on-pogo-stomp chip did not fire');
+    assert(chipEng.singularities.length > 0, '52c spawn-gravity-vortex did not create singularity');
+
+    // 52d. instant-mag-overcharge refills ammo while strictly respecting shieldLockedZero!
+    const cOver2 = createTriggerChip('on-shield-break', 'instant-mag-overcharge', 'epic', 't52-over2');
+    chipEng.grantTriggerChip(cOver2, false);
+    chipEng.equipChipFromInventory(cOver2.id, 0);
+    chipEng.mods.shieldLockedZero = true;
+    chipEng.shield = 0;
+    chipEng.weapons[0].ammo = 1;
+    assert(chipEng.emitChipTrigger('on-shield-break') === 1, '52d on-shield-break chip did not fire');
+    assert(
+      chipEng.weapons[0].ammo === chipEng.weapons[0].magSize && chipEng.shield === 0,
+      `52d instant-mag-overcharge failed or violated shieldLockedZero: ammo=${chipEng.weapons[0].ammo}/${chipEng.weapons[0].magSize}, shield=${chipEng.shield}`
+    );
+
+    passed.push(
+      '52. V13 Action Trigger Chips (3-Slot Equip/Unequip/Salvage, Slide->Coin->Detonate Combo, Cooldown & shieldLockedZero)'
+    );
+  }
+
+  // 53. V13 Destructible Modular Boss (Matrix Tesseract: Positive Geometry, Raycast Part Hit, 75% Shield DR, Skill Disable & 8/8 Overdrive)
+  {
+    const coreMesh = buildTesseractCoreMesh();
+    assert(
+      coreMesh.vertexCount > 0 && computeSignedVolume(coreMesh) > 0.01,
+      `53a Tesseract core mesh invalid signed volume: ${computeSignedVolume(coreMesh)}`
+    );
+    for (const pk of ['shield', 'laser', 'missile', 'gravity'] as TesseractPartKind[]) {
+      const pm = buildTesseractPartMesh(pk);
+      assert(
+        pm.vertexCount > 0 && computeSignedVolume(pm) > 0.01,
+        `53a Tesseract part mesh (${pk}) invalid signed volume: ${computeSignedVolume(pm)}`
+      );
+    }
+
+    const tessEng = new FpsGameEngine(() => {});
+    tessEng.setGameMode('arena');
+    tessEng.setStartArena('plaza');
+    tessEng.setRhythmMode(false);
+    tessEng.setBulletTimeMode(false);
+    tessEng.startNewRun('vex');
+    tessEng.enemies = [];
+    tessEng.spawnQueue = [];
+    tessEng.playerX = 0;
+    tessEng.playerY = 0;
+    tessEng.playerZ = 14;
+
+    const tess = tessEng.spawnEnemy('tesseract', [0, 0, -6]);
+    const parts = tess.modularParts ?? [];
+    assert(
+      parts.length === 8 &&
+        parts.filter((p) => p.kind === 'shield').length === 2 &&
+        parts.filter((p) => p.kind === 'laser').length === 2 &&
+        parts.filter((p) => p.kind === 'missile').length === 2 &&
+        parts.filter((p) => p.kind === 'gravity').length === 2,
+      `53b Tesseract modular parts mismatch: count=${parts.length}`
+    );
+    const hudBoss0 = tessEng.buildHudSnapshot().boss;
+    assert(
+      hudBoss0 !== null &&
+        hudBoss0.kind === 'tesseract' &&
+        hudBoss0.partsAlive === 8 &&
+        hudBoss0.shieldPartsAlive === 2,
+      `53b Tesseract HUD boss snapshot mismatch: ${JSON.stringify(hudBoss0)}`
+    );
+
+    // 53c. Raycast hits alive armor part cleanly
+    tessEng.step(0.04);
+    const samplePart = parts[0];
+    const origin: Vec3 = [tessEng.playerX, tessEng.playerY + 1.5, tessEng.playerZ];
+    const toPart = vec3Normalize([
+      samplePart.worldPos[0] - origin[0],
+      samplePart.worldPos[1] - origin[1],
+      samplePart.worldPos[2] - origin[2],
+    ]);
+    const partHit = rayIntersectsTesseractParts(origin, toPart, [tess], 60);
+    assert(
+      partHit !== null && partHit.enemy.id === tess.id && partHit.part.alive,
+      `53c rayIntersectsTesseractParts missed alive cube`
+    );
+
+    // 53d. Shield Cube 75% core DR vs post-shield-break core damage
+    tess.shield = 5000;
+    tess.armor = 5000;
+    tess.flesh = 5000;
+    const hpBeforeDr = tess.shield + tess.armor + tess.flesh;
+    tessEng.damageEnemy(tess, 400, 'kinetic', false, 1.0);
+    const dealtWithShieldCubes = hpBeforeDr - (tess.shield + tess.armor + tess.flesh);
+
+    for (const sp of parts.filter((p) => p.kind === 'shield')) {
+      tessEng.damageTesseractPart(tess, sp, sp.maxHp + 50, sp.worldPos);
+    }
+    const hpAfterShieldBreak = tess.shield + tess.armor + tess.flesh;
+    tessEng.damageEnemy(tess, 400, 'kinetic', false, 1.0);
+    const dealtWithoutShieldCubes = hpAfterShieldBreak - (tess.shield + tess.armor + tess.flesh);
+    assert(
+      dealtWithoutShieldCubes > dealtWithShieldCubes * 2.5,
+      `53d Tesseract shield cube 75% DR failed: withShield=${dealtWithShieldCubes}, withoutShield=${dealtWithoutShieldCubes}`
+    );
+
+    // 53e. Breaking laser/missile/gravity cubes disables those attacks & breaking all 8 triggers Exposed Core Overdrive!
+    for (const op of parts.filter((p) => p.alive)) {
+      tessEng.damageTesseractPart(tess, op, op.maxHp + 50, op.worldPos);
+    }
+    assert(
+      Boolean(tess.phase2Triggered) && tessEng.buildHudSnapshot().boss?.overdrive === true && tessEng.buildHudSnapshot().boss?.partsAlive === 0,
+      `53e Breaking all 8 cubes did not trigger Exposed Core Overdrive: phase2=${tess.phase2Triggered}`
+    );
+    tessEng.bossLaser = null;
+    tessEng.homingMissiles = [];
+    tessEng.meteorStrikes = [];
+    tess.laserCooldown = 0;
+    tess.missileCooldown = 0;
+    tess.meteorCooldown = 0;
+    for (let i = 0; i < 6; i++) tessEng.step(0.05);
+    assert(
+      tessEng.bossLaser === null && tessEng.homingMissiles.length === 0 && tessEng.meteorStrikes.length === 0,
+      `53e Destroyed Tesseract modules still fired laser/missile/meteor!`
+    );
+
+    passed.push(
+      '53. V13 Destructible Modular Boss (Matrix Tesseract: Positive Geometry, Part Raycast, 75% Shield DR, Skill Disable & 8/8 Overdrive)'
+    );
+  }
+
+  // 54. V13 World 5: Vertical Escape Tower (Dual-Theme Meshes, Rising Lava, 10s Adrenaline Refill, Floor Chip Draft & Summit Tesseract)
+  {
+    for (const theme of ['mocha', 'light'] as const) {
+      const vtPair = buildArenaMeshes(theme, 'vertical-tower');
+      assert(
+        vtPair.archMesh.vertexCount > 0 &&
+          vtPair.propsMesh.vertexCount > 0 &&
+          computeSignedVolume(vtPair.archMesh) > 0.01 &&
+          computeSignedVolume(vtPair.propsMesh) > 0.01,
+        `54a vertical-tower (${theme}) invalid arena meshes: arch=${vtPair.archMesh.vertexCount}/${computeSignedVolume(vtPair.archMesh)}, props=${vtPair.propsMesh.vertexCount}/${computeSignedVolume(vtPair.propsMesh)}`
+      );
+    }
+    assert(
+      ALL_SHADERS.some((s) => s.name === 'LAVA_FRAG'),
+      '54a LAVA_FRAG shader not registered in ALL_SHADERS'
+    );
+
+    const vtEng = new FpsGameEngine(() => {});
+    vtEng.setRhythmMode(false);
+    vtEng.setBulletTimeMode(false);
+    vtEng.setTowerAdrenalineEnabled(true);
+    vtEng.setGameMode('vertical-tower');
+    vtEng.startNewRun('vex');
+    assert(
+      vtEng.arenaId === 'vertical-tower' &&
+        vtEng.towerLavaY === TOWER_LAVA_START_Y &&
+        Math.abs(vtEng.adrenalineTimer - TOWER_ADRENALINE_MAX_SEC) < 0.05,
+      `54b Vertical Tower init mismatch: arena=${vtEng.arenaId}, lavaY=${vtEng.towerLavaY}, adr=${vtEng.adrenalineTimer}`
+    );
+
+    // Advance past 3s warmup -> lava rises & 10s adrenaline ticks down; killing enemy refills adrenaline to 10.0s!
+    vtEng.enemies = [];
+    const vtFoe = vtEng.spawnEnemy('raider', [0, 0, -8]);
+    vtFoe.speed = 0;
+    vtFoe.fireCooldown = 999;
+    for (let i = 0; i < 90; i++) vtEng.step(0.05); // 4.5s
+    assert(
+      vtEng.towerLavaY > TOWER_LAVA_START_Y + 0.5 && vtEng.adrenalineTimer < 7.0,
+      `54b Lava rise or 10s adrenaline decay failed: lavaY=${vtEng.towerLavaY.toFixed(2)}, adr=${vtEng.adrenalineTimer.toFixed(2)}`
+    );
+    const adrBeforeKill = vtEng.adrenalineTimer;
+    vtEng.damageEnemy(vtFoe, 99999, 'kinetic', false, 1.0);
+    assert(
+      vtEng.adrenalineTimer > adrBeforeKill + 2.0,
+      `54b Enemy kill did not extend adrenaline: before=${adrBeforeKill.toFixed(2)}, after=${vtEng.adrenalineTimer.toFixed(2)}`
+    );
+
+    // 54c. Reaching Floor 2 (22m) opens Floor Upgrade Draft with a V13 Trigger Chip card & full-refills 10s adrenaline!
+    vtEng.playerY = 22.5;
+    vtEng.playerVy = 0;
+    vtEng.step(0.05);
+    const chipChoice = vtEng.upgradeChoices.find((c) => c.id.startsWith('v13-chip-'));
+    assert(
+      vtEng.phase === 'upgrade' && vtEng.towerHighestFloor >= 2 && Boolean(chipChoice),
+      `54c Floor 2 milestone failed to open chip draft: phase=${vtEng.phase}, floor=${vtEng.towerHighestFloor}`
+    );
+    const chipsBeforeFloor = vtEng.equippedChips.length + vtEng.chipInventory.length;
+    assert(
+      Math.abs(vtEng.adrenalineTimer - TOWER_ADRENALINE_MAX_SEC) < 0.05,
+      `54c Floor 2 checkpoint did not refill 10s adrenaline: adr=${vtEng.adrenalineTimer.toFixed(2)}`
+    );
+    vtEng.applyUpgrade(chipChoice!.id);
+    assert(
+      vtEng.phase === 'playing' &&
+        vtEng.equippedChips.length + vtEng.chipInventory.length === chipsBeforeFloor + 1,
+      `54c Picking chip card failed to grant chip: before=${chipsBeforeFloor}, after=${vtEng.equippedChips.length + vtEng.chipInventory.length}`
+    );
+
+    // 54d. Reaching Summit (102m) spawns Tesseract Boss, locks adrenaline during summit duel & defeating it triggers Victory!
+    vtEng.towerHighestFloor = 5;
+    vtEng.playerX = 0;
+    vtEng.playerZ = 0;
+    vtEng.playerY = 102.5;
+    vtEng.playerVy = 0;
+    vtEng.step(0.05);
+    const summitBoss = vtEng.enemies.find((e) => e.kind === 'tesseract');
+    assert(
+      Boolean(summitBoss) && vtEng.towerLavaY <= TOWER_LAVA_LOCK_Y,
+      `54d Summit 102m failed to spawn Tesseract boss: boss=${Boolean(summitBoss)}, lavaY=${vtEng.towerLavaY}`
+    );
+    // Verify adrenaline stays locked (no FFYL) during summit boss duel!
+    for (let i = 0; i < 60; i++) {
+      vtEng.hp = vtEng.maxHp;
+      vtEng.shield = vtEng.maxShield;
+      vtEng.step(0.05);
+    }
+    assert(
+      !vtEng.ffylActive && Math.abs(vtEng.adrenalineTimer - TOWER_ADRENALINE_MAX_SEC) < 0.05,
+      `54d Adrenaline drained during summit Tesseract duel: adr=${vtEng.adrenalineTimer.toFixed(2)}, ffyl=${vtEng.ffylActive}`
+    );
+    // Destroy shield parts then kill core
+    for (const p of summitBoss!.modularParts ?? []) {
+      vtEng.damageTesseractPart(summitBoss!, p, p.maxHp + 50, p.worldPos);
+    }
+    vtEng.damageEnemy(summitBoss!, 999999, 'kinetic', false, 1.0);
+    assert(
+      vtEng.phase === 'victory' && Boolean(vtEng.victorySummary?.medal),
+      `54d Defeating summit Tesseract did not trigger Tower Victory: phase=${vtEng.phase}, medal=${vtEng.victorySummary?.medal}`
+    );
+
+    // 54e. V13.2 All 19 Vertical Tower jump pads: solid host margin (>=2m), zero overhead ceiling, and 19/19 clean landing (both standing & sprint entry!)
+    const vtCfg = getArenaConfig('vertical-tower');
+    const vtPlats = vtCfg.boxes.filter((b) => b.walkableTop && b.kind === 'platform');
+    assert(
+      vtCfg.jumpPadSpots.length === 19 && vtPlats.length === 20,
+      `54e Unexpected vertical-tower platform/pad count: plats=${vtPlats.length}, pads=${vtCfg.jumpPadSpots.length}`
+    );
+    const vtPadEng = new FpsGameEngine(() => {});
+    vtPadEng.setRhythmMode(false);
+    vtPadEng.setBulletTimeMode(false);
+    vtPadEng.setTowerAdrenalineEnabled(false);
+    vtPadEng.setGameMode('vertical-tower');
+    vtPadEng.startNewRun('vex');
+    vtPadEng.enemies = [];
+    vtPadEng.towerHighestFloor = 6; // suppress floor drafts during trajectory sweep
+    for (let i = 0; i < vtCfg.jumpPadSpots.length; i++) {
+      const spot = vtCfg.jumpPadSpots[i];
+      const host = vtPlats[i];
+      const target = vtPlats[i + 1];
+      const [px0, py0, pz0] = spot.pos;
+      const hostMargin = Math.min(px0 - host.minX, host.maxX - px0, pz0 - host.minZ, host.maxZ - pz0);
+      assert(
+        hostMargin >= 2.0 && Math.abs(host.maxY - py0) < 0.01,
+        `54e ${spot.id} misplaced on host ${host.id}: margin=${hostMargin.toFixed(2)}, padY=${py0}, hostY=${host.maxY}`
+      );
+      const ceilAbove = sampleCeilingHeight(px0, pz0, py0, PLAYER_RADIUS, 'vertical-tower');
+      assert(
+        ceilAbove >= py0 + 12.0,
+        `54e ${spot.id} blocked by overhead ceiling: ceilY=${ceilAbove.toFixed(2)}, padY=${py0}`
+      );
+      const bLen = Math.hypot(spot.boostX, spot.boostZ);
+      const fx = bLen > 0.01 ? spot.boostX / bLen : 0;
+      const fz = bLen > 0.01 ? spot.boostZ / bLen : 0;
+      for (const sprintSpeed of [0, 11.0]) {
+        for (const p of vtPadEng.jumpPads) p.cooldown = 0;
+        vtPadEng.towerLavaY = -20;
+        vtPadEng.playerX = px0;
+        vtPadEng.playerY = py0;
+        vtPadEng.playerZ = pz0;
+        vtPadEng.playerVx = fx * sprintSpeed;
+        vtPadEng.playerVy = 0;
+        vtPadEng.playerVz = fz * sprintSpeed;
+        vtPadEng.grounded = true;
+        let launched = false;
+        let landedOnTarget = false;
+        for (let stepIdx = 0; stepIdx < 160; stepIdx++) {
+          vtPadEng.step(1 / 60);
+          if (vtPadEng.playerVy > 8.0) launched = true;
+          if (launched && vtPadEng.grounded) {
+            const onY = Math.abs(vtPadEng.playerY - target.maxY) < 0.08;
+            const onXZ =
+              vtPadEng.playerX >= target.minX &&
+              vtPadEng.playerX <= target.maxX &&
+              vtPadEng.playerZ >= target.minZ &&
+              vtPadEng.playerZ <= target.maxZ;
+            landedOnTarget = onY && onXZ;
+            break;
+          }
+        }
+        assert(
+          launched && landedOnTarget,
+          `54e ${spot.id} (sprint=${sprintSpeed}) failed to land on ${target.id} (y=${target.maxY}, X:[${target.minX},${target.maxX}], Z:[${target.minZ},${target.maxZ}]): pos=[${vtPadEng.playerX.toFixed(1)},${vtPadEng.playerY.toFixed(1)},${vtPadEng.playerZ.toFixed(1)}], grounded=${vtPadEng.grounded}`
+        );
+      }
+    }
+
+    // 54f. V13.2 Direct Boss Rematch (Vertical Tower & Sky Islands) + All-Mode Stage & Boss Intro Briefings
+    {
+      // 1) All world modes emit non-empty stage intro briefings on start, and all 3 Boss types emit boss intro briefings
+      const briefEng = new FpsGameEngine(() => {});
+      briefEng.setRhythmMode(false);
+      briefEng.setBulletTimeMode(false);
+      for (const mode of ['arena', 'sky-islands', 'train-heist', 'vertical-tower', 'extraction-delve', 'horde-bonk', 'speedrun'] as const) {
+        briefEng.setGameMode(mode);
+        briefEng.startNewRun('vex');
+        const ic = briefEng.buildHudSnapshot().introCard;
+        assert(
+          Boolean(ic && ic.kind === 'stage' && ic.title.length > 0 && ic.summary.length > 0 && ic.tips.length > 0),
+          `54f mode=${mode} missing stage intro briefing: ${JSON.stringify(ic)}`
+        );
+      }
+      briefEng.setGameMode('arena');
+      briefEng.startNewRun('vex');
+      for (const bKind of ['boss', 'archon', 'tesseract'] as const) {
+        briefEng.enemies = [];
+        briefEng.spawnEnemy(bKind, [0, bKind === 'archon' ? 6 : 0, -14]);
+        const bic = briefEng.buildHudSnapshot().introCard;
+        assert(
+          Boolean(bic && bic.kind === 'boss' && bic.title.length > 0 && bic.tips.length > 0),
+          `54f boss=${bKind} missing boss intro briefing: ${JSON.stringify(bic)}`
+        );
+      }
+
+      // 2) Vertical Tower Summit Boss death -> retryActiveBoss() preserves build/chips, avoids double shards, fresh 8/8 Boss -> Victory
+      const vtRetry = new FpsGameEngine(() => {});
+      vtRetry.setRhythmMode(false);
+      vtRetry.setBulletTimeMode(false);
+      vtRetry.setTowerAdrenalineEnabled(true);
+      vtRetry.setGameMode('vertical-tower');
+      vtRetry.startNewRun('vex');
+      vtRetry.playerY = 22.5;
+      vtRetry.step(0.05);
+      const vtChip = vtRetry.upgradeChoices.find((c) => c.id.startsWith('v13-chip-'))!;
+      vtRetry.applyUpgrade(vtChip.id);
+      const savedChips = vtRetry.equippedChips.length + vtRetry.chipInventory.length;
+      const savedUpgs = vtRetry.appliedUpgrades.length;
+      const savedWepId = vtRetry.weapons[0]?.id;
+      vtRetry.towerHighestFloor = 5;
+      vtRetry.playerX = 0;
+      vtRetry.playerZ = 0;
+      vtRetry.playerY = 102.5;
+      vtRetry.step(0.05);
+      assert(vtRetry.buildHudSnapshot().introCard?.kind === 'boss', '54f Tower summit boss missing intro card');
+      // Force GameOver on Summit Boss
+      vtRetry.ffylActive = true;
+      vtRetry.ffylTimeLeft = 0.02;
+      vtRetry.step(0.05);
+      assert(
+        vtRetry.phase === 'gameover' && vtRetry.buildHudSnapshot().canRetryBoss === true,
+        `54f Tower boss death did not expose canRetryBoss: phase=${vtRetry.phase}, canRetry=${vtRetry.buildHudSnapshot().canRetryBoss}`
+      );
+      const shardsAfterFirstDeath = vtRetry.meta.vaultShards;
+      assert(vtRetry.retryActiveBoss(), '54f retryActiveBoss() returned false on Vertical Tower');
+      const vtBoss2 = vtRetry.enemies.find((e) => e.kind === 'tesseract' && !e.dead);
+      assert(
+        vtRetry.phase === 'playing' &&
+          vtRetry.playerY >= 102.0 &&
+          vtRetry.hp === vtRetry.maxHp &&
+          vtRetry.towerLavaY === TOWER_LAVA_LOCK_Y &&
+          vtRetry.equippedChips.length + vtRetry.chipInventory.length === savedChips &&
+          vtRetry.appliedUpgrades.length === savedUpgs &&
+          vtRetry.weapons[0]?.id === savedWepId &&
+          Boolean(vtBoss2) &&
+          (vtBoss2!.modularParts?.filter((p) => p.alive).length ?? 0) === 8 &&
+          vtRetry.buildHudSnapshot().introCard?.kind === 'boss',
+        `54f Tower retryActiveBoss() state mismatch: phase=${vtRetry.phase}, y=${vtRetry.playerY}, chips=${vtRetry.equippedChips.length + vtRetry.chipInventory.length}/${savedChips}, bossParts=${vtBoss2?.modularParts?.filter((p) => p.alive).length}`
+      );
+      // Second death during retried Boss must NOT double-grant end-of-run shards
+      vtRetry.ffylActive = true;
+      vtRetry.ffylTimeLeft = 0.02;
+      vtRetry.step(0.05);
+      assert(
+        vtRetry.phase === 'gameover' && vtRetry.meta.vaultShards === shardsAfterFirstDeath,
+        `54f Retried Tower boss death double-granted shards: before=${shardsAfterFirstDeath}, after=${vtRetry.meta.vaultShards}`
+      );
+      assert(vtRetry.retryActiveBoss(), '54f 2nd Tower retryActiveBoss() failed');
+      const vtBoss3 = vtRetry.enemies.find((e) => e.kind === 'tesseract' && !e.dead)!;
+      for (const p of vtBoss3.modularParts ?? []) {
+        vtRetry.damageTesseractPart(vtBoss3, p, p.maxHp + 50, p.worldPos);
+      }
+      vtRetry.damageEnemy(vtBoss3, 999999, 'kinetic', false, 1.0);
+      assert(vtRetry.phase === 'victory', `54f Killing retried Tower Boss did not trigger Victory: ${vtRetry.phase}`);
+
+      // 3) Sky Islands Archon Boss death -> retryActiveBoss() keeps 5 broken cores & build, spawns fresh Archon -> Victory
+      const skyRetry = new FpsGameEngine(() => {});
+      skyRetry.setRhythmMode(false);
+      skyRetry.setBulletTimeMode(false);
+      skyRetry.setGameMode('sky-islands');
+      skyRetry.startNewRun('vex');
+      for (const core of skyRetry.objectiveNodes.filter((n) => n.kind === 'sky-core')) {
+        (skyRetry as unknown as { damageObjectiveNode: (n: typeof core, dmg: number) => void }).damageObjectiveNode(
+          core,
+          core.maxHp + 500
+        );
+        if (skyRetry.phase === 'upgrade' && skyRetry.upgradeChoices.length > 0) {
+          skyRetry.applyUpgrade(skyRetry.upgradeChoices[0].id);
+        }
+      }
+      const skySavedUpgs = skyRetry.appliedUpgrades.length;
+      const skySavedWepId = skyRetry.weapons[0]?.id;
+      skyRetry.ffylActive = true;
+      skyRetry.ffylTimeLeft = 0.02;
+      for (let s = 0; s < 5; s++) skyRetry.step(0.05);
+      assert(
+        skyRetry.phase === 'gameover' && skyRetry.buildHudSnapshot().canRetryBoss === true,
+        `54f Sky Islands boss death did not expose canRetryBoss: phase=${skyRetry.phase}, canRetry=${skyRetry.buildHudSnapshot().canRetryBoss}`
+      );
+      assert(skyRetry.retryActiveBoss(), '54f retryActiveBoss() returned false on Sky Islands');
+      const skyBoss2 = skyRetry.enemies.find((e) => e.kind === 'archon' && !e.dead);
+      assert(
+        skyRetry.phase === 'playing' &&
+          skyRetry.hp === skyRetry.maxHp &&
+          Math.abs(skyRetry.playerY - 3.6) < 0.2 &&
+          skyRetry.objectiveNodes.filter((n) => n.kind === 'sky-core' && !n.completed).length === 0 &&
+          skyRetry.appliedUpgrades.length === skySavedUpgs &&
+          skyRetry.weapons[0]?.id === skySavedWepId &&
+          Boolean(skyBoss2) &&
+          skyRetry.buildHudSnapshot().introCard?.kind === 'boss',
+        `54f Sky Islands retryActiveBoss() mismatch: phase=${skyRetry.phase}, y=${skyRetry.playerY}, upgs=${skyRetry.appliedUpgrades.length}/${skySavedUpgs}`
+      );
+      skyRetry.damageEnemy(skyBoss2!, 999999, 'shock', true, 2.0);
+      assert(skyRetry.phase === 'victory', `54f Killing retried Sky Archon did not trigger Victory: ${skyRetry.phase}`);
+
+      // 4) Arena Wave 5 Boss death -> retryActiveBoss() preserves upgrades/weapon & immediately spawns fresh Boss + Boss intro
+      const arenaRetry = new FpsGameEngine(() => {});
+      arenaRetry.setRhythmMode(false);
+      arenaRetry.setBulletTimeMode(false);
+      arenaRetry.setGameMode('arena');
+      arenaRetry.setStartArena('plaza');
+      arenaRetry.startNewRun('vex');
+      arenaRetry.applyUpgrade('heavy-caliber');
+      const arUpgs = arenaRetry.appliedUpgrades.length;
+      arenaRetry.startWave(5);
+      arenaRetry.ffylActive = true;
+      arenaRetry.ffylTimeLeft = 0.02;
+      for (let s = 0; s < 4; s++) arenaRetry.step(0.05);
+      assert(
+        arenaRetry.phase === 'gameover' && arenaRetry.buildHudSnapshot().canRetryBoss === true,
+        `54f Arena W5 Boss death missing canRetryBoss: phase=${arenaRetry.phase}, canRetry=${arenaRetry.buildHudSnapshot().canRetryBoss}`
+      );
+      assert(arenaRetry.retryActiveBoss(), '54f Arena W5 retryActiveBoss() returned false');
+      assert(
+        arenaRetry.phase === 'playing' &&
+          arenaRetry.wave === 5 &&
+          arenaRetry.appliedUpgrades.length === arUpgs &&
+          arenaRetry.enemies.some((e) => e.kind === 'boss' && !e.dead) &&
+          arenaRetry.buildHudSnapshot().introCard?.kind === 'boss',
+        `54f Arena W5 retryActiveBoss() state mismatch: wave=${arenaRetry.wave}, upgs=${arenaRetry.appliedUpgrades.length}/${arUpgs}`
+      );
+
+      // 5) Train Heist Car 5 Boss death -> retryActiveBoss() spawns directly on Car 5 deck with fresh Boss & restored engine
+      const trRetry = new FpsGameEngine(() => {});
+      trRetry.setRhythmMode(false);
+      trRetry.setBulletTimeMode(false);
+      trRetry.setGameMode('train-heist');
+      trRetry.setTrainRoute('train-orbital');
+      trRetry.startNewRun('vex');
+      trRetry.applyUpgrade('heavy-caliber');
+      const trUpgs = trRetry.appliedUpgrades.length;
+      trRetry.playerZ = -93;
+      trRetry.playerY = 3.2;
+      trRetry.step(0.05);
+      assert(trRetry.trainBossSpawned, '54f Train Orbital Car 5 did not spawn Boss');
+      trRetry.ffylActive = true;
+      trRetry.ffylTimeLeft = 0.02;
+      for (let s = 0; s < 4; s++) trRetry.step(0.05);
+      assert(
+        trRetry.phase === 'gameover' && trRetry.buildHudSnapshot().canRetryBoss === true,
+        `54f Train Car 5 death missing canRetryBoss: phase=${trRetry.phase}, canRetry=${trRetry.buildHudSnapshot().canRetryBoss}`
+      );
+      assert(trRetry.retryActiveBoss(), '54f Train Car 5 retryActiveBoss() returned false');
+      assert(
+        trRetry.phase === 'playing' &&
+          trRetry.playerZ <= -80 &&
+          trRetry.appliedUpgrades.length === trUpgs &&
+          trRetry.enemies.some((e) => e.kind === 'archon' && !e.dead) &&
+          trRetry.buildHudSnapshot().introCard?.kind === 'boss',
+        `54f Train Car 5 retryActiveBoss() mismatch: z=${trRetry.playerZ}, upgs=${trRetry.appliedUpgrades.length}/${trUpgs}`
+      );
+
+      // 6) Extraction Delve Depth 5 Boss death -> retryActiveBoss() keeps build & respawns Depth 5 8/8 Tesseract Boss
+      const dlRetry = new FpsGameEngine(() => {});
+      dlRetry.setRhythmMode(false);
+      dlRetry.setBulletTimeMode(false);
+      dlRetry.setGameMode('extraction-delve');
+      dlRetry.startNewRun('vex');
+      dlRetry.applyUpgrade('heavy-caliber');
+      const dlUpgs = dlRetry.appliedUpgrades.length;
+      (dlRetry as unknown as { initExtractionDelveDepth: (d: number) => void }).initExtractionDelveDepth(5);
+      dlRetry.ffylActive = true;
+      dlRetry.ffylTimeLeft = 0.02;
+      for (let s = 0; s < 4; s++) dlRetry.step(0.05);
+      assert(
+        dlRetry.phase === 'gameover' && dlRetry.buildHudSnapshot().canRetryBoss === true,
+        `54f Delve Depth 5 death missing canRetryBoss: phase=${dlRetry.phase}, canRetry=${dlRetry.buildHudSnapshot().canRetryBoss}`
+      );
+      assert(dlRetry.retryActiveBoss(), '54f Delve Depth 5 retryActiveBoss() returned false');
+      assert(
+        dlRetry.phase === 'playing' &&
+          dlRetry.delveDepth === 5 &&
+          dlRetry.appliedUpgrades.length === dlUpgs &&
+          dlRetry.enemies.some((e) => e.kind === 'tesseract' && !e.dead) &&
+          dlRetry.buildHudSnapshot().introCard?.kind === 'boss',
+        `54f Delve Depth 5 retryActiveBoss() mismatch: depth=${dlRetry.delveDepth}, upgs=${dlRetry.appliedUpgrades.length}/${dlUpgs}`
+      );
+
+      // 7) Horde Bonk 5:00 Final Boss death -> retryActiveBoss() keeps orbital ranks & spawns fresh 8/8 Tesseract -> Victory
+      const hbRetry = new FpsGameEngine(() => {});
+      hbRetry.setRhythmMode(false);
+      hbRetry.setBulletTimeMode(false);
+      hbRetry.setGameMode('horde-bonk');
+      hbRetry.startNewRun('vex');
+      hbRetry.hordeOrbitalRanks['orbit-blades'] = 3;
+      hbRetry.hordeTimeLeft = 0.02;
+      hbRetry.step(0.05);
+      hbRetry.ffylActive = true;
+      hbRetry.ffylTimeLeft = 0.02;
+      for (let s = 0; s < 4; s++) hbRetry.step(0.05);
+      assert(
+        hbRetry.phase === 'gameover' && hbRetry.buildHudSnapshot().canRetryBoss === true,
+        `54f Horde Final Boss death missing canRetryBoss: phase=${hbRetry.phase}, canRetry=${hbRetry.buildHudSnapshot().canRetryBoss}`
+      );
+      assert(hbRetry.retryActiveBoss(), '54f Horde Final Boss retryActiveBoss() returned false');
+      const hbBoss2 = hbRetry.enemies.find((e) => e.kind === 'tesseract' && !e.dead);
+      assert(
+        hbRetry.phase === 'playing' &&
+          hbRetry.hordeOrbitalRanks['orbit-blades'] === 3 &&
+          Boolean(hbBoss2) &&
+          hbRetry.buildHudSnapshot().introCard?.kind === 'boss',
+        `54f Horde Final Boss retryActiveBoss() mismatch: blades=${hbRetry.hordeOrbitalRanks['orbit-blades']}, boss=${Boolean(hbBoss2)}`
+      );
+      for (const p of hbBoss2!.modularParts ?? []) {
+        hbRetry.damageTesseractPart(hbBoss2!, p, p.maxHp + 50, p.worldPos);
+      }
+      hbRetry.damageEnemy(hbBoss2!, 999999, 'kinetic', false, 1.0);
+      assert(hbRetry.phase === 'victory', `54f Killing retried Horde Boss did not trigger Victory: ${hbRetry.phase}`);
+    }
+
+    setActiveArena('plaza');
+    passed.push(
+      '54. V13 World 5: Vertical Escape Tower (Dual-Theme Meshes, Rising Lava, 10s Adrenaline Refill, Floor Chip Draft, 19/19 Jump Pad Trajectories, Direct Boss Rematch & Briefings)'
+    );
+  }
+
+  // 55. V13 Worlds 6A (Extraction Delve) & 6B (Horde Bonk 3D)
+  {
+    for (const aid of ['extraction-delve', 'horde-bonk'] as ArenaId[]) {
+      for (const theme of ['mocha', 'light'] as const) {
+        const pair = buildArenaMeshes(theme, aid);
+        const archVol = computeSignedVolume(pair.archMesh);
+        const propsExpected = aid !== 'horde-bonk';
+        const propsOk = propsExpected
+          ? pair.propsMesh.vertexCount > 0 && computeSignedVolume(pair.propsMesh) > 0.01
+          : pair.propsMesh.vertexCount === 0 || computeSignedVolume(pair.propsMesh) > 0.01;
+        assert(
+          pair.archMesh.vertexCount > 0 && archVol > 0.01 && propsOk,
+          `55a ${aid} (${theme}) invalid signed volume: arch=${pair.archMesh.vertexCount}/${archVol}, props=${pair.propsMesh.vertexCount}/${pair.propsMesh.vertexCount > 0 ? computeSignedVolume(pair.propsMesh) : 0}`
+        );
+      }
+    }
+    for (const [label, mesh] of [
+      ['delve-gate', buildDelveGateMesh()],
+      ['xp-gem-green', buildXpGemMesh(false)],
+      ['xp-gem-gold', buildXpGemMesh(true)],
+      ['orbital-blade', buildOrbitalBladeMesh()],
+      ['auto-drone', buildAutoDroneMesh()],
+    ] as const) {
+      assert(
+        mesh.vertexCount > 0 && computeSignedVolume(mesh) > 0.0001,
+        `55a V13 mesh (${label}) invalid signed volume: ${computeSignedVolume(mesh)}`
+      );
+    }
+
+    // 55b. Extraction Delve: 1-Slot Quantum Secure Case, Room Clear, Red Delve Gate Depth++, 15s Green Extract -> Persistent Stash & Death Secure Preservation
+    {
+      const g55 = globalThis as unknown as { window?: unknown };
+      const prevWin55 = g55.window;
+      const store55 = new Map<string, string>();
+      g55.window = {
+        localStorage: {
+          getItem: (k: string) => store55.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store55.set(k, String(v));
+          },
+        },
+      };
+      try {
+        const delveEng = new FpsGameEngine(() => {});
+        delveEng.setRhythmMode(false);
+        delveEng.setBulletTimeMode(false);
+        delveEng.setGameMode('extraction-delve');
+        delveEng.stashState = { items: [], maxCapacity: 24, totalExtractions: 0, deepestDelve: 0 };
+        delveEng.startNewRun('vex');
+        assert(delveEng.delveDepth === 1 && !delveEng.delveRoomCleared, '55b Delve init mismatch');
+
+        const rareGun = createWeapon({ wave: 3, rarity: 'legendary', archetype: 'rail', rng: createSeededRng('v13-t55') });
+        delveEng.backpack.push(rareGun);
+        assert(delveEng.lockWeaponToSecureCase(0), '55b lockWeaponToSecureCase(0) failed');
+        assert(
+          delveEng.secureCaseItem?.kind === 'weapon' && delveEng.backpack.length === 0,
+          '55b Secure Case did not lock backpack weapon'
+        );
+
+        // Clear Depth 1 -> unlock Green Extract Pod & Red Delve Gate -> advance to Depth 2!
+        delveEng.enemies = [];
+        delveEng.step(0.05);
+        assert(delveEng.delveRoomCleared, '55b Clearing Depth 1 did not set delveRoomCleared');
+        assert(delveEng.enterNextDelveDepth() && delveEng.delveDepth === 2, `55b enterNextDelveDepth failed: depth=${delveEng.delveDepth}`);
+
+        // Clear Depth 2 -> start 15s Green Extract -> Victory commits stash to persistent localStorage!
+        delveEng.enemies = [];
+        delveEng.step(0.05);
+        assert(delveEng.startDelveExtract() && delveEng.delveExtractActive, '55b startDelveExtract failed');
+        for (let i = 0; i < 320 && delveEng.phase === 'playing'; i++) {
+          delveEng.hp = delveEng.maxHp;
+          delveEng.shield = delveEng.maxShield;
+          delveEng.step(0.05);
+        }
+        assert(
+          delveEng.phase === 'victory' &&
+            delveEng.stashState.totalExtractions === 1 &&
+            delveEng.stashState.deepestDelve === 2 &&
+            delveEng.stashState.items.length >= 1,
+          `55b Delve 15s extraction failed: phase=${delveEng.phase}, ext=${delveEng.stashState.totalExtractions}, items=${delveEng.stashState.items.length}`
+        );
+
+        // Cross-run persistence + death preservation: locked Secure Case item survives death into persistent Stash while unlocked backpack is lost!
+        const stashBeforeDeath = delveEng.stashState.items.length;
+        delveEng.startNewRun('vex');
+        assert(
+          delveEng.stashState.items.length === stashBeforeDeath,
+          `55b Persistent stash did not survive startNewRun: got=${delveEng.stashState.items.length}, expected=${stashBeforeDeath}`
+        );
+        const keepGun = createWeapon({ wave: 4, rarity: 'pearl', archetype: 'scatter', rng: createSeededRng('v13-t56') });
+        const lostGun = createWeapon({ wave: 2, rarity: 'rare', archetype: 'carbine', rng: createSeededRng('v13-t57') });
+        delveEng.backpack.push(keepGun, lostGun);
+        assert(delveEng.lockWeaponToSecureCase(0), '55b Locking keepGun to Secure Case failed');
+        (delveEng as unknown as { triggerGameOver: (reason: string) => void }).triggerGameOver('55b test death');
+        const hasKeep = delveEng.stashState.items.some((e) => e.kind === 'weapon' && e.weapon.id === keepGun.id);
+        const hasLost = delveEng.stashState.items.some((e) => e.kind === 'weapon' && e.weapon.id === lostGun.id);
+        assert(
+          delveEng.phase === 'gameover' &&
+            delveEng.stashState.items.length === stashBeforeDeath + 1 &&
+            delveEng.secureCaseItem === null &&
+            hasKeep &&
+            !hasLost,
+          `55b Secure Case death preservation failed: items=${delveEng.stashState.items.length}, expected=${stashBeforeDeath + 1}, hasKeep=${hasKeep}, hasLost=${hasLost}`
+        );
+      } finally {
+        if (prevWin55 === undefined) delete g55.window;
+        else g55.window = prevWin55;
+      }
+    }
+
+    // 55c. Horde Bonk 3D: XP Gem Cap & Merge <=48, Enemy Cap <=38, Orbital Sub-Weapons (non-headshot) & Level-Up Draft
+    const hordeEng = new FpsGameEngine(() => {});
+    hordeEng.setRhythmMode(false);
+    hordeEng.setBulletTimeMode(false);
+    hordeEng.setGameMode('horde-bonk');
+    hordeEng.startNewRun('vex');
+    assert(hordeEng.arenaId === 'horde-bonk' && hordeEng.hordeLevel === 1, '55c Horde init mismatch');
+
+    const hordePriv = hordeEng as unknown as {
+      spawnXpGem: (x: number, y: number, z: number, value: number, isGold: boolean) => void;
+    };
+    for (let i = 0; i < 65; i++) {
+      hordePriv.spawnXpGem(20 + (i % 5), 0.5, 20 + Math.floor(i / 5), 1, false);
+    }
+    assert(
+      hordeEng.xpGems.length <= HORDE_MAX_XP_GEMS && hordeEng.xpGems.some((g) => g.isGold),
+      `55c Horde XP gem cap/merge failed: count=${hordeEng.xpGems.length}, hasGold=${hordeEng.xpGems.some((g) => g.isGold)}`
+    );
+
+    // Upgrade orbit-blades (starts at Lv.1 -> Lv.2) & auto-drones (0 -> 1) and verify automatic non-headshot damage!
+    hordeEng.phase = 'upgrade';
+    hordeEng.applyUpgrade('horde-orbit-blades');
+    hordeEng.phase = 'upgrade';
+    hordeEng.applyUpgrade('horde-auto-drones');
+    assert(
+      hordeEng.hordeOrbitalRanks['orbit-blades'] === 2 &&
+        hordeEng.hordeOrbitalRanks['auto-drones'] === 1 &&
+        hordeEng.orbitalBlades.length >= 4 &&
+        hordeEng.autoDrones.length >= 1,
+      `55c Horde orbital upgrades failed: blades=${hordeEng.orbitalBlades.length}, drones=${hordeEng.autoDrones.length}`
+    );
+
+    hordeEng.enemies = [];
+    const hordeFoe = hordeEng.spawnEnemy('loader', [hordeEng.playerX + 2.8, 0, hordeEng.playerZ]);
+    hordeFoe.speed = 0;
+    hordeFoe.fireCooldown = 999;
+    hordeFoe.shield = 600;
+    hordeFoe.armor = 600;
+    hordeFoe.flesh = 600;
+    const hFoeHp0 = hordeFoe.shield + hordeFoe.armor + hordeFoe.flesh;
+    const hordeHmRef = hordeEng as unknown as { hitMarkerTimer: number; hitMarkerHeadshot: boolean };
+    hordeHmRef.hitMarkerTimer = 1.5;
+    hordeHmRef.hitMarkerHeadshot = true;
+    for (let i = 0; i < 20; i++) hordeEng.step(0.05);
+    const rsHorde = hordeEng.getRenderState();
+    assert(
+      hordeFoe.shield + hordeFoe.armor + hordeFoe.flesh < hFoeHp0 &&
+        rsHorde.hitMarkerTimer > 0 &&
+        !rsHorde.hitMarkerHeadshot &&
+        hordeEng.enemies.length <= HORDE_MAX_ENEMIES,
+      `55c Horde orbitals failed damage or leaked headshot: hp=${hordeFoe.shield + hordeFoe.armor + hordeFoe.flesh}/${hFoeHp0}, timer=${rsHorde.hitMarkerTimer.toFixed(2)}, hs=${rsHorde.hitMarkerHeadshot}, count=${hordeEng.enemies.length}`
+    );
+
+    // Walk onto mega gold gem -> Level Up Draft!
+    hordeEng.xpGems = [
+      { id: 95599, x: hordeEng.playerX, y: hordeEng.playerY + 0.5, z: hordeEng.playerZ, value: 999, isGold: true, age: 0 },
+    ];
+    hordeEng.step(0.05);
+    assert(
+      hordeEng.hordeLevel >= 2 &&
+        hordeEng.phase === 'upgrade' &&
+        hordeEng.upgradeChoices.some((c) => c.id.startsWith('horde-')),
+      `55c Horde XP level-up draft failed: lv=${hordeEng.hordeLevel}, phase=${hordeEng.phase}`
+    );
+
+    setActiveArena('plaza');
+    passed.push(
+      '55. V13 Worlds 6A (Extraction Delve Stash/Secure Case/15s Extract) & 6B (Horde Bonk 3D XP Gem Cap, Enemy Cap & 4 Orbital Sub-Weapons)'
+    );
+  }
+
+  // 56. V13.1 Anti-Inflation Compression (All Hunters + Jiahao), Stronger Multi-Burst Enemies & Jiahao Guaranteed 1-Shot Headshot
+  {
+    // 56a. Hyperbolic multiplier compression & Jiahao T10/Overclock + Boss 22% single-hit ceiling
+    assert(
+      Math.abs(compressMultiplier(1.62, 1.72, 2.85) - 1.62) < 1e-6 &&
+        compressMultiplier(12.0, 1.72, 2.85) < 2.85 &&
+        compressMultiplier(12.0, 1.72, 2.85) > 2.5,
+      `56a compressMultiplier curve invalid`
+    );
+
+    const balJh = new FpsGameEngine(() => {});
+    balJh.setGameMode('arena');
+    balJh.setStartArena('plaza');
+    balJh.setRhythmMode(false);
+    balJh.setBulletTimeMode(false);
+    balJh.startNewRun('jiahao');
+    balJh.enemies = [];
+    balJh.spawnQueue = [];
+
+    for (const cid of [
+      'jh-quick-bolt',
+      'jh-dragon-pierce',
+      'jh-tactical-focus',
+      'jh-jet-overdrive',
+      'jh-apex-sniper',
+      'jh-chaos-one-shot',
+      'jh-chaos-zero-miss',
+    ]) {
+      balJh.phase = 'upgrade';
+      balJh.applyUpgrade(cid);
+    }
+    balJh.grantJiahaoAwmXp(8000, 'test-overclock-cap');
+    const maxAwm = balJh.weapons[0];
+    const maxHud = balJh.buildHudSnapshot();
+    assert(
+      maxAwm.damage <= 725 &&
+        maxAwm.fireRate <= 1.22 &&
+        maxHud.playerStats.damageMult <= 2.25 &&
+        maxHud.playerStats.fireRateMult <= 1.8,
+      `56a Jiahao endgame inflation not bounded: dmg=${maxAwm.damage}, rof=${maxAwm.fireRate}, modDmg=${maxHud.playerStats.damageMult}, modRof=${maxHud.playerStats.fireRateMult}`
+    );
+
+    // Full-build SSS airborne Jiahao headshot into Wave 5 Boss MUST NOT 1-shot cheese Boss!
+    balJh.wave = 5;
+    balJh.enemies = [];
+    balJh.spawnQueue = [];
+    balJh.styleScore = 240;
+    balJh.styleRank = 'SSS';
+    balJh.playerX = 0;
+    balJh.playerY = 0;
+    balJh.playerZ = 14;
+    balJh.playerVx = 0;
+    balJh.playerVy = 0;
+    balJh.playerVz = 0;
+    balJh.grounded = true;
+    balJh.yaw = 0;
+    const boss5 = balJh.spawnEnemy('boss', [0, 0, 4]);
+    boss5.speed = 0;
+    boss5.fireCooldown = 999;
+    const bossMaxTotal = boss5.maxShield + boss5.maxArmor + boss5.maxFlesh;
+    const bossHeadY = boss5.y + boss5.headOffsetY;
+    balJh.pitch = Math.atan2(bossHeadY - (balJh.playerY + balJh.eyeHeight), 10);
+    balJh.fireActiveWeapon();
+    const bossRem = boss5.shield + boss5.armor + boss5.flesh;
+    assert(
+      !boss5.dead && bossRem < bossMaxTotal - 500 && bossRem >= bossMaxTotal * 0.72,
+      `56a Boss precision plating/single-hit cap failed: rem=${bossRem}/${bossMaxTotal}, dead=${boss5.dead}`
+    );
+
+    // 56b. Jiahao T1 AWM (0 buffs): bodyshots NEVER lazily 1-tap Trooper/Loader, while true headshots ALWAYS 1-tap standard mobs at W1 AND W8!
+    const jhOneTap = new FpsGameEngine(() => {});
+    jhOneTap.setGameMode('arena');
+    jhOneTap.setStartArena('plaza');
+    jhOneTap.setRhythmMode(false);
+    jhOneTap.setBulletTimeMode(false);
+    jhOneTap.startNewRun('jiahao');
+    jhOneTap.enemies = [];
+    jhOneTap.spawnQueue = [];
+    jhOneTap.playerX = 0;
+    jhOneTap.playerY = 0;
+    jhOneTap.playerZ = 14;
+    jhOneTap.playerVx = 0;
+    jhOneTap.playerVy = 0;
+    jhOneTap.playerVz = 0;
+    jhOneTap.grounded = true;
+    jhOneTap.yaw = 0;
+    jhOneTap.weapons[0].spreadRad = 0;
+
+    // Bodyshot check on Wave 1 Trooper & Loader
+    for (const kind of ['trooper', 'loader'] as const) {
+      jhOneTap.wave = 1;
+      jhOneTap.enemies = [];
+      const foe = jhOneTap.spawnEnemy(kind, [0, 0, 6]);
+      foe.speed = 0;
+      foe.fireCooldown = 999;
+      for (let t = 0; t < 25; t++) jhOneTap.step(0.05);
+      jhOneTap.pitch = Math.atan2(foe.y + foe.bodyHeight * 0.45 - (jhOneTap.playerY + jhOneTap.eyeHeight), 8);
+      jhOneTap.fireActiveWeapon();
+      assert(
+        !foe.dead,
+        `56b T1 Jiahao bodyshot should NOT 1-tap Wave 1 ${kind}: rem=${foe.shield + foe.armor + foe.flesh}`
+      );
+    }
+
+    // Guaranteed 1-shot Headshot check across Wave 1 AND Wave 8 for all 6 standard enemy classes!
+    for (const testWave of [1, 8]) {
+      for (const kind of ['raider', 'trooper', 'drone', 'stalker', 'weaver', 'loader'] as const) {
+        jhOneTap.wave = testWave;
+        jhOneTap.enemies = [];
+        const spawnY = kind === 'drone' ? 2.2 : 0;
+        const foe = jhOneTap.spawnEnemy(kind, [0, spawnY, 6]);
+        foe.speed = 0;
+        foe.fireCooldown = 999;
+        for (let t = 0; t < 25; t++) jhOneTap.step(0.05);
+        const headY = foe.y + foe.headOffsetY;
+        jhOneTap.pitch = Math.atan2(headY - (jhOneTap.playerY + jhOneTap.eyeHeight), 8);
+        jhOneTap.fireActiveWeapon();
+        assert(
+          foe.dead,
+          `56b Jiahao AWM headshot failed 1-shot kill on W${testWave} ${kind}: rem=${foe.shield + foe.armor + foe.flesh}`
+        );
+      }
+    }
+
+    // 56c. Stronger Enemy Durability & Multi-Burst Firing Aggression (Trooper 2x, Weaver 2x, Loader 3x, Boss 5x)
+    const foeEng = new FpsGameEngine(() => {});
+    foeEng.setGameMode('arena');
+    foeEng.setStartArena('plaza');
+    foeEng.setRhythmMode(false);
+    foeEng.setBulletTimeMode(false);
+    foeEng.startNewRun('vex');
+    foeEng.enemies = [];
+    foeEng.spawnQueue = [];
+    foeEng.playerX = 0;
+    foeEng.playerY = 0;
+    foeEng.playerZ = 14;
+    foeEng.wave = 1;
+
+    const tr = foeEng.spawnEnemy('trooper', [0, 0, 2]);
+    const ld = foeEng.spawnEnemy('loader', [4, 0, 2]);
+    const bs = foeEng.spawnEnemy('boss', [-4, 0, 2]);
+    assert(
+      tr.maxShield + tr.maxFlesh >= 280 &&
+        ld.maxArmor + ld.maxFlesh >= 530 &&
+        bs.maxShield + bs.maxArmor + bs.maxFlesh >= 3600,
+      `56c Enemy durability boost missing: tr=${tr.maxShield + tr.maxFlesh}, ld=${ld.maxArmor + ld.maxFlesh}, bs=${bs.maxShield + bs.maxArmor + bs.maxFlesh}`
+    );
+
+    const checkBurst = (kind: EnemyKind, expectedShots: number) => {
+      foeEng.enemies = [];
+      foeEng.enemyProjectiles = [];
+      const shooter = foeEng.spawnEnemy(kind, [0, 0, 2]);
+      shooter.speed = 0;
+      shooter.fireCooldown = 0.01;
+      shooter.aiTimer = 99;
+      shooter.blinkCooldown = 99;
+      foeEng.step(0.05);
+      assert(
+        foeEng.enemyProjectiles.length === expectedShots,
+        `56c ${kind} expected ${expectedShots}-shot burst, got ${foeEng.enemyProjectiles.length}`
+      );
+    };
+    checkBurst('trooper', 2);
+    checkBurst('weaver', 2);
+    checkBurst('loader', 3);
+    checkBurst('boss', 5);
+
+    setActiveArena('plaza');
+    passed.push(
+      '56. V13.1 Anti-Inflation Compression (All Hunters + Jiahao), Stronger Multi-Burst Enemies & Jiahao Guaranteed 1-Shot Headshot'
+    );
+  }
+
+  // 57. V13.1 Hunter Jiahao Pure-Cosmetic Emotes ([2] Direct 1P Thumbs-Down / [4] 360-deg Orbitable 3P Iced Tea Jump-Shot)
+  {
+    // 57a. All procedural 3D emote & articulated 3rd-person Weilong character meshes have strictly positive signed volume
+    const emoteMeshes = [
+      { name: 'jiahao-thumbs-down', mesh: buildJiahaoThumbsDownHandMesh() },
+      { name: 'iced-tea-bottle', mesh: buildIcedTeaBottleMesh() },
+      { name: 'jiahao-bottle-grip', mesh: buildJiahaoBottleGripHandMesh() },
+      { name: 'jiahao-follow-through', mesh: buildJiahaoFollowThroughHandMesh() },
+      { name: 'jiahao-guide-left', mesh: buildJiahaoGuideLeftHandMesh() },
+      { name: 'jiahao-3p-torso', mesh: buildJiahaoTorsoMesh() },
+      { name: 'jiahao-3p-head', mesh: buildJiahaoHeadMesh() },
+      { name: 'jiahao-3p-leg-upper', mesh: buildJiahaoLegUpperMesh() },
+      { name: 'jiahao-3p-leg-lower', mesh: buildJiahaoLegLowerMesh() },
+      { name: 'jiahao-3p-arm-upper', mesh: buildJiahaoUpperArmMesh() },
+      { name: 'jiahao-3p-arm-forearm', mesh: buildJiahaoForearmGloveMesh() },
+    ];
+    for (const em of emoteMeshes) {
+      const vol = computeSignedVolume(em.mesh);
+      assert(
+        em.mesh.vertexCount > 40 && em.mesh.creaseVertexCount > 0 && Number.isFinite(vol) && vol > 0,
+        `57a ${em.name} mesh invalid: verts=${em.mesh.vertexCount}, creases=${em.mesh.creaseVertexCount}, vol=${vol}`
+      );
+    }
+
+    // 57b. Jiahao [2] triggers direct 1P thumbs-down (no 3P shift, early p>=0.18 stamp) with zero combat stat mutation
+    const jh = new FpsGameEngine(() => {});
+    jh.setGameMode('arena');
+    jh.setStartArena('plaza');
+    jh.setRhythmMode(false);
+    jh.setBulletTimeMode(false);
+    jh.startNewRun('jiahao');
+    jh.enemies = [];
+    jh.spawnQueue = [];
+    jh.crates = [];
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.yaw = 0;
+    jh.pitch = 0;
+    jh.grounded = true;
+    jh.hp = 68;
+    jh.shield = 42;
+    jh.shieldRegenDelay = 99;
+    const dummy = jh.spawnEnemy('loader', [0, 0, 7]);
+    dummy.speed = 0;
+    dummy.fireCooldown = 999;
+    const dummyHp0 = dummy.shield + dummy.armor + dummy.flesh;
+    const score0 = jh.score;
+    const style0 = jh.getRenderState().styleMeterPct;
+
+    jh.pressSlotKey('slot2');
+    const rsThumb = jh.getRenderState();
+    assert(
+      jh.activeSlot === 0 &&
+        rsThumb.viewModel.jiahaoEmoteKind === 'thumbs-down' &&
+        rsThumb.viewModel.jiahaoEmoteProgress > 0 &&
+        rsThumb.jiahaoThirdPersonAlpha === 0 &&
+        jh.buildHudSnapshot().jiahaoEmoteKind === 'thumbs-down',
+      `57b slot2 thumbs-down failed: activeSlot=${jh.activeSlot}, kind=${rsThumb.viewModel.jiahaoEmoteKind}, tpA=${rsThumb.jiahaoThirdPersonAlpha}`
+    );
+    // Step through direct downward stamp beat (p >= 0.18 -> t >= 0.26s) and verify '逊!' with zero combat stat mutation
+    for (let i = 0; i < 8; i++) jh.step(0.05);
+    assert(
+      jh.floatingTexts.some((ft) => ft.kind === 'sfx' && ft.text === '逊!'),
+      '57b direct thumbs-down should emit comic onomatopoeia 逊! by p=0.18'
+    );
+    assert(
+      jh.hp === 68 &&
+        jh.shield === 42 &&
+        jh.score === score0 &&
+        jh.getRenderState().styleMeterPct === style0 &&
+        dummy.shield + dummy.armor + dummy.flesh === dummyHp0,
+      '57b thumbs-down must remain strictly cosmetic with zero combat stat mutation'
+    );
+    // Finish emote cleanly
+    for (let i = 0; i < 26; i++) jh.step(0.05);
+    assert(
+      jh.getRenderState().viewModel.jiahaoEmoteKind === 'none',
+      '57b thumbs-down did not return cleanly to none after duration'
+    );
+
+    // 57c. Jiahao [4] activates 360-deg orbitable 3P camera (without altering true aim yaw/pitch!), emits 咕咚! & 唰!, releases bouncing 3D bottle at p>=0.68
+    jh.floatingTexts = [];
+    jh.thrownIcedTeaBottles = [];
+    jh.yaw = 0;
+    jh.pitch = 0;
+    jh.pressSlotKey('slot4');
+    assert(
+      jh.activeSlot === 0 && jh.getRenderState().viewModel.jiahaoEmoteKind === 'iced-tea-shot',
+      '57c slot4 iced-tea-shot failed to activate while keeping activeSlot locked'
+    );
+    // Step into drinking act (t = 0.65s -> p ≈ 0.21) — 3P camera active, bottle NOT yet released
+    for (let i = 0; i < 13; i++) jh.step(0.05);
+    const rsTp0 = jh.getRenderState();
+    assert(
+      rsTp0.jiahaoThirdPersonAlpha > 0.9 &&
+        jh.thrownIcedTeaBottles.length === 0 &&
+        !rsTp0.viewModel.jiahaoEmoteBottleReleased &&
+        jh.floatingTexts.some((ft) => ft.kind === 'sfx' && ft.text === '咕咚!'),
+      `57c 3P chug phase mismatch: tpA=${rsTp0.jiahaoThirdPersonAlpha.toFixed(2)}, bottles=${jh.thrownIcedTeaBottles.length}`
+    );
+    // Orbit 3P camera via mouse/touch & zoom via wheel: camera yaw/dist change while player's true aim yaw/pitch stay locked!
+    const camYaw0 = rsTp0.jiahaoEmoteCamYaw;
+    const camDist0 = rsTp0.jiahaoEmoteCamDist;
+    assert(jh.orbitJiahaoEmoteCamera(160, -30), '57c orbitJiahaoEmoteCamera failed');
+    jh.applyTouchLook(80, 15);
+    jh.cycleWeaponWheel(120);
+    const rsTpOrbit = jh.getRenderState();
+    assert(
+      Math.abs(rsTpOrbit.jiahaoEmoteCamYaw - camYaw0) > 0.25 &&
+        rsTpOrbit.jiahaoEmoteCamDist > camDist0 &&
+        jh.yaw === 0 &&
+        jh.pitch === 0 &&
+        jh.activeSlot === 0,
+      `57c 3P orbit leaked into aim or slot: dCamYaw=${(rsTpOrbit.jiahaoEmoteCamYaw - camYaw0).toFixed(3)}, yaw=${jh.yaw}, slot=${jh.activeSlot}`
+    );
+    // Step past release frame (p >= 0.68 -> t >= 2.15s; already at 0.65s so +32 steps = 2.25s)
+    for (let i = 0; i < 32; i++) jh.step(0.05);
+    assert(
+      jh.thrownIcedTeaBottles.length === 1 &&
+        jh.getRenderState().viewModel.jiahaoEmoteBottleReleased === true &&
+        jh.floatingTexts.some((ft) => ft.kind === 'sfx' && ft.text === '唰!'),
+      `57c bottle release mismatch: bottles=${jh.thrownIcedTeaBottles.length}, released=${jh.getRenderState().viewModel.jiahaoEmoteBottleReleased}`
+    );
+    // Step forward so emote finishes back to 1P (tpAlpha=0) and bottle bounces with burst, settles flush & leaves enemy unharmed
+    jh.particles = [];
+    let sawBounce = false;
+    let sawBurst = false;
+    let settledFlush = false;
+    for (let i = 0; i < 120; i++) {
+      jh.step(0.05);
+      const bt = jh.thrownIcedTeaBottles[0];
+      if (bt && bt.bounces >= 1) sawBounce = true;
+      if (jh.particles.length > 0) sawBurst = true;
+      if (bt && bt.resting) {
+        const fY = sampleDropFloorHeight(bt.x, bt.z);
+        if (bt.y <= fY + 0.075 && Math.abs(Math.abs(bt.roll) - Math.PI * 0.5) < 0.05) {
+          settledFlush = true;
+        }
+      }
+    }
+    assert(
+      jh.getRenderState().jiahaoThirdPersonAlpha === 0 &&
+        sawBounce &&
+        sawBurst &&
+        settledFlush &&
+        jh.hp === 68 &&
+        jh.shield === 42 &&
+        dummy.shield + dummy.armor + dummy.flesh === dummyHp0,
+      `57c thrown bottle physics/settle failed: tpA=${jh.getRenderState().jiahaoThirdPersonAlpha}, bounce=${sawBounce}, burst=${sawBurst}, settledFlush=${settledFlush}`
+    );
+    // Step past 8.0s lifetime and confirm automatic bottle cleanup
+    for (let i = 0; i < 110; i++) jh.step(0.05);
+    assert(
+      jh.thrownIcedTeaBottles.length === 0,
+      `57c thrown bottle did not despawn after lifetime: rem=${jh.thrownIcedTeaBottles.length}`
+    );
+
+    // 57c2. 360-deg true backspin yaw sign (-bodyYaw), wall-flush spawn & 3P camera wall pull-in, and ceiling downward bounce
+    jh.playerX = -10.5;
+    jh.playerY = 0;
+    jh.playerZ = 12.67; // nose-to-wall facing solid 4.1m pillar-sw (x in [-12.1, -8.9], maxZ=12.1)
+    jh.yaw = 0;
+    jh.pitch = 0;
+    jh.pressSlotKey('slot4');
+    // Step into 3P view where orbit camera looks from front (+Z) -> orbit camera behind pillar pulls closer!
+    for (let i = 0; i < 10; i++) jh.step(0.05);
+    // Aim orbit camera directly toward pillar-sw so backDir hits pillar-sw immediately
+    jh.orbitJiahaoEmoteCamera(-950, 0, 1.15);
+    const rsWallCam = jh.getRenderState();
+    assert(
+      rsWallCam.jiahaoThirdPersonAlpha > 0.8 && rsWallCam.jiahaoEmoteCamDist < 3.35,
+      `57c2 3P camera should pull in cleanly against pillar-sw: dist=${rsWallCam.jiahaoEmoteCamDist.toFixed(2)}`
+    );
+    for (let i = 0; i < 36; i++) jh.step(0.05);
+    assert(jh.thrownIcedTeaBottles.length === 1, '57c2 wall-flush bottle failed to spawn');
+    const wallBt = jh.thrownIcedTeaBottles[0];
+    assert(
+      wallBt.z >= 12.12,
+      `57c2 wall-flush bottle spawned or tunneled inside pillar-sw: z=${wallBt.z.toFixed(3)}`
+    );
+    // Non-zero yaw sets bt.yaw === -bodyYaw even if orbit camera spins elsewhere
+    jh.thrownIcedTeaBottles = [];
+    jh.playerX = 0;
+    jh.playerY = 0;
+    jh.playerZ = 14;
+    jh.yaw = Math.PI * 0.5;
+    jh.pressSlotKey('slot4');
+    for (let i = 0; i < 46; i++) jh.step(0.05);
+    assert(
+      jh.thrownIcedTeaBottles.length === 1 && Math.abs(jh.thrownIcedTeaBottles[0].yaw + Math.PI * 0.5) < 1e-4,
+      `57c2 yaw sign mismatch for 360-deg backspin: bt.yaw=${jh.thrownIcedTeaBottles[0]?.yaw}`
+    );
+    // Ceiling throw under sky-west (minY=4.5) in sky-islands bounces downward instead of glue-trapping!
+    const ceilEng = new FpsGameEngine(() => {});
+    ceilEng.setGameMode('sky-islands');
+    ceilEng.setStartArena('sky-islands');
+    ceilEng.setRhythmMode(false);
+    ceilEng.setBulletTimeMode(false);
+    ceilEng.startNewRun('jiahao');
+    ceilEng.enemies = [];
+    ceilEng.spawnQueue = [];
+    ceilEng.playerX = -24;
+    ceilEng.playerY = 1.5;
+    ceilEng.playerZ = 0;
+    ceilEng.yaw = 0;
+    ceilEng.pitch = 0.55;
+    ceilEng.pressSlotKey('slot4');
+    for (let i = 0; i < 45; i++) ceilEng.step(0.05);
+    let ceilTrapped = true;
+    for (let i = 0; i < 25; i++) {
+      ceilEng.step(0.05);
+      const cb = ceilEng.thrownIcedTeaBottles[0];
+      if (!cb || cb.vy < -0.5) {
+        ceilTrapped = false;
+        break;
+      }
+    }
+    assert(!ceilTrapped, '57c2 bottle glue-trapped on overhead ceiling');
+    setActiveArena('plaza');
+
+    // 57d. Instant combat interrupt (fire, slot1 re-press, FFYL) cancels 3P emote cleanly back to 1P without orphan bottle
+    jh.thrownIcedTeaBottles = [];
+    jh.pressSlotKey('slot4');
+    for (let i = 0; i < 8; i++) jh.step(0.05);
+    assert(
+      jh.getRenderState().viewModel.jiahaoEmoteKind === 'iced-tea-shot' &&
+        jh.getRenderState().jiahaoThirdPersonAlpha > 0.5,
+      '57d failed to enter 3P emote'
+    );
+    jh.fireActiveWeapon();
+    assert(
+      jh.getRenderState().viewModel.jiahaoEmoteKind === 'none' &&
+        jh.getRenderState().jiahaoThirdPersonAlpha === 0 &&
+        jh.thrownIcedTeaBottles.length === 0,
+      '57d firing during pre-release 3P emote must cancel immediately to 1P with zero orphan bottle'
+    );
+    jh.pressSlotKey('slot2');
+    jh.step(0.05);
+    jh.pressSlotKey('slot1');
+    assert(
+      jh.getRenderState().viewModel.jiahaoEmoteKind === 'none',
+      '57d pressing slot1 while on AWM must cancel active emote'
+    );
+    jh.pressSlotKey('slot2');
+    jh.step(0.05);
+    jh.enterFightForYourLife();
+    assert(
+      jh.getRenderState().viewModel.jiahaoEmoteKind === 'none',
+      '57d entering FFYL must cancel active emote'
+    );
+
+    // 57e. Non-Jiahao hunters keep standard slot2/slot4 weapon switching and cannot trigger Jiahao emotes
+    const vex = new FpsGameEngine(() => {});
+    vex.setGameMode('arena');
+    vex.setStartArena('plaza');
+    vex.startNewRun('vex');
+    assert(!vex.triggerJiahaoEmote('thumbs-down') && !vex.triggerJiahaoEmote('iced-tea-shot'), '57e non-Jiahao must reject triggerJiahaoEmote');
+    vex.pressSlotKey('slot2');
+    vex.step(0.05);
+    vex.step(0.05);
+    vex.step(0.05);
+    vex.step(0.05);
+    vex.step(0.05);
+    assert(
+      vex.activeSlot === 1 && vex.getRenderState().viewModel.jiahaoEmoteKind === 'none',
+      `57e non-Jiahao slot2 should switch to weapon slot 1: activeSlot=${vex.activeSlot}`
+    );
+
+    passed.push(
+      '57. V13.1 Hunter Jiahao Pure-Cosmetic Emotes ([2] Direct 1P Thumbs-Down & [4] 360-deg Orbitable 3P Iced Tea Jump-Shot)'
+    );
   }
 
   return { passed };

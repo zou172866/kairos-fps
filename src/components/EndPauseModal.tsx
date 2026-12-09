@@ -1,36 +1,31 @@
-import { useState, type CSSProperties } from 'react';
-import { KNIFE_SKINS } from '../engine/knifeGeometry';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ARENA_CONFIGS } from '../game/arenaLayout';
-import { formatKeyCode } from '../game/keybinds';
 import {
   formatDurationClock,
-  GRENADE_MODS,
   MAYHEM_LEVELS,
   NAMED_LEGENDARY_MAP,
   RARITY_TABLE,
   SPEEDRUN_COURSE_MAP,
   STYLE_RANK_META,
 } from '../game/lootGenerator';
-import { MUSIC_TRACK_LIST, MUSIC_TRACK_MAP } from '../game/musicTracks';
-import {
-  FPS_LIMIT_OPTIONS,
-  GRAPHICS_PRESETS,
-  RESOLUTION_SCALE_OPTIONS,
-  type ArenaId,
-  type CrosshairPrefs,
-  type FpsLimitOption,
-  type GraphicsPresetId,
-  type GrenadeModId,
-  type HudSnapshot,
-  type KeyAction,
-  type KnifeSkinId,
-  type LineworkMode,
-  type MusicSelectionId,
-  type ResolutionScaleOption,
-  type ThemeMode,
+import type {
+  ArenaId,
+  CrosshairPrefs,
+  FpsLimitOption,
+  GraphicsPresetId,
+  GrenadeModId,
+  HudSnapshot,
+  JiahaoMissPenaltyMode,
+  KeyAction,
+  KnifeSkinId,
+  LineworkMode,
+  MusicSelectionId,
+  ResolutionScaleOption,
+  TacticalStanceMode,
+  SfxProfileId,
+  ThemeMode,
 } from '../game/types';
-import { CrosshairPanel } from './CrosshairPanel';
-import { KeybindPanel } from './KeybindPanel';
+import { SettingsTabs } from './SettingsTabs';
 
 interface EndPauseModalProps {
   hud: HudSnapshot;
@@ -44,12 +39,20 @@ interface EndPauseModalProps {
   resolutionScale: ResolutionScaleOption;
   msaaOn: boolean;
   impactFrameOn: boolean;
+  jiahaoVoicesOn: boolean;
+  sfxProfile: SfxProfileId;
+  jiahaoMissPenaltyMode: JiahaoMissPenaltyMode;
+  killBroadcastOn: boolean;
   fpsLimit: FpsLimitOption;
   showFps: boolean;
   onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
   onChangeResolutionScale: (scale: ResolutionScaleOption) => void;
   onToggleMsaa: () => void;
   onToggleImpactFrame: () => void;
+  onToggleJiahaoVoices: () => void;
+  onChangeSfxProfile: (profile: SfxProfileId) => void;
+  onChangeJiahaoMissPenaltyMode: (mode: JiahaoMissPenaltyMode) => void;
+  onToggleKillBroadcast: () => void;
   onChangeFpsLimit: (limit: FpsLimitOption) => void;
   onToggleShowFps: () => void;
   landscapeActive?: boolean;
@@ -58,8 +61,13 @@ interface EndPauseModalProps {
   onSelectKnifeSkin: (skin: KnifeSkinId) => void;
   onToggleRhythmMode: (enabled: boolean) => void;
   onToggleBulletTime: (enabled: boolean) => void;
+  onToggleRecoilJump?: (enabled: boolean) => void;
   onRebindKey: (action: KeyAction, code: string) => void;
+  onRebindJiahaoJetKey: (code: string) => void;
   onToggleMovementMode: (kind: 'sprint' | 'crouch', enabled: boolean) => void;
+  onChangeTacticalStanceMode: (mode: TacticalStanceMode) => void;
+  onToggleTacticalStanceTrigger: (toggle: boolean) => void;
+  onToggleLaserDefault: (enabled: boolean) => void;
   onResetKeybinds: () => void;
   onChangeCrosshairPrefs: (prefs: CrosshairPrefs) => void;
   onResetCrosshairPrefs: () => void;
@@ -74,6 +82,7 @@ interface EndPauseModalProps {
   onNextSpeedrunCourse: () => void;
   onStartSpeedrunRush: () => void;
   onContinueNextTier: () => void;
+  onRetryBoss: () => void;
   onRetryCampaignStage: () => void;
   onRestartCampaignFromStart: () => void;
   onBackTitle: () => void;
@@ -105,6 +114,12 @@ function formatArenaBadge(id: ArenaId): { label: string; cls: string } {
       return { label: '速通4', cls: 'is-speedrun' };
     case 'speedrun-5':
       return { label: '速通5', cls: 'is-speedrun' };
+    case 'vertical-tower':
+      return { label: '逃生塔', cls: 'is-citadel' };
+    case 'extraction-delve':
+      return { label: '深潜', cls: 'is-train' };
+    case 'horde-bonk':
+      return { label: '割草3D', cls: 'is-sky' };
     default:
       return { label: '广场', cls: '' };
   }
@@ -122,12 +137,20 @@ export function EndPauseModal({
   resolutionScale,
   msaaOn,
   impactFrameOn,
+  jiahaoVoicesOn,
+  sfxProfile,
+  jiahaoMissPenaltyMode,
+  killBroadcastOn,
   fpsLimit,
   showFps,
   onChangeGraphicsPreset,
   onChangeResolutionScale,
   onToggleMsaa,
   onToggleImpactFrame,
+  onToggleJiahaoVoices,
+  onChangeSfxProfile,
+  onChangeJiahaoMissPenaltyMode,
+  onToggleKillBroadcast,
   onChangeFpsLimit,
   onToggleShowFps,
   landscapeActive = false,
@@ -136,8 +159,13 @@ export function EndPauseModal({
   onSelectKnifeSkin,
   onToggleRhythmMode,
   onToggleBulletTime,
+  onToggleRecoilJump,
   onRebindKey,
+  onRebindJiahaoJetKey,
   onToggleMovementMode,
+  onChangeTacticalStanceMode,
+  onToggleTacticalStanceTrigger,
+  onToggleLaserDefault,
   onResetKeybinds,
   onChangeCrosshairPrefs,
   onResetCrosshairPrefs,
@@ -152,6 +180,7 @@ export function EndPauseModal({
   onNextSpeedrunCourse,
   onStartSpeedrunRush,
   onContinueNextTier,
+  onRetryBoss,
   onRetryCampaignStage,
   onRestartCampaignFromStart,
   onBackTitle,
@@ -162,32 +191,82 @@ export function EndPauseModal({
 }: EndPauseModalProps) {
   const isVictory = hud.phase === 'victory';
   const isGameOver = hud.phase === 'gameover';
-  const [showKeybinds, setShowKeybinds] = useState(false);
-  const [showCrosshair, setShowCrosshair] = useState(false);
+  const canRetryBoss = Boolean(hud.canRetryBoss);
+  const bossRetryShortLabel =
+    hud.gameMode === 'vertical-tower'
+      ? '🧊 重战塔顶 Boss'
+      : hud.gameMode === 'sky-islands'
+        ? '🔥 重战空岛 Boss'
+        : hud.gameMode === 'train-heist'
+          ? '🚂 重战 5 车 Boss'
+          : hud.gameMode === 'extraction-delve'
+            ? '🔐 重战深潜 Boss'
+            : hud.gameMode === 'horde-bonk'
+              ? '⚡ 重战割草 Boss'
+              : `⚔ 重战 W${hud.wave} Boss`;
+  const bossRetryFullLabel =
+    hud.gameMode === 'vertical-tower'
+      ? '🧊 直接再战塔顶 Boss（保留构筑）'
+      : hud.gameMode === 'sky-islands'
+        ? '🔥 直接再战空岛 Boss（保留构筑）'
+        : hud.gameMode === 'train-heist'
+          ? '🚂 直接再战列车 5 车 Boss（保留构筑）'
+          : hud.gameMode === 'extraction-delve'
+            ? '🔐 直接再战深潜 5 层 Boss（保留构筑）'
+            : hud.gameMode === 'horde-bonk'
+              ? '⚡ 直接再战割草 Boss（保留构筑）'
+              : `⚔ 直接再战第 ${hud.wave} 波 Boss（保留构筑）`;
+  const bossRestartFromZeroLabel =
+    hud.gameMode === 'vertical-tower'
+      ? '⏮ 从底层 0m 重爬'
+      : hud.gameMode === 'sky-islands'
+        ? '⏮ 重开空岛本局'
+        : hud.gameMode === 'train-heist'
+          ? '⏮ 从 1 车重打列车'
+          : hud.gameMode === 'extraction-delve'
+            ? '⏮ 从第 1 层重开深潜'
+            : '⏮ 从头重开本局';
+  const [settingsWide, setSettingsWide] = useState(false);
+
+  const primaryRetryRef = useRef<() => void>(() => {});
+  primaryRetryRef.current = () => {
+    if (canRetryBoss) {
+      onRetryBoss();
+    } else if (hud.campaignActive) {
+      onRetryCampaignStage();
+    } else if (hud.gameMode === 'speedrun') {
+      onRestartSpeedrun();
+    } else {
+      onRestart();
+    }
+  };
+
+  // V12.2.4 Quick-restart keyboard shortcut (R / Enter) on minimal GameOver modal:
+  // openedAt is captured ONCE per gameover entry via ref-backed callback (immune to async pointerlock HUD re-renders),
+  // ignores modifier chords (Ctrl/Cmd/Alt) and never hijacks Enter when a secondary button/link is focused.
+  useEffect(() => {
+    if (!isGameOver) return;
+    const openedAt = performance.now();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (performance.now() - openedAt < 350) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Enter' && target?.closest('button, a, [role="button"]')) return;
+      if (e.code === 'KeyR' || e.code === 'Enter') {
+        e.preventDefault();
+        primaryRetryRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGameOver]);
 
   const maxStyleInfo = STYLE_RANK_META[hud.maxStyleRankRun];
-  const activePresetMeta =
-    GRAPHICS_PRESETS.find((p) => p.id === graphicsPreset) ?? GRAPHICS_PRESETS[1];
   const mayhemDef = MAYHEM_LEVELS[hud.mayhemLevel] ?? MAYHEM_LEVELS[0];
   const arenaCfg = ARENA_CONFIGS[hud.arenaId];
   const arenaBadge = formatArenaBadge(hud.arenaId);
-  const kGrenade = formatKeyCode(hud.controlPrefs.keybinds.grenade);
-  const kGrapple = formatKeyCode(hud.controlPrefs.keybinds.grapple);
-  const kCoin = formatKeyCode(hud.controlPrefs.keybinds.tossCoin);
-  const kInv = formatKeyCode(hud.controlPrefs.keybinds.inventory);
-  const isMusicMuted = !soundOn || hud.musicSelection === 'off' || hud.musicVolume <= 0.001;
-  const activeTrackMeta = MUSIC_TRACK_MAP[hud.activeMusicTrackId];
-  const handleCycleMusicTrack = (dir: -1 | 1) => {
-    if (MUSIC_TRACK_LIST.length === 0) return;
-    const currentTrackId =
-      hud.musicSelection === 'auto' || hud.musicSelection === 'off'
-        ? hud.activeMusicTrackId
-        : hud.musicSelection;
-    const idx = MUSIC_TRACK_LIST.findIndex((t) => t.id === currentTrackId);
-    const safeIdx = idx >= 0 ? idx : 0;
-    const nextIdx = (safeIdx + dir + MUSIC_TRACK_LIST.length) % MUSIC_TRACK_LIST.length;
-    onChangeMusicSelection(MUSIC_TRACK_LIST[nextIdx].id);
-  };
 
   // V10 Dedicated Victory / Heist Complete / Speedrun Clear Modal
   if (isVictory) {
@@ -205,7 +284,13 @@ export function EndPauseModal({
           ? 'HEIST COMPLETE!'
           : mode === 'sky-islands'
             ? 'ARCHIPELAGO CLEARED!'
-            : 'VAULT VICTORY!';
+            : mode === 'vertical-tower'
+              ? 'TOWER ESCAPED!'
+              : mode === 'extraction-delve'
+                ? 'EXTRACTION SECURED!'
+                : mode === 'horde-bonk'
+                  ? 'HORDE SURVIVED!'
+                  : 'VAULT VICTORY!';
 
     return (
       <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-label="通关胜利结算">
@@ -455,20 +540,171 @@ export function EndPauseModal({
     );
   }
 
+  // V12.2.4 Dedicated Zero-Scroll Minimal GameOver Modal (prominent instant-retry CTA, zero pause-settings clutter)
+  if (isGameOver) {
+    const retryLabel = canRetryBoss
+      ? bossRetryFullLabel
+      : hud.campaignActive
+        ? `↻ 重试当前关（${hud.campaignStageIndex + 1}/${hud.campaignTotalStages} · ${hud.campaignCurrentStageName}）`
+        : hud.gameMode === 'speedrun'
+          ? '⚡ 再跑一次'
+          : '↻ 重新再来一次';
+    const handlePrimaryRetry = () => {
+      if (canRetryBoss) {
+        onRetryBoss();
+      } else if (hud.campaignActive) {
+        onRetryCampaignStage();
+      } else if (hud.gameMode === 'speedrun') {
+        onRestartSpeedrun();
+      } else {
+        onRestart();
+      }
+    };
+    const rawBanner = hud.bannerText?.trim() ?? '';
+    const deathReason =
+      rawBanner.length > 0 && !rawBanner.includes('殊死一搏')
+        ? rawBanner
+        : `${arenaCfg.name} · ${hud.gameMode === 'speedrun' ? `${hud.speedrunTimerSec.toFixed(2)}s` : `第 ${hud.wave} 波`}`;
+    const hasTopRank = typeof hud.lastRunRank === 'number' && hud.lastRunRank >= 1 && hud.lastRunRank <= 5;
+    const newCodexCount = hud.newCodexDiscoveries.length;
+
+    return (
+      <div className="overlay-backdrop gameover-minimal-backdrop" role="dialog" aria-modal="true" aria-label="突围失败结算">
+        <div className="bl-card-wrap gameover-minimal-shell">
+          <section className="bl-card gameover-minimal-card">
+            <div className="bl-card-inner bl-stage">
+              <div className="bl-hazard-bar" aria-hidden="true" />
+              <div
+                className="bl-rarity-strip"
+                style={{ '--card-strip-color': 'var(--bl-flesh)' } as CSSProperties}
+              />
+              <div className="gameover-minimal-body">
+                <header className="gameover-minimal-head">
+                  <div className="gameover-minimal-title-row">
+                    <span className="bl-skew-badge gameover-minimal-badge">
+                      <span>NEW-U RECONSTRUCTION</span>
+                    </span>
+                    <span className="bl-tag bl-tabular gameover-minimal-stage">
+                      {hud.campaignActive
+                        ? `战役 ${hud.campaignStageIndex + 1}/${hud.campaignTotalStages}`
+                        : `${arenaBadge.label} ${hud.gameMode === 'speedrun' ? `${hud.speedrunTimerSec.toFixed(2)}s` : `W${hud.wave}`}`}
+                    </span>
+                  </div>
+                  <h2 className="gameover-minimal-title">突围失败</h2>
+                  <p className="gameover-minimal-reason">{deathReason}</p>
+                </header>
+
+                <div className="gameover-stat-row bl-tabular">
+                  <div className="gameover-stat-cell">
+                    <span className="gameover-stat-label">本局得分</span>
+                    <span className="gameover-stat-val is-score">{hud.score.toLocaleString()}</span>
+                    <span className="gameover-stat-sub">最高 {hud.bestScore.toLocaleString()}</span>
+                  </div>
+                  <div className="gameover-stat-cell">
+                    <span className="gameover-stat-label">战绩</span>
+                    <span className="gameover-stat-val">
+                      {hud.kills} 杀 · ◎{hud.headshots}
+                    </span>
+                    <span className="gameover-stat-sub" style={{ color: maxStyleInfo.color }}>
+                      {hud.maxStyleRankRun} {maxStyleInfo.title}
+                    </span>
+                  </div>
+                  <div className="gameover-stat-cell">
+                    <span className="gameover-stat-label">秘藏碎片</span>
+                    <span className="gameover-stat-val is-shard">+{hud.runShardsEarned} 💎</span>
+                    <span className="gameover-stat-sub">库存 {hud.meta.vaultShards}</span>
+                  </div>
+                </div>
+
+                {(hasTopRank || newCodexCount > 0) && (
+                  <div className="gameover-highlight-row bl-tabular" role="status">
+                    {hasTopRank && (
+                      <span className="bl-tag is-armor">🏆 刷新榜单第 #{hud.lastRunRank} 名</span>
+                    )}
+                    {newCodexCount > 0 && (
+                      <span className="bl-tag is-shield">★ 新解锁 {newCodexCount} 件红字图鉴</span>
+                    )}
+                  </div>
+                )}
+
+                <div className="gameover-actions">
+                  <button
+                    type="button"
+                    className="bl-btn is-primary gameover-retry-btn"
+                    onClick={handlePrimaryRetry}
+                  >
+                    <span className="gameover-retry-inner">
+                      <span>{retryLabel}</span>
+                      <kbd className="gameover-keycap">R / Enter</kbd>
+                    </span>
+                  </button>
+
+                  <div className="gameover-secondary-row">
+                    {canRetryBoss && hud.campaignActive && (
+                      <button
+                        type="button"
+                        className="bl-btn gameover-sec-btn"
+                        onClick={onRetryCampaignStage}
+                      >
+                        <span>🚩 从头重试本关</span>
+                      </button>
+                    )}
+                    {canRetryBoss && !hud.campaignActive && (
+                      <button
+                        type="button"
+                        className="bl-btn gameover-sec-btn"
+                        onClick={onRestart}
+                      >
+                        <span>{bossRestartFromZeroLabel}</span>
+                      </button>
+                    )}
+                    {hud.campaignActive && (
+                      <button
+                        type="button"
+                        className="bl-btn gameover-sec-btn"
+                        onClick={onRestartCampaignFromStart}
+                      >
+                        <span>⏮ 从第 1 关重开</span>
+                      </button>
+                    )}
+                    {!hud.campaignActive && hud.gameMode === 'speedrun' && hud.speedrunRushActive && (
+                      <button
+                        type="button"
+                        className="bl-btn gameover-sec-btn"
+                        onClick={onRestartSpeedrunRush}
+                      >
+                        <span>⏮ 重置马拉松</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="bl-btn gameover-sec-btn"
+                      onClick={onBackTitle}
+                    >
+                      <span>换猎人 / 回大厅</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="overlay-backdrop" role="dialog" aria-label={isGameOver ? '战局结算' : '战术暂停'}>
-      <div className={`bl-card-wrap ${showKeybinds || showCrosshair ? 'modal-wide' : 'modal-compact'}`}>
+    <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-label="战术暂停与设置">
+      <div className={`bl-card-wrap ${settingsWide ? 'modal-wide' : 'modal-settings'}`}>
         <section className="bl-card">
           <div className="bl-card-inner bl-stage modal-scroll-card">
             <div className="bl-hazard-bar" aria-hidden="true" />
             <header className="bl-card-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className="bl-skew-badge">
-                  <span>{isGameOver ? 'NEW-U RECONSTRUCTION' : 'ECHO-4 PAUSED'}</span>
+                  <span>ECHO-4 PAUSED</span>
                 </span>
-                <span style={{ fontSize: 14, fontWeight: 900 }}>
-                  {isGameOver ? '秘藏突围结束' : '视角已解锁 · 战术暂停'}
-                </span>
+                <span style={{ fontSize: 14, fontWeight: 900 }}>战术暂停 · 设置</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                 {hud.campaignActive && (
@@ -487,15 +723,14 @@ export function EndPauseModal({
                     ⏱ 子弹时间
                   </span>
                 )}
-                <span
-                  className={`bl-tag bl-tabular ${hud.mayhemLevel > 0 ? 'is-flesh' : ''}`}
-                  style={{ fontSize: 10.5, padding: '1px 6px' }}
-                >
-                  {mayhemDef.badge} · {mayhemDef.modifierTitle}
-                </span>
+                {hud.mayhemLevel > 0 && (
+                  <span className="bl-tag bl-tabular is-flesh" style={{ fontSize: 10.5, padding: '1px 6px' }}>
+                    {mayhemDef.badge}
+                  </span>
+                )}
                 {hud.dailySeed && (
                   <span className="bl-tag is-shield bl-tabular" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                    DAILY · {hud.dailySeed}
+                    DAILY
                   </span>
                 )}
               </div>
@@ -503,559 +738,161 @@ export function EndPauseModal({
 
             <div
               className="bl-rarity-strip"
-              style={
-                {
-                  '--card-strip-color': isGameOver ? 'var(--bl-flesh)' : 'var(--bl-echo)',
-                } as CSSProperties
-              }
+              style={{ '--card-strip-color': 'var(--bl-echo)' } as CSSProperties}
             />
 
-            <div className="modal-scroll-body" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12, position: 'relative', zIndex: 1 }}>
-              <div className="stat-summary-grid bl-tabular">
-                <div className="stat-summary-cell">
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>最终得分</span>
-                  <span className="bl-hero-ink" style={{ fontSize: 22 }}>{hud.score.toLocaleString()}</span>
-                </div>
-                <div className="stat-summary-cell">
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>历史最高</span>
-                  <span style={{ fontSize: 20, fontWeight: 900, color: 'var(--bl-accent)' }}>
-                    {hud.bestScore.toLocaleString()}
-                  </span>
-                </div>
-                <div className="stat-summary-cell">
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>战区 / 波次 / 击杀 / 爆头</span>
-                  <span style={{ fontSize: 14, fontWeight: 900 }}>
-                    {arenaBadge.label} {hud.gameMode === 'speedrun' ? `${hud.speedrunTimerSec.toFixed(2)}s` : `W${hud.wave}`} · {hud.kills} 杀 · ◎{hud.headshots}
-                  </span>
-                </div>
-                <div className="stat-summary-cell">
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>传奇光柱 / 强化模组</span>
-                  <span style={{ fontSize: 14.5, fontWeight: 900, color: 'var(--bl-echo)' }}>
-                    ★{hud.legendariesFound} 枪 · {hud.appliedUpgrades.length} 模组
-                  </span>
-                </div>
-                <div className="stat-summary-cell">
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>最高风格评级</span>
-                  <span style={{ fontSize: 15.5, fontWeight: 900, color: maxStyleInfo.color }}>
-                    {hud.maxStyleRankRun}{' '}
-                    <span style={{ fontSize: 11.5, fontWeight: 700 }}>{maxStyleInfo.title}</span>
-                  </span>
-                </div>
-                <div className="stat-summary-cell">
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-muted)' }}>本局获得秘藏碎片</span>
-                  <span style={{ fontSize: 15.5, fontWeight: 900, color: 'var(--bl-accent)' }}>
-                    +{hud.runShardsEarned} 💎
-                    <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--bl-text-sec)', marginLeft: 6 }}>
-                      (库存 {hud.meta.vaultShards})
-                    </span>
-                  </span>
-                </div>
+            {/* Compact Single-Row Live Battle Summary */}
+            <div className="pause-summary-strip bl-tabular">
+              <div className="pause-summary-item">
+                <span className="pause-summary-k">得分</span>
+                <span className="pause-summary-v is-accent">{hud.score.toLocaleString()}</span>
               </div>
-
-              {isGameOver && hud.newCodexDiscoveries.length > 0 && (
-                <div className="codex-discovery-strip" role="status">
-                  <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--bl-accent)' }}>
-                    ★ 新解锁红字图鉴（+{hud.newCodexDiscoveries.length}）
-                  </div>
-                  <div className="codex-discovery-pills">
-                    {hud.newCodexDiscoveries.map((id) => {
-                      const def = NAMED_LEGENDARY_MAP[id];
-                      if (!def) return null;
-                      const rar = RARITY_TABLE[def.rarity];
-                      const col = theme === 'light' ? rar.lightHex : rar.hex;
-                      return (
-                        <span
-                          key={id}
-                          className="bl-tag"
-                          style={{ borderColor: col, color: col, fontWeight: 900 }}
-                        >
-                          ★ {def.name} · {def.perkTag}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="sliders-grid">
-                <label className="sens-row is-full bl-tabular">
-                  <span>鼠标灵敏度</span>
-                  <input
-                    type="range"
-                    min={0.0008}
-                    max={0.005}
-                    step={0.0001}
-                    value={hud.sensitivity}
-                    onChange={(e) => onChangeSensitivity(Number(e.target.value))}
-                  />
-                  <span style={{ minWidth: 38, textAlign: 'right', color: 'var(--bl-accent)' }}>
-                    {(hud.sensitivity * 1000).toFixed(1)}
-                  </span>
-                </label>
-
-                <label className="sens-row bl-tabular">
-                  <span>主音量</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={hud.masterVolume}
-                    onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
-                  />
-                  <span style={{ minWidth: 38, textAlign: 'right', color: 'var(--bl-echo)' }}>
-                    {Math.round(hud.masterVolume * 100)}%
-                  </span>
-                </label>
-
-                <label className="sens-row bl-tabular">
-                  <span>音乐音量</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={hud.musicVolume}
-                    onChange={(e) => onChangeMusicVolume(Number(e.target.value))}
-                  />
-                  <span style={{ minWidth: 38, textAlign: 'right', color: 'var(--bl-accent)' }}>
-                    {Math.round(hud.musicVolume * 100)}%
-                  </span>
-                </label>
+              <div className="pause-summary-item">
+                <span className="pause-summary-k">进度</span>
+                <span className="pause-summary-v">
+                  {arenaBadge.label} {hud.gameMode === 'speedrun' ? `${hud.speedrunTimerSec.toFixed(1)}s` : `W${hud.wave}`} · {hud.kills}杀 / ◎{hud.headshots}
+                </span>
               </div>
+              <div className="pause-summary-item">
+                <span className="pause-summary-k">评级</span>
+                <span className="pause-summary-v" style={{ color: maxStyleInfo.color }}>
+                  {hud.maxStyleRankRun}
+                </span>
+              </div>
+              <div className="pause-summary-item">
+                <span className="pause-summary-k">碎片</span>
+                <span className="pause-summary-v is-accent">+{hud.runShardsEarned} 💎</span>
+              </div>
+            </div>
 
-              {/* V11.3.1 Multi-Track Dynamic Soundtrack Jukebox */}
-              <div className="music-jukebox-bar">
-                <div className="music-jukebox-head">
-                  <span className="music-jukebox-label">🎵 背景配乐 / 切歌器</span>
-                  <span
-                    className={`music-now-playing-pill bl-tabular ${isMusicMuted ? 'is-muted' : ''}`}
-                    style={
-                      !isMusicMuted && activeTrackMeta
-                        ? ({ '--track-color': activeTrackMeta.accentHex } as CSSProperties)
-                        : undefined
-                    }
-                  >
-                    <span>
-                      {isMusicMuted
-                        ? '♪ 已静音'
-                        : `♪ ${hud.activeMusicTrackName} · ${hud.activeMusicBpm} BPM`}
-                    </span>
-                    {!isMusicMuted && hud.musicSelection === 'auto' && (
-                      <span className="music-auto-chip">AUTO</span>
-                    )}
-                  </span>
-                </div>
-                <div className="music-jukebox-controls">
+            <div className="modal-scroll-body pause-settings-body">
+              <SettingsTabs
+                mode="pause"
+                selectedHunter={hud.hunterId}
+                selectedGrenadeMod={hud.grenadeMod}
+                selectedKnifeSkin={hud.knifeSkin}
+                controlPrefs={hud.controlPrefs}
+                crosshairPrefs={hud.crosshairPrefs}
+                sensitivity={hud.sensitivity}
+                masterVolume={hud.masterVolume}
+                musicVolume={hud.musicVolume}
+                musicSelection={hud.musicSelection}
+                activeMusicTrackId={hud.activeMusicTrackId}
+                activeMusicTrackName={hud.activeMusicTrackName}
+                activeMusicBpm={hud.activeMusicBpm}
+                soundOn={soundOn}
+                theme={theme}
+                linework={linework}
+                scanOn={scanOn}
+                touchModePref={touchModePref}
+                landscapeActive={landscapeActive}
+                graphicsPreset={graphicsPreset}
+                resolutionScale={resolutionScale}
+                msaaOn={msaaOn}
+                impactFrameOn={impactFrameOn}
+                jiahaoVoicesOn={jiahaoVoicesOn}
+                sfxProfile={sfxProfile}
+                jiahaoMissPenaltyMode={jiahaoMissPenaltyMode}
+                killBroadcastOn={killBroadcastOn}
+                fpsLimit={fpsLimit}
+                showFps={showFps}
+                rhythmMode={hud.rhythmMode}
+                bulletTimeMode={hud.bulletTimeMode}
+                recoilJumpEnabled={hud.recoilJumpEnabled}
+                leaderboard={hud.leaderboard}
+                onChangeSensitivity={onChangeSensitivity}
+                onChangeMasterVolume={onChangeMasterVolume}
+                onChangeMusicVolume={onChangeMusicVolume}
+                onChangeMusicSelection={onChangeMusicSelection}
+                onToggleSound={onToggleSound}
+                onToggleTheme={onToggleTheme}
+                onToggleLinework={onToggleLinework}
+                onToggleScan={onToggleScan}
+                onCycleTouchMode={onCycleTouchMode}
+                onToggleLandscape={onToggleLandscape}
+                onChangeGraphicsPreset={onChangeGraphicsPreset}
+                onChangeResolutionScale={onChangeResolutionScale}
+                onToggleMsaa={onToggleMsaa}
+                onToggleImpactFrame={onToggleImpactFrame}
+                onToggleJiahaoVoices={onToggleJiahaoVoices}
+                onChangeSfxProfile={onChangeSfxProfile}
+                onChangeJiahaoMissPenaltyMode={onChangeJiahaoMissPenaltyMode}
+                onToggleKillBroadcast={onToggleKillBroadcast}
+                onChangeFpsLimit={onChangeFpsLimit}
+                onToggleShowFps={onToggleShowFps}
+                onSelectGrenadeMod={onSelectGrenadeMod}
+                onSelectKnifeSkin={onSelectKnifeSkin}
+                onToggleRhythmMode={onToggleRhythmMode}
+                onToggleBulletTime={onToggleBulletTime}
+                onToggleRecoilJump={onToggleRecoilJump}
+                onRebindKey={onRebindKey}
+                onRebindJiahaoJetKey={onRebindJiahaoJetKey}
+                onToggleMovementMode={onToggleMovementMode}
+                onChangeTacticalStanceMode={onChangeTacticalStanceMode}
+                onToggleTacticalStanceTrigger={onToggleTacticalStanceTrigger}
+                onToggleLaserDefault={onToggleLaserDefault}
+                onResetKeybinds={onResetKeybinds}
+                onChangeCrosshairPrefs={onChangeCrosshairPrefs}
+                onResetCrosshairPrefs={onResetCrosshairPrefs}
+                onWideChange={setSettingsWide}
+              />
+            </div>
+
+            <footer className="settings-sticky-footer">
+              <button type="button" className="bl-btn is-primary" onClick={onResume}>
+                <span>▶ 继续战斗</span>
+              </button>
+              <div className="settings-sticky-secondary">
+                {canRetryBoss && (
                   <button
                     type="button"
-                    className="bl-btn is-compact music-cycle-btn"
-                    onClick={() => handleCycleMusicTrack(-1)}
-                    aria-label="上一首背景音乐"
-                    title="切换到上一首曲目"
+                    className="bl-btn is-compact is-danger"
+                    onClick={onRetryBoss}
                   >
-                    <span>◀</span>
-                  </button>
-                  <select
-                    className="music-track-select bl-tabular"
-                    aria-label="选择背景音乐曲目"
-                    value={hud.musicSelection}
-                    onChange={(e) => onChangeMusicSelection(e.target.value as MusicSelectionId)}
-                  >
-                    <option value="auto">自动随关切曲（按场景/Boss自动切换）</option>
-                    {MUSIC_TRACK_LIST.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} · {t.bpm} BPM — {t.subtitle}
-                      </option>
-                    ))}
-                    <option value="off">关闭背景音乐（静音）</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="bl-btn is-compact music-cycle-btn"
-                    onClick={() => handleCycleMusicTrack(1)}
-                    aria-label="下一首背景音乐"
-                    title="切换到下一首曲目"
-                  >
-                    <span>▶</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* V11.7 Live Graphics Preset, Independent Resolution Scale, FPS Limit & Zero-Run-Loss MSAA */}
-              <div className="perf-settings-card">
-                <div className="perf-card-head">
-                  <span className="perf-card-title">⚡ 画质、分辨率与帧率设置</span>
-                  <span className="perf-card-summary bl-tabular">
-                    {activePresetMeta.shortLabel} · {Math.round(resolutionScale * 100)}% ·{' '}
-                    {msaaOn ? 'MSAA开' : '无锯齿开销'}
-                  </span>
-                </div>
-
-                <div className="perf-row">
-                  <span className="perf-row-label">画质档位</span>
-                  <div className="perf-pill-row" role="group" aria-label="选择画质档位">
-                    {GRAPHICS_PRESETS.map((p) => {
-                      const active = p.id === graphicsPreset;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`perf-pill ${active ? 'is-selected' : ''}`}
-                          aria-pressed={active}
-                          title={p.desc}
-                          onClick={() => onChangeGraphicsPreset(p.id)}
-                        >
-                          {p.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="perf-desc">{activePresetMeta.desc}</div>
-                </div>
-
-                <div className="perf-row">
-                  <span className="perf-row-label">分辨率缩放</span>
-                  <div className="perf-pill-row is-scale bl-tabular" role="group" aria-label="选择渲染分辨率缩放">
-                    {RESOLUTION_SCALE_OPTIONS.map((scale) => {
-                      const active = scale === resolutionScale;
-                      const pct = Math.round(scale * 100);
-                      return (
-                        <button
-                          key={scale}
-                          type="button"
-                          className={`perf-pill ${active ? 'is-selected' : ''}`}
-                          aria-pressed={active}
-                          onClick={() => onChangeResolutionScale(scale)}
-                        >
-                          {scale === 1 ? '100% 原生' : `${pct}%`}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="perf-row">
-                  <span className="perf-row-label">帧率上限</span>
-                  <div className="perf-pill-row is-fps bl-tabular" role="group" aria-label="选择帧率上限">
-                    {FPS_LIMIT_OPTIONS.map((opt) => {
-                      const active = opt === fpsLimit;
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          className={`perf-pill ${active ? 'is-selected' : ''}`}
-                          aria-pressed={active}
-                          onClick={() => onChangeFpsLimit(opt)}
-                        >
-                          {opt === 0 ? '不限' : String(opt)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="perf-toggle-row">
-                  <button
-                    type="button"
-                    className={`bl-btn is-compact perf-toggle-btn ${msaaOn ? 'is-shield' : ''}`}
-                    aria-pressed={msaaOn}
-                    title="无缝热切换 WebGL2 硬件 MSAA 抗锯齿，完整保留当前波次、得分与装备进度"
-                    onClick={onToggleMsaa}
-                  >
-                    <span>抗锯齿 (MSAA)：{msaaOn ? '开 · 平滑边缘' : '关 · 推荐高帧'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`bl-btn is-compact perf-toggle-btn ${showFps ? 'is-shield' : ''}`}
-                    aria-pressed={showFps}
-                    onClick={onToggleShowFps}
-                  >
-                    <span>实时帧率：{showFps ? '开' : '关'}</span>
-                  </button>
-                </div>
-
-                <div className="perf-impact-row">
-                  <span className="perf-row-label">击杀冲击帧（防光敏可关）</span>
-                  <div className="perf-pill-row is-impact bl-tabular" role="group" aria-label="击杀冲击帧开关">
-                    <button
-                      type="button"
-                      className={`perf-pill ${impactFrameOn ? 'is-selected' : ''}`}
-                      aria-pressed={impactFrameOn}
-                      title="爆头击杀、背刺处决或刀弹反时触发 16ms 漫画黑白冲击帧"
-                      onClick={() => {
-                        if (!impactFrameOn) onToggleImpactFrame();
-                      }}
-                    >
-                      开启 · 16ms
-                    </button>
-                    <button
-                      type="button"
-                      className={`perf-pill ${!impactFrameOn ? 'is-selected' : ''}`}
-                      aria-pressed={!impactFrameOn}
-                      title="关闭击杀黑白闪帧（防光敏安全模式）"
-                      onClick={() => {
-                        if (impactFrameOn) onToggleImpactFrame();
-                      }}
-                    >
-                      已关闭
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                <button type="button" className="bl-btn is-compact" onClick={onToggleTheme}>
-                  <span>配色：{theme === 'mocha' ? '暗色 Mocha' : '亮色漫画纸'}</span>
-                </button>
-                <button type="button" className="bl-btn is-compact" onClick={onToggleLinework}>
-                  <span>墨线：{linework === 'comic' ? '手绘排线' : '干净矢量'}</span>
-                </button>
-                <button type="button" className="bl-btn is-compact" onClick={onToggleScan}>
-                  <span>扫描线：{scanOn ? '开' : '关'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`bl-btn is-compact ${soundOn ? 'is-shield' : ''}`}
-                  onClick={onToggleSound}
-                >
-                  <span>音效：{soundOn ? '开' : '关'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`bl-btn is-compact ${touchModePref === 'on' ? 'is-shield' : ''}`}
-                  onClick={onCycleTouchMode}
-                >
-                  <span>
-                    触控：{touchModePref === 'auto' ? '自动' : touchModePref === 'on' ? '开' : '关'}
-                  </span>
-                </button>
-                {onToggleLandscape && (
-                  <button
-                    type="button"
-                    className={`bl-btn is-compact ${landscapeActive ? 'is-shield' : ''}`}
-                    aria-pressed={landscapeActive}
-                    onClick={onToggleLandscape}
-                  >
-                    <span>{landscapeActive ? '退出横屏' : '一键横屏'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`bl-btn is-compact ${showCrosshair ? 'is-primary' : ''}`}
-                  onClick={() => setShowCrosshair((v) => !v)}
-                >
-                  <span>⌖ {showCrosshair ? '收起准星' : '准星工坊'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`bl-btn is-compact ${showKeybinds ? 'is-primary' : ''}`}
-                  onClick={() => setShowKeybinds((v) => !v)}
-                >
-                  <span>⌨ {showKeybinds ? '收起改键' : '自定义键位'}</span>
-                </button>
-              </div>
-
-              {showCrosshair && (
-                <CrosshairPanel
-                  prefs={hud.crosshairPrefs}
-                  onChange={onChangeCrosshairPrefs}
-                  onReset={onResetCrosshairPrefs}
-                />
-              )}
-
-              {showKeybinds && (
-                <KeybindPanel
-                  controlPrefs={hud.controlPrefs}
-                  onRebindKey={onRebindKey}
-                  onToggleMode={onToggleMovementMode}
-                  onReset={onResetKeybinds}
-                />
-              )}
-
-              {/* V10 Live Mid-Run Mutator Toggles: Global SUPERHOT Bullet Time + 120 BPM Rhythm */}
-              <div className={`bullettime-toggle-card ${hud.bulletTimeMode ? 'is-on' : ''}`}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                  <span style={{ fontSize: 12, fontWeight: 900, color: hud.bulletTimeMode ? 'var(--bl-flesh)' : 'var(--bl-echo)' }}>
-                    ⏱ 全局 SUPERHOT 子弹时间（你动时间才动）
-                  </span>
-                  <span style={{ fontSize: 11, color: 'var(--bl-text-sec)', lineHeight: 1.35 }}>
-                    静止凝滞至 6% 慢放，移动/开火/飞索瞬间全速，局内随时开关
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className={`bl-btn is-compact ${hud.bulletTimeMode ? 'is-danger' : 'is-shield'}`}
-                  onClick={() => onToggleBulletTime(!hud.bulletTimeMode)}
-                >
-                  <span>{hud.bulletTimeMode ? '✓ 子弹时间：开' : '子弹时间：关'}</span>
-                </button>
-              </div>
-
-              <div className={`rhythm-toggle-card ${hud.rhythmMode ? 'is-on' : ''}`}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                  <span style={{ fontSize: 12, fontWeight: 900, color: hud.rhythmMode ? 'var(--bl-accent)' : 'var(--bl-echo)' }}>
-                    🎵 {hud.activeMusicBpm} BPM 动态电音节拍（踩拍起手·扫射锁流）
-                  </span>
-                  <span style={{ fontSize: 11, color: 'var(--bl-text-sec)', lineHeight: 1.35 }}>
-                    内置动态电音，踩拍起手即可连发扫射，逢正拍自动打出 +35% 重拍金弹
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className={`bl-btn is-compact ${hud.rhythmMode ? 'is-primary' : 'is-shield'}`}
-                  onClick={() => onToggleRhythmMode(!hud.rhythmMode)}
-                >
-                  <span>{hud.rhythmMode ? '✓ 节拍：开' : '节拍：关'}</span>
-                </button>
-              </div>
-
-              {/* In-Run Grenade Mod Switcher */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 900, color: 'var(--bl-text-sec)' }}>
-                  实时切换战术手雷模组（局内按 [{kGrenade}] 投掷）
-                </div>
-                <div className="grenade-pill-row">
-                  {GRENADE_MODS.map((g) => {
-                    const active = g.id === hud.grenadeMod;
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className={`grenade-pill ${active ? 'is-selected' : ''}`}
-                        style={{ '--grenade-color': g.accentHex } as CSSProperties}
-                        onClick={() => onSelectGrenadeMod(g.id)}
-                        title={g.desc}
-                      >
-                        <span style={{ color: g.accentHex, fontWeight: 900 }}>💣 {g.name}</span>
-                        <span style={{ fontSize: 10, color: 'var(--bl-text-muted)' }}>{g.tag}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* In-Run Knife Skin Switcher */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 900, color: 'var(--bl-text-sec)' }}>
-                  近战刀皮即时切换（[{formatKeyCode(hud.controlPrefs.keybinds.slot3)}] 切刀 · [{formatKeyCode(hud.controlPrefs.keybinds.inspect)}] 炫技检视 · 1/2主 3刀 4副）
-                </div>
-                <div className="knife-pill-row">
-                  {KNIFE_SKINS.map((k) => {
-                    const active = k.id === hud.knifeSkin;
-                    const col = theme === 'light' ? RARITY_TABLE[k.rarity].lightHex : k.accentHex;
-                    return (
-                      <button
-                        key={k.id}
-                        type="button"
-                        className={`knife-pill ${active ? 'is-selected' : ''}`}
-                        style={{ '--knife-color': col } as CSSProperties}
-                        onClick={() => onSelectKnifeSkin(k.id)}
-                      >
-                        <span style={{ color: col, fontWeight: 900 }}>{k.name.split(' · ')[0]}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {hud.leaderboard.length > 0 && (
-                <div className="leaderboard-box bl-tabular">
-                  <div className="leaderboard-head">
-                    <span>★ 本地排行榜 TOP {Math.min(5, hud.leaderboard.length)}</span>
-                    {isGameOver && hud.lastRunRank && (
-                      <span className="bl-tag is-ok" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                        本局位列第 #{hud.lastRunRank} 名!
-                      </span>
-                    )}
-                  </div>
-                  {hud.leaderboard.slice(0, 5).map((r, i) => {
-                    const styleInfo = r.maxStyleRank ? STYLE_RANK_META[r.maxStyleRank] : null;
-                    return (
-                      <div
-                        key={r.id}
-                        className={`leaderboard-row ${isGameOver && hud.lastRunRank === i + 1 ? 'is-highlight' : ''}`}
-                      >
-                        <span className="lb-rank">#{i + 1}</span>
-                        <span className="lb-score-wrap">
-                          <span style={{ fontWeight: 900, color: 'var(--bl-accent)' }}>{r.score.toLocaleString()}</span>
-                          <span className="lb-pills">
-                            {r.isCampaign && <span className="lb-pill is-stage is-train">🏆 战役</span>}
-                            {!r.isCampaign && r.arenaId && (() => {
-                              const ab = formatArenaBadge(r.arenaId);
-                              return (
-                                <span className={`lb-pill is-stage ${ab.cls}`}>
-                                  {ab.label}
-                                </span>
-                              );
-                            })()}
-                            {r.mayhemLevel !== undefined && r.mayhemLevel > 0 && (
-                              <span className="lb-pill is-mayhem">M{r.mayhemLevel}</span>
-                            )}
-                            {r.dailySeed && <span className="lb-pill is-daily">DAILY</span>}
-                            {r.maxStyleRank && styleInfo && (
-                              <span
-                                className="lb-pill"
-                                style={{ borderColor: styleInfo.color, color: styleInfo.color }}
-                              >
-                                {r.maxStyleRank}
-                              </span>
-                            )}
-                          </span>
-                        </span>
-                        <span>W{r.wave}</span>
-                        <span>{r.kills}杀/◎{r.headshots}</span>
-                        <span style={{ textTransform: 'uppercase', color: 'var(--bl-echo)' }}>{r.hunterId}</span>
-                        <span style={{ color: 'var(--bl-text-muted)' }}>{r.dateLabel}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {isGameOver && (
-                <div className="bl-red-text">
-                  “海伯利安新生命站提示：按 {kCoin} 抛金币锁头折射，3 号刀劈弹反击回满盾，按 {kInv} 打开独立背包给主力枪铭刻 5 种机制附魔，按 {kGrapple} 飞索与 {kGrenade} 手雷掌控全场！”
-                </div>
-              )}
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end' }}>
-                {!isGameOver && (
-                  <button type="button" className="bl-btn is-primary" onClick={onResume}>
-                    <span>▶ 继续战斗（锁定视角）</span>
+                    <span>{bossRetryShortLabel}</span>
                   </button>
                 )}
                 {hud.campaignActive ? (
                   <>
                     <button
                       type="button"
-                      className={`bl-btn ${isGameOver ? 'is-primary' : 'is-shield'}`}
+                      className="bl-btn is-compact is-shield"
                       onClick={onRetryCampaignStage}
                     >
-                      <span>
-                        🚩 重试当前关（{hud.campaignStageIndex + 1}/{hud.campaignTotalStages} · {hud.campaignCurrentStageName}）
-                      </span>
+                      <span>🚩 重试本关</span>
                     </button>
-                    <button type="button" className="bl-btn" onClick={onRestartCampaignFromStart}>
-                      <span>⏮ 从第 1 关重开全战役</span>
+                    <button
+                      type="button"
+                      className="bl-btn is-compact"
+                      onClick={onRestartCampaignFromStart}
+                    >
+                      <span>⏮ 重开战役</span>
                     </button>
                   </>
                 ) : (
                   <>
                     {hud.gameMode === 'speedrun' && (
-                      <button type="button" className="bl-btn is-shield" onClick={onRestartSpeedrun}>
-                        <span>⚡ 0.1s 重开本关</span>
+                      <button
+                        type="button"
+                        className="bl-btn is-compact is-shield"
+                        onClick={onRestartSpeedrun}
+                      >
+                        <span>⚡ 重开本关</span>
                       </button>
                     )}
                     {hud.gameMode === 'speedrun' && hud.speedrunRushActive && (
-                      <button type="button" className="bl-btn" onClick={onRestartSpeedrunRush}>
-                        <span>⏮ 从第 1 关重置马拉松</span>
+                      <button
+                        type="button"
+                        className="bl-btn is-compact"
+                        onClick={onRestartSpeedrunRush}
+                      >
+                        <span>⏮ 重置马拉松</span>
                       </button>
                     )}
                     {hud.gameMode !== 'speedrun' && (
                       <button
                         type="button"
-                        className={`bl-btn ${isGameOver ? 'is-primary' : 'is-shield'}`}
+                        className="bl-btn is-compact is-shield"
                         onClick={onRestart}
                       >
                         <span>↻ 再来一局</span>
@@ -1063,11 +900,11 @@ export function EndPauseModal({
                     )}
                   </>
                 )}
-                <button type="button" className="bl-btn" onClick={onBackTitle}>
+                <button type="button" className="bl-btn is-compact" onClick={onBackTitle}>
                   <span>换猎人 / 回大厅</span>
                 </button>
               </div>
-            </div>
+            </footer>
           </div>
         </section>
       </div>

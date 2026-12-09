@@ -33,6 +33,9 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
   const isOrbitalTrain = arenaId === 'train-orbital';
   const isFoundryTrain = arenaId === 'train-foundry';
   const isSpeedrun = arenaId.startsWith('speedrun-');
+  const isTower = arenaId === 'vertical-tower';
+  const isDelve = arenaId === 'extraction-delve';
+  const isHorde = arenaId === 'horde-bonk';
   const cfg = getArenaConfig(arenaId);
   const arch = new MeshBuilder();
   const props = new MeshBuilder();
@@ -198,23 +201,29 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
   const envCrimson: Vec3 = light ? ENV_CRIMSON_LIGHT : ENV_CRIMSON;
   const echoGlow: Vec3 = isCitadel
     ? envCrimson
-    : isSky
-      ? envMistyCyan
-      : isOrbitalTrain
-        ? envMistyCyan
-        : isFoundryTrain
-          ? envCrimson
-          : isTrain
-            ? TRAIN_FURNACE
-            : arenaId === 'speedrun-2'
-              ? NEON_VIOLET
-              : arenaId === 'speedrun-3'
-                ? NEON_ORANGE
-                : arenaId === 'speedrun-4'
-                  ? envMistyCyan
-                  : arenaId === 'speedrun-5'
-                    ? envCrimson
-                    : envMistyCyan;
+    : isTower
+      ? NEON_ORANGE
+      : isDelve
+        ? envBrass
+        : isHorde
+          ? NEON_VIOLET
+          : isSky
+            ? envMistyCyan
+            : isOrbitalTrain
+              ? envMistyCyan
+              : isFoundryTrain
+                ? envCrimson
+                : isTrain
+                  ? TRAIN_FURNACE
+                  : arenaId === 'speedrun-2'
+                    ? NEON_VIOLET
+                    : arenaId === 'speedrun-3'
+                      ? NEON_ORANGE
+                      : arenaId === 'speedrun-4'
+                        ? envMistyCyan
+                        : arenaId === 'speedrun-5'
+                          ? envCrimson
+                          : envMistyCyan;
   const trimGold: Vec3 = isCitadel
     ? envBrass
     : isOrbitalTrain
@@ -272,6 +281,22 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
     // Sky Archipelago central boss summon summit dais rings at [0, 4.5, 0]
     arch.addHoop(3.85, 0.075, 24, 'xz', echoGlow, { pos: [0, cfg.daisY + 0.05, 0], emissive: 1.0 });
     arch.addHoop(2.2, 0.06, 20, 'xz', trimGold, { pos: [0, cfg.daisY + 0.05, 0], emissive: 1.0 });
+  } else if (isTower) {
+    // Vertical Escape Tower summit Tesseract Arena rings at y = 102.0m + 4 outer corner shaft guide columns (strictly outside [-26, 26]!)
+    arch.addHoop(6.2, 0.11, 28, 'xz', echoGlow, { pos: [0, cfg.deckY + 0.08, 0], emissive: 1.0 });
+    arch.addHoop(3.4, 0.08, 22, 'xz', trimGold, { pos: [0, cfg.deckY + 0.08, 0], emissive: 1.0 });
+    for (const sxDir of [-1, 1] as const) {
+      for (const szDir of [-1, 1] as const) {
+        const px = sxDir * 27.3;
+        const pz = szDir * 27.3;
+        arch.addBox(0.75, 118.0, 0.75, HAZARD_DARK, { pos: [px, 47.0, pz] });
+        arch.addBox(0.24, 116.0, 0.82, echoGlow, { pos: [px, 47.0, pz], emissive: 0.92 });
+        arch.addBox(0.82, 116.0, 0.24, echoGlow, { pos: [px, 47.0, pz], emissive: 0.92 });
+        for (const tierY of [22.0, 44.0, 66.0, 88.0, 102.0]) {
+          arch.addBox(1.15, 0.36, 1.15, trimGold, { pos: [px, tierY, pz], emissive: 0.95 });
+        }
+      }
+    }
   }
 
   // 2. STATIC BOXES SPLIT INTO ARCH (walls/platforms/dais) vs PROPS (pillars/bunkers/parapets/obelisks)
@@ -577,6 +602,14 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
             });
           }
         }
+      } else if (isTower && b.kind === 'platform') {
+        // V13.2 Tower platform perimeter edge trims strictly anchored to each deck's true b.maxY (zero floating 102m ghost bars!)
+        const isHubDeck = b.id.includes('-hub') || b.id === 'vt-summit' || b.id === 'vt-f1-base';
+        const sideTrimCol = isHubDeck ? envMistyCyan : echoGlow;
+        arch.addBox(0.16, 0.16, sz + 0.08, sideTrimCol, { pos: [b.minX, edgeY, cz], emissive: 0.98 });
+        arch.addBox(0.16, 0.16, sz + 0.08, sideTrimCol, { pos: [b.maxX, edgeY, cz], emissive: 0.98 });
+        arch.addBox(sx + 0.08, 0.14, 0.14, HAZARD_DARK, { pos: [cx, b.minY + 0.14, b.minZ] });
+        arch.addBox(sx + 0.08, 0.14, 0.14, HAZARD_DARK, { pos: [cx, b.minY + 0.14, b.maxZ] });
       } else if (b.kind === 'platform') {
         if (isCitadel) {
           // Glow conduit trim on inner facing edges of Citadel 360-degree elevated ring

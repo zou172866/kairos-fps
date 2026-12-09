@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { formatKeyCode } from '../game/keybinds';
 import { DISCARD_SKILL_META, GRENADE_MOD_MAP, HUNTER_CLASSES, RARITY_TABLE } from '../game/lootGenerator';
 import type { HudSnapshot } from '../game/types';
 
@@ -11,6 +12,8 @@ export interface MobileTouchControlsProps {
   onLook: (dx: number, dy: number) => void;
   onFire: (held: boolean) => void;
   onToggleAds: () => void;
+  onToggleAwmZoom: () => void;
+  onToggleTacticalStance: () => void;
   onJump: () => void;
   onSlideOrCrouch: () => void;
   onReload: () => void;
@@ -19,6 +22,7 @@ export interface MobileTouchControlsProps {
   onActionSkill: () => void;
   onGrenade: () => void;
   onGrapple: () => void;
+  onKick?: () => void;
   onInspect?: () => void;
 }
 
@@ -48,6 +52,8 @@ export function MobileTouchControls({
   onLook,
   onFire,
   onToggleAds,
+  onToggleAwmZoom,
+  onToggleTacticalStance,
   onJump,
   onSlideOrCrouch,
   onReload,
@@ -56,6 +62,7 @@ export function MobileTouchControls({
   onActionSkill,
   onGrenade,
   onGrapple,
+  onKick,
   onInspect,
 }: MobileTouchControlsProps) {
   const [joyVisual, setJoyVisual] = useState<JoyVisualState>({
@@ -434,7 +441,7 @@ export function MobileTouchControls({
           </div>
         )}
 
-        {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary; Jiahao: E 喷气 + G C4/引爆) */}
+        {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary; Jiahao: V 喷气 + G C4/引爆) */}
         <div className="touch-tactical-strip">
           {isJiahao ? (
             <button
@@ -450,7 +457,7 @@ export function MobileTouchControls({
               aria-label="动力喷气（击杀立刻刷新）"
               {...bindInstantTap(onInteract)}
             >
-              <span className="touch-btn-k">E</span>
+              <span className="touch-btn-k">{formatKeyCode(hud.controlPrefs.jiahaoJetKey)}</span>
               <span className="touch-btn-l bl-tabular">
                 {hud.novaReadyPct >= 100 ? '喷气' : `${hud.novaReadyPct}%`}
               </span>
@@ -529,6 +536,21 @@ export function MobileTouchControls({
             </button>
           )}
 
+          {onKick && (
+            <button
+              type="button"
+              className={`touch-btn is-tac ${hud.kickReadyPct >= 100 ? 'is-ready' : 'is-cooling'}`}
+              style={{ '--btn-accent': '#FFB900' } as CSSProperties}
+              aria-label="秘藏飞踢（踹飞敌人、踹金币或踹反敌弹）"
+              {...bindInstantTap(onKick)}
+            >
+              <span className="touch-btn-k">K</span>
+              <span className="touch-btn-l bl-tabular">
+                {hud.kickReadyPct >= 100 ? '飞踢' : `${hud.kickReadyPct}%`}
+              </span>
+            </button>
+          )}
+
           {secondaryConfig && (
             <button
               type="button"
@@ -595,7 +617,7 @@ export function MobileTouchControls({
               {hud.doubleJumpReady && <span className="touch-btn-sub">↑2</span>}
             </button>
 
-            {/* Lower-Left Column: ADS + Slide stacked ergonomically to left of Fire */}
+            {/* Lower-Left Column: ADS + Tactical Stance + Slide stacked ergonomically to left of Fire */}
             <div className="touch-left-subcol">
               <button
                 type="button"
@@ -606,6 +628,30 @@ export function MobileTouchControls({
               >
                 <span className="touch-btn-main">{hud.isKnifeActive ? '重斩' : '瞄准'}</span>
               </button>
+
+              {!hud.isKnifeActive && isJiahao && hud.adsActive && (
+                <button
+                  type="button"
+                  className={`touch-btn is-tactical ${hud.awmScopeZoom === 7 ? 'is-on' : ''}`}
+                  aria-label="切换 3/7 倍镜"
+                  aria-pressed={hud.awmScopeZoom === 7}
+                  {...bindInstantTap(onToggleAwmZoom)}
+                >
+                  <span className="touch-btn-main">{hud.awmScopeZoom}×</span>
+                </button>
+              )}
+
+              {!hud.isKnifeActive && (
+                <button
+                  type="button"
+                  className={`touch-btn is-tactical ${hud.tacticalStanceActive ? 'is-on' : ''}`}
+                  aria-label="切换战术据枪"
+                  aria-pressed={hud.tacticalStanceActive}
+                  {...bindInstantTap(onToggleTacticalStance)}
+                >
+                  <span className="touch-btn-main">据枪</span>
+                </button>
+              )}
 
               <button
                 type="button"

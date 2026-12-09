@@ -2,16 +2,26 @@ import { useState, type CSSProperties, type ReactNode } from 'react';
 import { KNIFE_SKINS, KNIFE_SKIN_MAP } from '../engine/knifeGeometry';
 import { formatKeyCode } from '../game/keybinds';
 import {
+  ALL_UPGRADE_POOL,
   ELEMENT_TABLE,
   ENCHANT_SHARD_COST,
+  getJiahaoSalvageXp,
   GRENADE_MODS,
   HUNTER_CLASSES,
+  JIAHAO_AWM_MILESTONES,
+  JIAHAO_META_RANK_DEFS,
   MANUFACTURER_STYLES,
   RARITY_TABLE,
-  UPGRADE_POOL,
   WEAPON_ENCHANT_LIST,
   WEAPON_ENCHANT_META,
 } from '../game/lootGenerator';
+import {
+  CHIP_EFFECT_META,
+  CHIP_TRIGGER_META,
+  getChipSalvageShards,
+  MAX_CHIP_INVENTORY,
+  MAX_EQUIPPED_CHIPS,
+} from '../game/v13Chips';
 import type {
   GrenadeModId,
   HudSnapshot,
@@ -22,7 +32,7 @@ import type {
   WeaponItem,
 } from '../game/types';
 
-type InventoryTabId = 'backpack' | 'ground' | 'build';
+type InventoryTabId = 'backpack' | 'ground' | 'chips' | 'build';
 
 interface InventoryModalProps {
   hud: HudSnapshot;
@@ -39,11 +49,17 @@ interface InventoryModalProps {
   onSalvageGroundLoot: (lootId: number) => void;
   onSelectKnifeSkin: (skin: KnifeSkinId) => void;
   onSelectGrenadeMod: (mod: GrenadeModId) => void;
+  onEquipChip: (chipId: string, targetSlotIdx?: number) => void;
+  onUnequipChip: (slotIdx: number) => void;
+  onSalvageChip: (chipId: string) => void;
+  onLockWeaponToSecureCase: (backpackIdx: number) => void;
+  onLockChipToSecureCase: (chipId: string) => void;
+  onUnlockSecureCase: () => void;
   onClose: () => void;
 }
 
 const UPGRADE_MAP: Record<string, UpgradeDef> = Object.fromEntries(
-  UPGRADE_POOL.map((u) => [u.id, u])
+  ALL_UPGRADE_POOL.map((u) => [u.id, u])
 );
 
 export function InventoryModal({
@@ -61,6 +77,12 @@ export function InventoryModal({
   onSalvageGroundLoot,
   onSelectKnifeSkin,
   onSelectGrenadeMod,
+  onEquipChip,
+  onUnequipChip,
+  onSalvageChip,
+  onLockWeaponToSecureCase,
+  onLockChipToSecureCase,
+  onUnlockSecureCase,
   onClose,
 }: InventoryModalProps) {
   const [activeTab, setActiveTab] = useState<InventoryTabId>(() =>
@@ -382,7 +404,8 @@ export function InventoryModal({
                           extraHeaderRight:
                             isJiahao && idx === 0 ? (
                               <span className="inv-jiahao-lock-badge">
-                                🔒 嘉豪专属锁死 · 仅可拆解地上武器
+                                🐉 专属 AWM · T{hud.jiahaoAwmTier}
+                                {hud.jiahaoAwmOverclocks > 0 ? ` (+${hud.jiahaoAwmOverclocks}超频)` : ''}
                               </span>
                             ) : undefined,
                           isEquippedActive: isHolding,
@@ -445,6 +468,55 @@ export function InventoryModal({
                     );
                   })}
 
+                  {/* V12.4 Jiahao Exclusive AWM Evolution & Milestone Card */}
+                  {isJiahao && (
+                    <div className="inv-jiahao-evo-card">
+                      <div className="inv-jiahao-evo-head bl-tabular">
+                        <span style={{ color: '#22E58A', fontWeight: 900 }}>
+                          🐉 游龙 AWM 淬炼成长 · T{hud.jiahaoAwmTier}
+                          {hud.jiahaoAwmOverclocks > 0 ? ` (+超频 ${hud.jiahaoAwmOverclocks})` : ''}
+                        </span>
+                        <span style={{ fontSize: 11, color: 'var(--bl-text-sec)' }}>
+                          经验 {hud.jiahaoAwmXp} / {hud.jiahaoAwmXpNext}
+                        </span>
+                      </div>
+                      <div className="bl-track" style={{ height: 7 }}>
+                        <div
+                          className="bl-fill is-jiahao-growth"
+                          style={{
+                            width: `${Math.max(0, Math.min(100, Math.round((hud.jiahaoAwmXp / Math.max(1, hud.jiahaoAwmXpNext)) * 100)))}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="inv-jiahao-ms-list">
+                        {JIAHAO_AWM_MILESTONES.map((ms) => {
+                          const unlocked = hud.jiahaoAwmTier >= ms.tier;
+                          return (
+                            <div
+                              key={ms.tier}
+                              className={`inv-jiahao-ms-row ${unlocked ? 'is-unlocked' : ''}`}
+                            >
+                              <span className="inv-jiahao-ms-code bl-tabular">
+                                {unlocked ? '✓' : '○'} {ms.code} · {ms.name}
+                              </span>
+                              <span className="inv-jiahao-ms-desc">{ms.desc}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="inv-jiahao-meta-strip bl-tabular">
+                        {JIAHAO_META_RANK_DEFS.map((def) => {
+                          const lvl = hud.meta.jiahaoRanks?.[def.field] ?? 0;
+                          return (
+                            <span key={def.field} className={`inv-jiahao-meta-pill ${lvl > 0 ? 'is-lit' : ''}`}>
+                              {def.name.slice(0, 4)} LV.{lvl}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Slot 3: Dedicated Melee Knife Skin Card (KNIFE_SLOT = 3) */}
                   <div
                     className={`inv-gun-card ${hud.isKnifeActive ? 'is-equipped-active' : ''}`}
@@ -477,9 +549,12 @@ export function InventoryModal({
 
                     <div className="inv-gun-title-row">
                       <span className="inv-gun-name" style={{ color: knifeCol }}>{knifeMeta.name}</span>
-                      <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>左斩 / 右重刺 · 真背刺暴击</span>
+                      <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>三段轻连击 / 右重刺 · 真背刺暴击</span>
                     </div>
 
+                    <div style={{ fontSize: 11.5, fontWeight: 800, color: knifeCol }}>
+                      战斗定位：{knifeMeta.combat.combatTag}
+                    </div>
                     <div style={{ fontSize: 11.5, color: 'var(--bl-text-sec)' }}>
                       检视动作：{knifeMeta.inspectStyle}
                     </div>
@@ -582,6 +657,18 @@ export function InventoryModal({
                   <button
                     type="button"
                     role="tab"
+                    aria-selected={activeTab === 'chips'}
+                    className={`inv-tab ${activeTab === 'chips' ? 'is-active' : ''}`}
+                    onClick={() => setActiveTab('chips')}
+                  >
+                    <span>🧩 动作芯片</span>
+                    <span className="codex-tab-count bl-tabular">
+                      {hud.equippedChips.length}/{MAX_EQUIPPED_CHIPS}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
                     aria-selected={activeTab === 'build'}
                     className={`inv-tab ${activeTab === 'build' ? 'is-active' : ''}`}
                     onClick={() => setActiveTab('build')}
@@ -591,11 +678,39 @@ export function InventoryModal({
                   </button>
                 </div>
 
+                {hud.gameMode === 'extraction-delve' && (
+                  <div className="v13-secure-case-bar bl-tabular" role="region" aria-label="1 格量子安全箱">
+                    <div className="v13-secure-case-info">
+                      <span className="v13-secure-case-badge">🔐 量子安全箱 (1/1 保底防爆)</span>
+                      {hud.secureCaseItem ? (
+                        <span className="v13-secure-case-item">
+                          {hud.secureCaseItem.kind === 'weapon'
+                            ? `🔫 ${hud.secureCaseItem.weapon.name} (战力 ${hud.secureCaseItem.weapon.itemScore})`
+                            : `🧩 ${hud.secureCaseItem.chip.name}`}
+                        </span>
+                      ) : (
+                        <span className="v13-secure-case-empty">
+                          空置 — 在下方行囊或芯片中点击「🔐 锁安全箱」，阵亡也可自动入库！
+                        </span>
+                      )}
+                    </div>
+                    {hud.secureCaseItem && (
+                      <button
+                        type="button"
+                        className="bl-btn is-compact"
+                        onClick={onUnlockSecureCase}
+                      >
+                        <span>🔓 取出</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {activeTab === 'backpack' && (
                   <div className="inv-list">
                     {isJiahao && (
                       <div className="inv-jiahao-lock-banner" role="note">
-                        🔒 嘉豪专属锁死：1 号位 AWM 不可替换，地上与行囊武器仅可拆解换护盾与秘藏碎片。
+                        🐉 游龙专属淬炼：1 号位 AWM 锁死不可替换，拆解行囊与地上武器将直接注入淬炼经验帮 AWM 升阶并返还碎片！
                       </div>
                     )}
                     {compareWeapon && (
@@ -666,8 +781,22 @@ export function InventoryModal({
                                   className="bl-btn is-compact is-shield"
                                   onClick={() => onSalvageFromBackpack(bIdx)}
                                 >
-                                  <span>💎 拆解</span>
+                                  <span>
+                                    {isJiahao
+                                      ? `🐉 拆解淬炼 (+${getJiahaoSalvageXp(w.rarity, hud.meta.jiahaoRanks?.dragonParry ?? 0)}XP)`
+                                      : '💎 拆解'}
+                                  </span>
                                 </button>
+                                {hud.gameMode === 'extraction-delve' && (
+                                  <button
+                                    type="button"
+                                    className="bl-btn is-compact"
+                                    onClick={() => onLockWeaponToSecureCase(bIdx)}
+                                    title="将此武器锁入 1 格量子安全箱，阵亡也不会丢失"
+                                  >
+                                    <span>🔐 锁安全箱</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="bl-btn is-compact is-danger"
@@ -688,7 +817,7 @@ export function InventoryModal({
                   <div className="inv-list">
                     {isJiahao && (
                       <div className="inv-jiahao-lock-banner" role="note">
-                        🔒 嘉豪专属锁死：1 号位 AWM 不可替换，地上武器仅可拆解换护盾与秘藏碎片。
+                        🐉 游龙专属淬炼：1 号位 AWM 锁死不可替换，拆解地上武器可直接喂养 AWM 升阶解锁里程碑并获秘藏碎片！
                       </div>
                     )}
                     {compareWeapon && (
@@ -758,7 +887,11 @@ export function InventoryModal({
                                   className="bl-btn is-compact is-danger"
                                   onClick={() => onSalvageGroundLoot(entry.id)}
                                 >
-                                  <span>💎 拆解</span>
+                                  <span>
+                                    {isJiahao
+                                      ? `🐉 拆解淬炼 (+${getJiahaoSalvageXp(entry.weapon.rarity, hud.meta.jiahaoRanks?.dragonParry ?? 0)}XP)`
+                                      : '💎 拆解'}
+                                  </span>
                                 </button>
                               </>
                             ),
@@ -766,6 +899,161 @@ export function InventoryModal({
                         </div>
                       ))
                     )}
+                  </div>
+                )}
+
+                {activeTab === 'chips' && (
+                  <div className="inv-list">
+                    <div className="inv-build-box">
+                      <div className="inv-col-head" style={{ marginBottom: 6 }}>
+                        <span>🧩 已装配动作触发芯片（{hud.equippedChips.length}/{MAX_EQUIPPED_CHIPS} 槽）</span>
+                        <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>
+                          滑铲 / 完美换弹 / 飞踢 / 踩头自动联动
+                        </span>
+                      </div>
+                      <div className="v13-chip-slot-grid">
+                        {[0, 1, 2].map((slotIdx) => {
+                          const chip = hud.equippedChips[slotIdx] ?? null;
+                          if (!chip) {
+                            return (
+                              <div key={slotIdx} className="v13-chip-slot is-empty">
+                                <span style={{ fontSize: 11, fontWeight: 900, color: 'var(--bl-text-muted)' }}>
+                                  芯片槽 #{slotIdx + 1} · 空置
+                                </span>
+                                <span style={{ fontSize: 10.5, color: 'var(--bl-text-muted)' }}>
+                                  从下方芯片仓点击装配
+                                </span>
+                              </div>
+                            );
+                          }
+                          const rar = RARITY_TABLE[chip.rarity];
+                          const col = theme === 'light' ? rar.lightHex : rar.hex;
+                          const tMeta = CHIP_TRIGGER_META[chip.trigger];
+                          const eMeta = CHIP_EFFECT_META[chip.effect];
+                          return (
+                            <div
+                              key={chip.id}
+                              className="v13-chip-slot is-filled"
+                              style={{ '--chip-color': col } as CSSProperties}
+                            >
+                              <div className="v13-chip-head">
+                                <span className="bl-tag" style={{ borderColor: col, color: col, fontSize: 10, padding: '0 5px' }}>
+                                  槽 #{slotIdx + 1} · {rar.name}
+                                </span>
+                                <span className="bl-tabular" style={{ fontSize: 10, color: 'var(--bl-text-muted)' }}>
+                                  CD {chip.cooldown}s
+                                </span>
+                              </div>
+                              <div className="v13-chip-formula">
+                                <span style={{ color: tMeta.accentHex }}>{tMeta.shortLabel}</span>
+                                <span style={{ color: 'var(--bl-text-muted)' }}>⇒</span>
+                                <span style={{ color: eMeta.accentHex }}>{eMeta.name}</span>
+                              </div>
+                              <div className="v13-chip-desc">{chip.desc}</div>
+                              <div className="inv-actions">
+                                <button
+                                  type="button"
+                                  className="bl-btn is-compact"
+                                  onClick={() => onUnequipChip(slotIdx)}
+                                >
+                                  <span>卸下</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="inv-build-box">
+                      <div className="inv-col-head" style={{ marginBottom: 6 }}>
+                        <span>📦 芯片备用仓（{hud.chipInventory.length}/{MAX_CHIP_INVENTORY}）</span>
+                        <span style={{ fontSize: 11, color: 'var(--bl-text-muted)' }}>
+                          精英 / 魔方模块 / 深潜金库掉落
+                        </span>
+                      </div>
+                      {hud.chipInventory.length === 0 ? (
+                        <div className="inv-empty">
+                          <div style={{ fontSize: 13, fontWeight: 900, color: 'var(--bl-text)' }}>
+                            备用芯片仓暂无芯片
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--bl-text-sec)', lineHeight: 1.45 }}>
+                            击杀精英、打爆魔方外甲或清完逃生塔/深潜房间时将掉落强力动作触发芯片，可自由拼装「滑铲→抛币」「完美换弹→锁头爆币」等自动化连招！
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="v13-chip-satchel-list">
+                          {hud.chipInventory.map((chip) => {
+                            const rar = RARITY_TABLE[chip.rarity];
+                            const col = theme === 'light' ? rar.lightHex : rar.hex;
+                            const tMeta = CHIP_TRIGGER_META[chip.trigger];
+                            const eMeta = CHIP_EFFECT_META[chip.effect];
+                            const salvageAmt = getChipSalvageShards(chip.rarity);
+                            const slotsFull = hud.equippedChips.length >= MAX_EQUIPPED_CHIPS;
+                            return (
+                              <div
+                                key={chip.id}
+                                className="v13-chip-card"
+                                style={{ '--chip-color': col } as CSSProperties}
+                              >
+                                <div className="v13-chip-head">
+                                  <div className="v13-chip-formula">
+                                    <span className="bl-tag" style={{ borderColor: col, color: col, fontSize: 10, padding: '0 5px' }}>
+                                      {rar.name}
+                                    </span>
+                                    <span style={{ color: tMeta.accentHex }}>{tMeta.shortLabel}</span>
+                                    <span style={{ color: 'var(--bl-text-muted)' }}>⇒</span>
+                                    <span style={{ color: eMeta.accentHex }}>{eMeta.name}</span>
+                                  </div>
+                                  <span className="bl-tabular" style={{ fontSize: 10.5, color: 'var(--bl-text-muted)' }}>
+                                    CD {chip.cooldown}s
+                                  </span>
+                                </div>
+                                <div className="v13-chip-desc">{chip.desc}</div>
+                                <div className="inv-actions">
+                                  {!slotsFull ? (
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact is-primary"
+                                      onClick={() => onEquipChip(chip.id)}
+                                    >
+                                      <span>+ 装配芯片</span>
+                                    </button>
+                                  ) : (
+                                    [0, 1, 2].map((sIdx) => (
+                                      <button
+                                        key={sIdx}
+                                        type="button"
+                                        className="bl-btn is-compact is-primary"
+                                        onClick={() => onEquipChip(chip.id, sIdx)}
+                                      >
+                                        <span>换槽 #{sIdx + 1}</span>
+                                      </button>
+                                    ))
+                                  )}
+                                  {hud.gameMode === 'extraction-delve' && (
+                                    <button
+                                      type="button"
+                                      className="bl-btn is-compact"
+                                      onClick={() => onLockChipToSecureCase(chip.id)}
+                                    >
+                                      <span>🔐 锁安全箱</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="bl-btn is-compact is-shield"
+                                    onClick={() => onSalvageChip(chip.id)}
+                                  >
+                                    <span>💎 拆解 +{salvageAmt}</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 

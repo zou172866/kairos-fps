@@ -32,7 +32,12 @@ export type MusicTrackId =
   | 'train-desperado'
   | 'foundry-overdrive'
   | 'speedrun-hyper'
-  | 'boss-overlord';
+  | 'boss-overlord'
+  | 'delve-noir'
+  | 'tower-ascension'
+  | 'orbital-drift'
+  | 'jade-blade'
+  | 'kairos-finale';
 
 export type MusicSelectionId = 'auto' | 'off' | MusicTrackId;
 
@@ -45,6 +50,9 @@ export interface MusicTrackMeta {
   rootMidi: number;
   scaleIntervals: readonly number[];
   accentHex: string;
+  isFullAlbum?: boolean;
+  durationSec?: number;
+  styleTag?: string;
 }
 
 export type GameModeId =
@@ -54,7 +62,8 @@ export type GameModeId =
   | 'speedrun'
   | 'vertical-tower'
   | 'extraction-delve'
-  | 'horde-bonk';
+  | 'horde-bonk'
+  | 'campaign-finale';
 export type TrainRouteId = 'train-heist' | 'train-orbital' | 'train-foundry';
 export type SpeedrunCourseId = 'speedrun-1' | 'speedrun-2' | 'speedrun-3' | 'speedrun-4' | 'speedrun-5';
 export type ArenaId =
@@ -65,7 +74,10 @@ export type ArenaId =
   | SpeedrunCourseId
   | 'vertical-tower'
   | 'extraction-delve'
-  | 'horde-bonk';
+  | 'horde-bonk'
+  | 'neon-viaduct'
+  | 'orbital-reactor'
+  | 'vault-throne';
 export type DiscardSkillId = 'blast-jump' | 'phantom-dash' | 'meteor-slam';
 export type SpeedrunMedal = 'DEV' | 'ACE' | 'S' | 'A' | 'B';
 export type HunterId = 'vex' | 'titan' | 'rift' | 'jiahao';
@@ -73,6 +85,8 @@ export type SfxProfileId = 'realistic' | 'classic';
 export type JiahaoMissPenaltyMode = 'off' | 'light' | 'escalating' | 'classic';
 export type JiahaoMissC4Stage = 'ground' | 'heavy' | 'ffyl' | 'fatal';
 export type JiahaoEmoteKind = 'none' | 'thumbs-down' | 'iced-tea-shot';
+export type JiahaoC4ActionKind = 'none' | 'throw' | 'detonate';
+export type TacticalWheelSector = 'none' | 'flashlight' | 'laser' | 'all';
 export type TacticalStanceMode = 'dedicated' | 'scope-toggle';
 export type AwmScopeZoom = 3 | 7;
 export type ActionSkillId = 'phase-hunt' | 'kairos-aegis' | 'rift-blade-storm' | 'jiahao-jet';
@@ -193,15 +207,26 @@ export type KeyAction =
   | 'slot4';
 
 export type KeybindMap = Record<KeyAction, string>;
+export type SecondaryKeybindMap = Partial<Record<KeyAction, string>>;
+export type KeybindSlot = 'primary' | 'secondary';
 
 export interface ControlPrefs {
   keybinds: KeybindMap;
+  secondaryKeybinds?: SecondaryKeybindMap;
   sprintToggle: boolean;
   crouchToggle: boolean;
   tacticalStanceMode: TacticalStanceMode;
   tacticalStanceToggle: boolean;
   laserDefaultOn: boolean;
+  flashlightDefaultOn?: boolean;
+  flashlightPower?: number;
+  flashlightConeScale?: number;
+  flashlightRange?: number;
+  strobeEyeCareMode?: boolean;
   jiahaoJetKey: string;
+  jiahaoJetKeyAlt?: string;
+  jiahaoStrobeKey: string;
+  jiahaoStrobeKeyAlt?: string;
   jiahaoSetupCompleted: boolean;
 }
 
@@ -211,6 +236,38 @@ export interface CrosshairPrefs {
   thickness: number;
   centerDot: boolean;
   dynamicSpread: boolean;
+}
+
+export type AimPresetId = 'deltaForce' | 'cs2' | 'valorant' | 'native';
+export type AdsSensitivityMode = 'mdv' | 'mdv-per-zoom' | 'per-zoom';
+export type AimZoomBucket = 'z1x' | 'z2x' | 'z3x' | 'z4x' | 'z7x';
+export type AimZoomMults = Record<AimZoomBucket, number>;
+export type AspectRatioMode = 'native' | '4:3-stretched' | '4:3-bars';
+
+export interface AimPrefs {
+  preset: AimPresetId;
+  /** In-game sensitivity in the active preset's scale (native uses rad/count * 1000, e.g. 2.2) */
+  sensitivity: number;
+  /** Calibratable deg/count for Delta Force preset (default 0.022) */
+  customYawDeg: number;
+  /** Reference mouse DPI for cm/360° & eDPI telemetry only (does not alter raw input) */
+  mouseDpi: number;
+  /** Horizontal (yaw) multiplier */
+  horizMult: number;
+  /** Vertical (pitch) multiplier */
+  vertMult: number;
+  /** Global ADS sensitivity multiplier */
+  adsGlobalMult: number;
+  /** Delta Force ADS scaling mode: MDV only, MDV + Per-Zoom, or Per-Zoom only */
+  adsMode: AdsSensitivityMode;
+  /** Monitor Distance Vertical coefficient (0 = center 1:1, 1.33 = default, 1.78 = 16:9 edge) */
+  mdvCoeff: number;
+  /** Per-magnification multipliers */
+  zoomMults: AimZoomMults;
+  /** 16:9 baseline horizontal FOV in degrees (90..120; 108.5° === 76° vertical FOV) */
+  hipFovH16x9: number;
+  /** Optional 0.75x horizontal compensation under 4:3 stretched (CS m_yaw 0.0165 style) */
+  stretchHorizComp: boolean;
 }
 
 export interface GrenadeModDef {
@@ -249,7 +306,8 @@ export type EnemyKind =
   | 'weaver'
   | 'boss'
   | 'archon'
-  | 'tesseract';
+  | 'tesseract'
+  | 'reaper';
 
 export type GamePhase = 'title' | 'playing' | 'inventory' | 'upgrade' | 'paused' | 'gameover' | 'victory';
 
@@ -368,6 +426,16 @@ export const ENEMY_SPECS: Record<EnemyKind, EnemySpec> = {
     headRadius: 0.82,
     eyeHeight: 2.35,
     isAerial: true,
+  },
+  reaper: {
+    kind: 'reaper',
+    name: '裂隙死神 · 零号收割者 // ZERO REAPER',
+    bodyRadius: 0.84,
+    bodyHeight: 2.38,
+    headOffsetY: 2.54,
+    headRadius: 0.44,
+    eyeHeight: 2.26,
+    isAerial: false,
   },
 };
 
@@ -551,6 +619,8 @@ export interface WeaponItem {
   reloadTime: number;
   spreadRad: number;
   adsSpreadMult: number;
+  /** 45° canted Tactical Stance spread multiplier (preserves tight stance precision after hipfire spread nerf) */
+  tacSpreadMult?: number;
   adsFovDeg: number;
   recoilKick: number;
   pierce: number;
@@ -722,7 +792,7 @@ export interface ArenaConfig {
   enName: string;
   subtitle: string;
   startWave: number;
-  bossKind: 'boss' | 'archon' | 'tesseract';
+  bossKind: 'boss' | 'archon' | 'tesseract' | 'reaper';
   deckY: number;
   daisY: number;
   bounds?: ArenaBounds;
@@ -931,6 +1001,11 @@ export interface ActiveGrenade3D {
   isSlotTrap?: boolean;
   isStickyC4?: boolean;
   stuck?: boolean;
+  stuckNormalX?: number;
+  stuckNormalY?: number;
+  stuckNormalZ?: number;
+  stuckYaw?: number;
+  maxFuse?: number;
   isFootSelfC4?: boolean;
   footC4Glued?: boolean;
   footC4Stage?: JiahaoMissC4Stage;
@@ -950,6 +1025,7 @@ export interface SingularityField3D {
   life: number;
   maxLife: number;
   damage: number;
+  hostile?: boolean;
 }
 
 export interface HomingMissile3D {
@@ -989,6 +1065,12 @@ export interface VaultPortal3D {
   radius: number;
   targetArena: ArenaId;
   pulse: number;
+  title?: string;
+  subtitle?: string;
+  shortLabel?: string;
+  accentHex?: string;
+  accentRgb?: [number, number, number];
+  isFinalVictoryGate?: boolean;
 }
 
 export type SlotMachineOutcome = 'jackpot' | 'goblin' | 'overcharge' | 'shards' | 'bomb';
@@ -1288,6 +1370,13 @@ export interface EnemyEntity {
   pogoProtectTimer?: number;
   modularParts?: TesseractPart3D[];
   modularOrbitAngle?: number;
+  // V14 Original Final Boss (Zero Reaper) state
+  isPhantomClone?: boolean;
+  reaperSingularityCd?: number;
+  reaperSlashCd?: number;
+  // V13.4 Jiahao Tactical Weapon Strobe blind & immunity state
+  blindTimer?: number;
+  blindImmuneTimer?: number;
 }
 
 export type TesseractPartKind = 'shield' | 'laser' | 'missile' | 'gravity';
@@ -1402,6 +1491,7 @@ export interface EnemyProjectile3D {
   rgb: Vec3;
   life: number;
   maxLife: number;
+  isCrescent?: boolean;
 }
 
 export interface GroundLoot3D {
@@ -1592,6 +1682,10 @@ export interface ViewModelAnimState {
   jiahaoEmoteKind: JiahaoEmoteKind;
   jiahaoEmoteProgress: number;
   jiahaoEmoteBottleReleased: boolean;
+  /** V13.5 Hunter Jiahao left-hand quick C4 throw & remote clacker detonator overlay */
+  c4ActionKind: JiahaoC4ActionKind;
+  c4ActionProgress: number;
+  c4ActionReleased: boolean;
 }
 
 export interface ImpactVictimPose {
@@ -1760,6 +1854,18 @@ export interface RenderFrameState {
   jiahaoEmoteCamYaw: number;
   jiahaoEmoteCamPitch: number;
   jiahaoEmoteCamDist: number;
+  // V13.4 Hunter Jiahao AWM tactical strobe flashlight state
+  jiahaoStrobeActive: boolean;
+  jiahaoStrobeAlpha: number;
+  jiahaoStrobePulse: number;
+  jiahaoStrobeEmitterDist: number;
+  // V13.5 All-weapon tactical flashlight + GPU dynamic spotlight illumination state
+  flashlightActive: boolean;
+  flashlightIntensity: number;
+  flashlightRange: number;
+  flashlightConeScale?: number;
+  flashlightStrobeColor: boolean;
+  flashlightEyeCare?: boolean;
 }
 
 export interface InspectBannerInfo {
@@ -1816,12 +1922,14 @@ export interface HudSnapshot {
   doubleJumpReady: boolean;
   nearbyTerminal: NearbyTerminalPrompt | null;
   vaultPortalActive: boolean;
+  vaultPortalLabel: string | null;
   comicCallout: ComicCallout | null;
   crosshairPrefs: CrosshairPrefs;
   knifeSkin: KnifeSkinId;
   isKnifeActive: boolean;
   pointerLocked: boolean;
   sensitivity: number;
+  aimPrefs: AimPrefs;
   masterVolume: number;
   wave: number;
   enemiesRemaining: number;
@@ -1879,7 +1987,7 @@ export interface HudSnapshot {
   newCodexDiscoveries: LegendaryEffectId[];
   boss: {
     name: string;
-    kind: 'boss' | 'archon' | 'tesseract';
+    kind: 'boss' | 'archon' | 'tesseract' | 'reaper';
     shield: number;
     maxShield: number;
     armor: number;
@@ -1957,12 +2065,14 @@ export interface HudSnapshot {
   // V11.3 Grand Campaign 11-Stage Seamless Marathon
   campaignEnabled: boolean;
   campaignActive: boolean;
+  campaignStartStageIndex: number;
   campaignStageIndex: number;
   campaignTotalStages: number;
   campaignElapsedSec: number;
   campaignBest: SpeedrunBestRecord | null;
   campaignRetries: number;
   campaignCurrentStageName: string;
+  campaignTimerFrozen: boolean;
   // V11.3.1 Dynamic Multi-Track Soundtrack state
   musicVolume: number;
   musicSelection: MusicSelectionId;
@@ -1984,6 +2094,11 @@ export interface HudSnapshot {
   tacticalStanceActive: boolean;
   tacticalStancePreferred: boolean;
   laserEnabled: boolean;
+  flashlightEnabled: boolean;
+  tacWheelOpen: boolean;
+  tacWheelHover: TacticalWheelSector;
+  tacWheelCursorX: number;
+  tacWheelCursorY: number;
   awmScopeZoom: AwmScopeZoom;
   // V12.4 Hunter Jiahao Exclusive Progression HUD state
   jiahaoAwmTier: number;
@@ -2025,4 +2140,10 @@ export interface HudSnapshot {
   // V13.2 Boss Direct-Retry & Stage/Boss Intro Briefing Card
   canRetryBoss: boolean;
   introCard: BriefingCardSnapshot | null;
+  // V13.4 Hunter Jiahao AWM tactical strobe HUD state
+  jiahaoStrobeActive: boolean;
+  jiahaoStrobeCooldown: number;
+  jiahaoStrobeMaxCooldown: number;
+  jiahaoStrobeReadyPct: number;
+  jiahaoStrobeDurationLeft: number;
 }

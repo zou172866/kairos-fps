@@ -354,6 +354,10 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
     return buildTesseractCoreMesh();
   }
 
+  if (kind === 'reaper') {
+    return buildReaperMesh(hasShieldRing, false);
+  }
+
   // BOSS: TIMEKEEPER // 时间守护者 (4.2m Kairos Colossus)
   // Massive legs
   mb.addBox(0.62, 1.48, 0.68, ORDER_SLATE, { pos: [-0.62, 0.74, 0] });
@@ -393,6 +397,145 @@ export function buildEnemyMesh(kind: EnemyKind, hasShieldRing = false): BuiltMes
 
   if (hasShieldRing) {
     mb.addHoop(1.85, 0.06, 24, 'xz', SHIELD_CYAN, { pos: [0, 2.2, 0], emissive: 1.0 });
+  }
+
+  return mb.build();
+}
+
+/**
+ * V14 ORIGINAL FINAL BOSS: ZERO REAPER // 裂隙死神 · 零号收割者
+ * Sleek dark-violet & neon-crimson cyber-assassin mech with twin swept shadow-jet wings
+ * and a colossal glowing twin-edge plasma scythe (head crit weakpoint aligned at y = 2.54).
+ */
+export function buildReaperMesh(hasShieldRing = false, isPhantom = false): BuiltMesh {
+  const mb = new MeshBuilder();
+  const spec = ENEMY_SPECS.reaper;
+  const obsidian: Vec3 = isPhantom ? [0.24, 0.10, 0.36] : [0.10, 0.08, 0.15];
+  const violetPlate: Vec3 = isPhantom ? [0.68, 0.22, 0.96] : [0.40, 0.15, 0.66];
+  const neonCrimson: Vec3 = isPhantom ? [1.0, 0.28, 0.68] : [1.0, 0.14, 0.42];
+  const bladeSilver: Vec3 = isPhantom ? [0.88, 0.56, 1.0] : [0.78, 0.80, 0.88];
+  const phantomEm = isPhantom ? 0.55 : 0;
+
+  // 1. Sleek articulated assassin legs & crimson heel thrusters (y = 0..1.18)
+  for (const side of [-1, 1] as const) {
+    mb.addBox(0.28, 1.14, 0.34, obsidian, { pos: [side * 0.30, 0.57, 0], emissive: phantomEm * 0.5 });
+    mb.addBox(0.32, 0.42, 0.38, violetPlate, { pos: [side * 0.30, 0.38, 0.04], emissive: phantomEm });
+    mb.addBox(0.18, 0.14, 0.40, neonCrimson, { pos: [side * 0.30, 0.72, 0.05], emissive: 1.0 });
+    mb.addBox(0.22, 0.16, 0.28, neonCrimson, { pos: [side * 0.30, 0.12, -0.18], emissive: 0.95 });
+  }
+
+  // 2. Tapered dark-violet exoskeleton torso + glowing neon-crimson ribcage core (y = 1.18..2.22)
+  mb.addBox(0.68, 0.38, 0.48, obsidian, { pos: [0, 1.24, 0], emissive: phantomEm * 0.5 });
+  mb.addBox(1.06, 0.92, 0.64, obsidian, { pos: [0, 1.82, 0], emissive: phantomEm * 0.5 });
+  mb.addBox(0.88, 0.68, 0.70, violetPlate, { pos: [0, 1.86, 0.03], emissive: phantomEm });
+  // Glowing crimson hourglass rift core on chest
+  mb.addOctahedron(0.28, neonCrimson, { pos: [0, 1.86, 0.36], emissive: 1.0 });
+  mb.addBox(0.68, 0.11, 0.74, neonCrimson, { pos: [0, 2.08, 0.04], emissive: 1.0 });
+  mb.addBox(0.52, 0.09, 0.73, neonCrimson, { pos: [0, 1.62, 0.04], emissive: 0.95 });
+
+  // Flowing rear cyber-shroud cloak plates
+  mb.addBox(0.76, 1.05, 0.12, obsidian, { pos: [0, 1.02, -0.34], rot: [0.22, 0, 0], emissive: phantomEm * 0.6 });
+  mb.addBox(0.54, 0.86, 0.09, neonCrimson, { pos: [0, 0.96, -0.40], rot: [0.24, 0, 0], emissive: 0.92 });
+
+  // 3. Sharp pauldrons + arms + swept twin shadow-jet energy wings (spanning +/-1.85m)
+  for (const side of [-1, 1] as const) {
+    mb.addBox(0.46, 0.44, 0.58, violetPlate, {
+      pos: [side * 0.74, 2.18, 0],
+      rot: [0, 0, -side * 0.28],
+      emissive: phantomEm,
+    });
+    mb.addBox(0.52, 0.12, 0.62, neonCrimson, {
+      pos: [side * 0.78, 2.38, 0],
+      rot: [0, 0, -side * 0.28],
+      emissive: 1.0,
+    });
+    // Sleek cyber arms
+    mb.addBox(0.26, 0.88, 0.28, obsidian, {
+      pos: [side * 0.78, 1.62, 0.16],
+      rot: [-0.42, 0, side * 0.10],
+      emissive: phantomEm * 0.5,
+    });
+    // Upper & lower swept floating shadow-jet wing blades
+    mb.addBox(1.38, 0.22, 0.14, obsidian, {
+      pos: [side * 1.24, 2.36, -0.36],
+      rot: [0.14, -side * 0.34, side * 0.48],
+      emissive: phantomEm * 0.6,
+    });
+    mb.addBox(1.42, 0.10, 0.11, neonCrimson, {
+      pos: [side * 1.32, 2.48, -0.40],
+      rot: [0.14, -side * 0.34, side * 0.50],
+      emissive: 1.0,
+    });
+    mb.addBox(1.22, 0.16, 0.12, violetPlate, {
+      pos: [side * 1.18, 1.88, -0.42],
+      rot: [0.10, -side * 0.30, side * 0.18],
+      emissive: 0.92,
+    });
+    mb.addBox(0.92, 0.10, 0.10, neonCrimson, {
+      pos: [side * 1.02, 1.48, -0.44],
+      rot: [0.08, -side * 0.26, -side * 0.12],
+      emissive: 0.96,
+    });
+  }
+
+  // 4. Colossal Right-Hand Twin-Edge Plasma Scythe (held angled forward-right)
+  const sx = 0.96;
+  mb.addCylinder(0.065, 0.065, 3.05, 8, 'y', obsidian, {
+    pos: [sx, 1.85, 0.48],
+    rot: [0.36, 0, -0.14],
+    emissive: phantomEm * 0.5,
+  });
+  mb.addCylinder(0.09, 0.09, 0.34, 8, 'y', bladeSilver, {
+    pos: [sx - 0.14, 2.98, 0.92],
+    rot: [0.36, 0, -0.14],
+  });
+  // Primary sweeping crimson-violet crescent plasma scythe blade
+  mb.addBox(0.14, 0.42, 1.38, bladeSilver, {
+    pos: [sx - 0.18, 3.12, 1.56],
+    rot: [0.16, 0.06, -0.14],
+  });
+  mb.addBox(0.10, 0.28, 1.62, neonCrimson, {
+    pos: [sx - 0.19, 2.96, 1.72],
+    rot: [0.22, 0.06, -0.14],
+    emissive: 1.0,
+  });
+  mb.addBox(0.09, 0.22, 0.96, violetPlate, {
+    pos: [sx - 0.22, 2.66, 2.34],
+    rot: [0.68, 0.06, -0.14],
+    emissive: 1.0,
+  });
+  // Rear counter-spike on scythe pommel
+  mb.addBox(0.10, 0.18, 0.56, neonCrimson, {
+    pos: [sx - 0.12, 3.16, 0.62],
+    rot: [-0.25, 0, -0.14],
+    emissive: 0.95,
+  });
+
+  // Twin vertical rift halo behind head/shoulders
+  mb.addHoop(1.18, 0.055, 22, 'yz', neonCrimson, { pos: [0, 2.42, -0.58], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
+  mb.addHoop(0.84, 0.042, 18, 'yz', violetPlate, { pos: [0, 2.42, -0.52], rot: [0, Math.PI / 2, 0], emissive: 1.0 });
+
+  // 5. HOODED CYBER-REAPER HELM CRIT WEAKPOINT centered EXACTLY at spec.headOffsetY (2.54)
+  mb.addCylinder(0.16, 0.19, 0.20, 8, 'y', obsidian, { pos: [0, 2.28, 0] });
+  mb.addBox(0.56, 0.58, 0.60, obsidian, { pos: [0, spec.headOffsetY, 0], emissive: phantomEm * 0.6 });
+  mb.addBox(0.60, 0.18, 0.64, violetPlate, { pos: [0, spec.headOffsetY + 0.24, -0.02], emissive: 0.85 });
+  // Glowing neon-crimson X-visor assassin mask
+  mb.addBox(0.46, 0.14, 0.10, neonCrimson, { pos: [0, spec.headOffsetY + 0.04, 0.30], emissive: 1.0 });
+  mb.addBox(0.16, 0.28, 0.10, neonCrimson, { pos: [0, spec.headOffsetY - 0.04, 0.30], emissive: 1.0 });
+  // Twin swept cyber-reaper horns
+  mb.addBox(0.11, 0.48, 0.14, neonCrimson, {
+    pos: [-0.30, spec.headOffsetY + 0.44, -0.04],
+    rot: [-0.22, 0, 0.34],
+    emissive: 1.0,
+  });
+  mb.addBox(0.11, 0.48, 0.14, neonCrimson, {
+    pos: [0.30, spec.headOffsetY + 0.44, -0.04],
+    rot: [-0.22, 0, -0.34],
+    emissive: 1.0,
+  });
+
+  if (hasShieldRing) {
+    mb.addHoop(1.42, 0.055, 24, 'xz', SHIELD_CYAN, { pos: [0, 1.72, 0], emissive: 1.0 });
   }
 
   return mb.build();

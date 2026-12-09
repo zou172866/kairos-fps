@@ -144,9 +144,11 @@ function makeMockAudioContext({ full = true, decodeMode = 'ok' } = {}) {
 
 async function main() {
   const { GUN_CC0_SFX_BASE64 } = await loadModule('src/game/gunSfxCc0.ts');
+  const { KNIFE_CC0_SFX_BASE64, KNIFE_CC0_SFX_KEYS } = await loadModule('src/game/knifeSfxCc0.ts');
+  const { TACTICAL_CC0_SFX_BASE64, TACTICAL_CC0_SFX_KEYS } = await loadModule('src/game/tacticalSfxCc0.ts');
   const { FpsSoundSynth } = await loadModule('src/game/soundSynth.ts');
 
-  // 1. Verify all 8 embedded CC0 MP3 assets
+  // 1. Verify all 8 embedded CC0 gun MP3 assets + all 9 embedded CC0 knife foley MP3 assets
   const expectedKeys = ['carbine', 'twin', 'scatter', 'rail', 'sidearm', 'seeker', 'reloadRifle', 'reloadPistol'];
   const b64Re = /^[A-Za-z0-9+/=]+$/;
   for (const k of expectedKeys) {
@@ -154,7 +156,21 @@ async function main() {
     assert(typeof b64 === 'string' && b64.length > 3000 && b64Re.test(b64), `Invalid base64 for ${k}`);
     assert(b64.startsWith('SUQz'), `${k} does not start with ID3 MP3 header`);
   }
-  console.log(`PASS 1: All ${expectedKeys.length} CC0 gun/reload MP3 assets have valid base64 + ID3 headers.`);
+  assert.equal(KNIFE_CC0_SFX_KEYS.length, 9, `Expected 9 CC0 knife keys, got ${KNIFE_CC0_SFX_KEYS.length}`);
+  for (const k of KNIFE_CC0_SFX_KEYS) {
+    const b64 = KNIFE_CC0_SFX_BASE64[k];
+    assert(typeof b64 === 'string' && b64.length > 1000 && b64Re.test(b64), `Invalid knife base64 for ${k}`);
+    assert(b64.startsWith('SUQz'), `Knife ${k} does not start with ID3 MP3 header`);
+  }
+  assert.equal(TACTICAL_CC0_SFX_KEYS.length, 7, `Expected 7 CC0 tactical keys, got ${TACTICAL_CC0_SFX_KEYS.length}`);
+  for (const k of TACTICAL_CC0_SFX_KEYS) {
+    const b64 = TACTICAL_CC0_SFX_BASE64[k];
+    assert(typeof b64 === 'string' && b64.length > 1000 && b64Re.test(b64), `Invalid tactical base64 for ${k}`);
+    assert(b64.startsWith('SUQz'), `Tactical ${k} does not start with ID3 MP3 header`);
+  }
+  console.log(
+    `PASS 1: All ${expectedKeys.length} CC0 gun/reload + ${KNIFE_CC0_SFX_KEYS.length} CC0 real knife + ${TACTICAL_CC0_SFX_KEYS.length} CC0 tactical C4/strobe MP3 assets have valid base64 + ID3 headers.`
+  );
 
   // 2. Headless (no window) smoke test
   const headlessSynth = new FpsSoundSynth();
@@ -237,27 +253,47 @@ async function main() {
       `AWM bolt playbackRate too high at T8 speed: ${boltSrc.playbackRate.value}`
     );
     synth.playJetBoost();
+    synth.playC4Throw();
+    synth.playC4Stick(false, 6);
+    synth.playC4Stick(true, 10);
+    synth.playC4Beep(0.15);
+    synth.playC4Beep(0.95);
     synth.playC4Beep(true);
-    synth.playC4Detonate();
+    synth.playC4DetonatorClick();
+    synth.playC4Detonate(false);
+    synth.playC4Detonate(true);
+    synth.playFlashlightToggle(true);
+    synth.playFlashlightToggle(false);
+    synth.playLaserToggle(true);
+    synth.playLaserToggle(false);
+    synth.playTacticalWheelTick();
+    synth.playJiahaoStrobePulse();
     synth.playChipTrigger();
     synth.playTesseractPartBreak();
 
-    // V13 knife quick-draw: snap/toss x variant x 6 skins must stay audio-safe (finite params, exp>0, zero square)
+    // V13.4 knife quick-draw & swing in 'realistic' mode: real-recorded CC0 foley BufferSources (finite params, 0 square)
+    const knifeSrcBefore = fullEnv.startedSources.length;
     const knifeOscBefore = fullEnv.startedOscs.length;
     for (const kId of ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe']) {
-      synth.playKnifeDraw(kId, 0, 'snap', kId === 'scythe' ? 0.18 : 0.15);
-      synth.playKnifeDraw(kId, 1, 'snap', kId === 'scythe' ? 0.18 : 0.15);
-      synth.playKnifeDraw(kId, 0, 'toss', 0.533);
+      synth.playKnifeDraw(kId, 0, 'snap', 1.58);
+      synth.playKnifeDraw(kId, 1, 'snap', 1.66);
+      synth.playKnifeDraw(kId, 0, 'toss', 1.58);
       synth.playKnifeDraw(kId, 1);
+      synth.playKnifeSwing(false, kId, 0);
+      synth.playKnifeSwing(true, kId, 2);
     }
-    const knifeOscs = fullEnv.startedOscs.slice(knifeOscBefore);
-    assert(knifeOscs.length >= 24 * 2, `Knife draw snap/toss emitted too few oscillators: ${knifeOscs.length}`);
-    assert.equal(
-      knifeOscs.filter((o) => o.type === 'square').length,
-      0,
-      'Knife draw snap/toss emitted raw square oscillators!'
+    const knifeRealSources = fullEnv.startedSources.slice(knifeSrcBefore);
+    const knifeRealOscs = fullEnv.startedOscs.slice(knifeOscBefore);
+    assert(
+      knifeRealSources.length >= 24 * 1 + 12 * 2,
+      `Realistic knife draw/swing emitted too few CC0 sample sources: ${knifeRealSources.length}`
     );
-    console.log(`  knife draw snap/toss: ${knifeOscs.length} oscillators, 0 square`);
+    assert.equal(
+      knifeRealOscs.filter((o) => o.type === 'square').length,
+      0,
+      'Knife draw/swing emitted raw square oscillators!'
+    );
+    console.log(`  realistic knife draw/swing: ${knifeRealSources.length} real CC0 sample sources, 0 square`);
 
     // Assert zero raw square oscillators across all tested combat SFX in realistic profile!
     const squareOscs = fullEnv.startedOscs.filter((o) => o.type === 'square');
@@ -282,6 +318,16 @@ async function main() {
     synth.playGrenadeThrow();
     synth.playParryClang();
     synth.playC4Beep(true);
+    const classicKnifeOscBefore = fullEnv.startedOscs.length;
+    for (const kId of ['butterfly', 'karambit', 'katana', 'phase', 'kunai', 'scythe']) {
+      synth.playKnifeDraw(kId, 0, 'snap', 1.58);
+      synth.playKnifeDraw(kId, 1, 'toss', 1.58);
+    }
+    const classicKnifeOscs = fullEnv.startedOscs.slice(classicKnifeOscBefore);
+    assert(
+      classicKnifeOscs.length >= 12 * 2,
+      `Classic knife draw fallback emitted too few oscillators: ${classicKnifeOscs.length}`
+    );
     const classicOscs = fullEnv.startedOscs.slice(oscBeforeClassic);
     const classicSquares = classicOscs.filter((o) => o.type === 'square');
     assert(classicSquares.length >= 6, `Expected classic arcade square cues, got ${classicSquares.length}`);
@@ -316,6 +362,15 @@ async function main() {
     synth.playAwmShoot();
     synth.playAwmBoltRack(0.6);
     synth.playJetBoost();
+    synth.playC4Throw();
+    synth.playC4Stick(true, 5);
+    synth.playC4DetonatorClick();
+    synth.playC4Detonate(true);
+    synth.playFlashlightToggle(true);
+    synth.playTacticalWheelTick();
+    synth.playJiahaoStrobePulse();
+    synth.playKnifeDraw('butterfly', 0, 'snap', 1.58);
+    synth.playKnifeSwing(false, 'katana', 0);
     synth.dispose();
     console.log(`PASS 4: Minimal mock fallback verified (${minEnv.startedSources.length} noise/fallback sources).`);
   } finally {

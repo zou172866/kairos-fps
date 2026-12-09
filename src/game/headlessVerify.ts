@@ -1,6 +1,20 @@
 import { vec3Normalize, type Vec3 } from '../engine/math3d';
+import {
+  calcAdsSensitivityMultiplier,
+  calcAimTelemetry,
+  calcBaseRadPerCount,
+  calcCmPer360,
+  calcEffectiveRadPerCount,
+  calcMdvMultiplier,
+  convertPresetSensitivity,
+  DEFAULT_AIM_PREFS,
+  hfov16x9ToVfovDeg,
+  resolveZoomBucket,
+  scaleWeaponAdsVfovDeg,
+  STRETCH_4X3_HORIZ_COMP,
+} from './aimPrefs';
 import { computeSignedVolume, MeshBuilder } from '../engine/meshBuilder';
-import { ALL_SHADERS } from '../engine/shaders';
+import { ALL_SHADERS, CEL_FRAG } from '../engine/shaders';
 import { buildArenaMeshes } from '../engine/arenaGeometry';
 import {
   buildBarrierFrameMesh,
@@ -13,6 +27,7 @@ import {
   buildJumpPadMesh,
   buildMissileMesh,
   buildObjectiveNodeMesh,
+  buildReaperMesh,
   buildRiftPylonMesh,
   buildShrineMesh,
   buildSlotMachineMesh,
@@ -27,6 +42,8 @@ import {
   buildGunRightHandMesh,
   buildIcedTeaBottleMesh,
   buildJiahaoBottleGripHandMesh,
+  buildJiahaoC4DetonatorLeftHandMesh,
+  buildJiahaoC4ThrowLeftHandMesh,
   buildJiahaoFollowThroughHandMesh,
   buildJiahaoGuideLeftHandMesh,
   buildJiahaoThumbsDownHandMesh,
@@ -44,7 +61,28 @@ import {
 import {
   buildKnifeMesh,
   KNIFE_SKINS,
+  KNIFE_SNAP_DRAW,
 } from '../engine/knifeGeometry';
+import {
+  createKnifeDrawDelta,
+  evalKnifeDrawDelta,
+  KNIFE_IDLE_POSE,
+  KNIFE_VM_FOV_DEG,
+  KNIFE_VM_SCALE,
+  LEGACY_SPIN_PEAK,
+  measureKnifeSpinFraming,
+  spinCurve,
+  spinCurveDeriv,
+  spinPivotOffset,
+  type KnifeDrawStyle,
+} from '../engine/knifeDrawPose';
+import {
+  feedRafTimestamp,
+  fpsCapJudderHint,
+  getDetectedRefreshHz,
+  isFpsCapUneven,
+  recommendedFpsCaps,
+} from './refreshRate';
 import {
   buildThrownWeaponMesh,
   buildWeaponMesh,
@@ -66,7 +104,19 @@ import {
 import { AWM_CC0_SFX_BASE64, type AwmCc0SfxKey } from './awmSfxCc0';
 import { compressMultiplier, computeElementalMultiplier, FpsGameEngine } from './fpsEngine';
 import { JIAHAO_JET_SFX_BASE64, type JiahaoJetSfxKey } from './jetSfxAsset';
-import { formatKeyCode, DEFAULT_KEYBINDS, mouseButtonToCode } from './keybinds';
+import {
+  DEFAULT_KEYBINDS,
+  DEFAULT_SECONDARY_KEYBINDS,
+  formatKeyCode,
+  isWheelBindCode,
+  KEYBIND_STORAGE_KEY,
+  loadControlPrefs,
+  matchesWheelDelta,
+  mouseButtonToCode,
+  rebindJiahaoJetKey,
+  rebindJiahaoStrobeKey,
+  saveControlPrefs,
+} from './keybinds';
 import { JIAHAO_VOICE_BASE64, type JiahaoVoiceKey } from './jiahaoVoices';
 import {
   CAMPAIGN_STAGES,
@@ -76,6 +126,7 @@ import {
   createWeapon,
   DEFAULT_CROSSHAIR_PREFS,
   ELEMENT_TABLE,
+  getWeaponTacSpreadMult,
   JIAHAO_AWM_MAX_TIER,
   JIAHAO_AWM_MILESTONES,
   JIAHAO_META_RANK_DEFS,
@@ -88,6 +139,7 @@ import {
   RARITY_TABLE,
   STYLE_RANK_META,
   STYLE_RANK_ORDER,
+  syncWeaponSpreadStats,
   UPGRADE_POOL,
 } from './lootGenerator';
 import {
@@ -109,6 +161,7 @@ import {
   sampleSupportHeight,
 } from './physics3d';
 import { FpsSoundSynth } from './soundSynth';
+import { TACTICAL_CC0_SFX_BASE64 } from './tacticalSfxCc0';
 import { createTriggerChip, getChipSalvageShards } from './v13Chips';
 import {
   HORDE_MAX_ENEMIES,
@@ -627,14 +680,14 @@ export function runHeadlessVerification(): VerificationReport {
       `Crouch failed: crouching=${engine.isCrouching}, eye=${engine.eyeHeight.toFixed(2)}, spd=${crouchSpeed.toFixed(2)}`
     );
 
-    // 15d. Custom keybind rebind (Crouch -> KeyC auto-swaps switchElement -> ControlLeft), live activation & reset
+    // 15d. Custom keybind rebind (Crouch -> KeyC freely co-binds with switchElement without stealing), live activation & reset
     keys.clear();
     engine.step(0.05);
     engine.rebindKey('crouch', 'KeyC');
     assert(
       engine.controlPrefs.keybinds.crouch === 'KeyC' &&
-        engine.controlPrefs.keybinds.switchElement === 'ControlLeft',
-      'Rebinding crouch to KeyC did not auto-swap conflicting switchElement to ControlLeft'
+        engine.controlPrefs.keybinds.switchElement === 'KeyC',
+      'Rebinding crouch to KeyC should allow free duplicate binding without overwriting switchElement'
     );
     keys.add('KeyC');
     for (let i = 0; i < 6; i++) engine.step(0.05);
@@ -1712,8 +1765,8 @@ export function runHeadlessVerification(): VerificationReport {
 
     engine.rebindKey('grenade', 'KeyV');
     assert(
-      engine.controlPrefs.keybinds.grenade === 'KeyV' && engine.controlPrefs.keybinds.grapple === 'KeyG',
-      '21-key rebind auto-swap between grenade and grapple failed'
+      engine.controlPrefs.keybinds.grenade === 'KeyV' && engine.controlPrefs.keybinds.grapple === 'KeyV',
+      '21-key rebind should allow duplicate binding between grenade and grapple'
     );
     engine.resetKeybinds();
     passed.push('27. Moxxi Slot Machine (5 outcomes), Marcus Weapon Forge, Crosshair Workshop & 21-key swap');
@@ -4159,6 +4212,7 @@ export function runHeadlessVerification(): VerificationReport {
     }
 
     const cpEng = new FpsGameEngine(() => {});
+    cpEng.selectHunter('vex');
     cpEng.setRhythmMode(false);
     cpEng.setBulletTimeMode(false);
     cpEng.startSpeedrunRush();
@@ -4243,9 +4297,27 @@ export function runHeadlessVerification(): VerificationReport {
     passed.push('40. V11.2 Speedrun 3D Checkpoints + Rush Stage-Preserving Respawn & Stage Restart');
   }
 
-  // 41. V11.3 Grand Campaign 11-Stage Seamless Marathon (Plaza W5 -> Citadel W10 -> Sky -> 3 Trains -> Speedrun 01-05, Retry & Zero-Shake)
+  // 41. V14 Grand Campaign 15-Stage All-Gated Marathon (6 Worlds: Plaza..Speedrun -> Tower -> Neon Viaduct -> Orbital Reactor -> Vault Throne & Zero Reaper)
   {
-    assert(CAMPAIGN_STAGES.length === 11, `CAMPAIGN_STAGES should have 11 stages: len=${CAMPAIGN_STAGES.length}`);
+    assert(CAMPAIGN_STAGES.length === 15, `CAMPAIGN_STAGES should have 15 stages: len=${CAMPAIGN_STAGES.length}`);
+    // V14 Geometry outward-normal positive signed volume audit for Zero Reaper & 3 new original finale arenas!
+    for (const [label, mesh] of [
+      ['ZeroReaper', buildReaperMesh(false, false)],
+      ['ZeroReaperShield', buildReaperMesh(true, false)],
+      ['ZeroReaperPhantom', buildReaperMesh(false, true)],
+    ] as const) {
+      const vol = computeSignedVolume(mesh);
+      assert(vol > 0, `${label} mesh has non-positive signed volume: ${vol}`);
+    }
+    for (const aId of ['neon-viaduct', 'orbital-reactor', 'vault-throne'] as const) {
+      for (const theme of ['mocha', 'light'] as const) {
+        const pair = buildArenaMeshes(theme, aId);
+        assert(
+          pair.archMesh.vertexCount > 0 && pair.propsMesh.vertexCount > 0,
+          `Original finale arena ${aId} (${theme}) failed to build meshes`
+        );
+      }
+    }
     const camp = new FpsGameEngine(() => {});
     assert(
       camp.phase === 'title' && camp.campaignEnabled === true && camp.buildHudSnapshot().campaignEnabled === true,
@@ -4275,7 +4347,7 @@ export function runHeadlessVerification(): VerificationReport {
       'Failed to apply heavy-caliber during Campaign Stage 1'
     );
 
-    // 41a. Stage 1 (Plaza W5) clear -> 0.15s seamless advance to Stage 2 (Citadel W6), NO UpgradeModal / NO Portal stop!
+    // 41a. Stage 1 (Plaza W5) clear -> opens Next-Stage Gate & freezes campaign timer (NO auto-warp, NO UpgradeModal); walk-in advances to Stage 2!
     camp.wave = 5;
     camp.spawnQueue = [];
     camp.enemies = [];
@@ -4284,18 +4356,52 @@ export function runHeadlessVerification(): VerificationReport {
     for (let i = 0; i < 4; i++) camp.step(0.05);
     assert(
       camp.phase === 'playing' &&
+        camp.campaignStageIndex === 0 &&
+        camp.arenaId === 'plaza' &&
+        Boolean(camp.vaultPortal?.active) &&
+        camp.vaultPortal?.targetArena === 'citadel' &&
+        camp.campaignTimerFrozen === true &&
+        camp.buildHudSnapshot().campaignTimerFrozen === true,
+      `Stage 1 W5 clear should open Stage 2 Gate & freeze timer: phase=${camp.phase}, idx=${camp.campaignStageIndex}, portal=${Boolean(camp.vaultPortal?.active)}, frozen=${camp.campaignTimerFrozen}`
+    );
+    const frozenElapsed1 = camp.campaignElapsedSec;
+    const frozenStageElapsed1 = camp.campaignStageElapsedSec;
+    // Step 1.2s in intermission: timer must stay strictly frozen & UpgradeModal must NOT hijack intermission
+    for (let i = 0; i < 24; i++) camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 0 &&
+        camp.campaignElapsedSec === frozenElapsed1 &&
+        camp.campaignStageElapsedSec === frozenStageElapsed1,
+      `Stage 1 gate intermission timer leaked or left playing phase: phase=${camp.phase}, elapsed=${camp.campaignElapsedSec}/${frozenElapsed1}`
+    );
+    // Walk physically through the Stage 2 Gate
+    camp.playerX = camp.vaultPortal!.x;
+    camp.playerY = camp.vaultPortal!.y;
+    camp.playerZ = camp.vaultPortal!.z;
+    camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
         camp.campaignStageIndex === 1 &&
         camp.arenaId === 'citadel' &&
         camp.gameMode === 'arena' &&
         camp.wave === 6 &&
+        camp.campaignTimerFrozen === false &&
+        !camp.vaultPortal?.active &&
         camp.campaignSplits.length === 1 &&
         camp.weapons[0].level >= 6 &&
         camp.appliedUpgrades.includes('heavy-caliber') &&
         camp.backpack.length >= 1,
-      `Stage 1 -> Stage 2 seamless transition failed: phase=${camp.phase}, idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, wave=${camp.wave}, splits=${camp.campaignSplits.length}`
+      `Stage 1 -> Stage 2 gate walk-through failed: phase=${camp.phase}, idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, wave=${camp.wave}, splits=${camp.campaignSplits.length}`
+    );
+    const resumedElapsed2 = camp.campaignElapsedSec;
+    camp.step(0.05);
+    assert(
+      camp.campaignElapsedSec > resumedElapsed2,
+      `Campaign timer failed to resume after passing Stage 2 gate: ${camp.campaignElapsedSec}/${resumedElapsed2}`
     );
 
-    // 41b. Stage 2 (Citadel W10) clear -> 0.15s seamless advance to Stage 3 (Sky Islands T2) keeping full gear & build!
+    // 41b. Stage 2 (Citadel W10) clear -> opens Stage 3 Gate & freezes timer -> [E] enterVaultPortal() advances to Stage 3 (Sky Islands T2)!
     camp.wave = 10;
     camp.spawnQueue = [];
     camp.enemies = [];
@@ -4304,16 +4410,26 @@ export function runHeadlessVerification(): VerificationReport {
     for (let i = 0; i < 4; i++) camp.step(0.05);
     assert(
       camp.phase === 'playing' &&
+        camp.campaignStageIndex === 1 &&
+        Boolean(camp.vaultPortal?.active) &&
+        camp.vaultPortal?.targetArena === 'sky-islands' &&
+        camp.campaignTimerFrozen === true,
+      `Stage 2 W10 clear should open Stage 3 Gate & freeze timer: phase=${camp.phase}, idx=${camp.campaignStageIndex}, portal=${Boolean(camp.vaultPortal?.active)}`
+    );
+    assert(camp.enterVaultPortal(), 'enterVaultPortal() failed on Campaign Stage 2 gate');
+    assert(
+      camp.phase === 'playing' &&
         camp.campaignStageIndex === 2 &&
         camp.arenaId === 'sky-islands' &&
         camp.gameMode === 'sky-islands' &&
         camp.worldTier === 2 &&
+        camp.campaignTimerFrozen === false &&
         camp.campaignSplits.length === 2 &&
         camp.appliedUpgrades.includes('heavy-caliber'),
-      `Stage 2 -> Stage 3 seamless transition failed: phase=${camp.phase}, idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, tier=${camp.worldTier}`
+      `Stage 2 -> Stage 3 gate [E] transition failed: phase=${camp.phase}, idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, tier=${camp.worldTier}`
     );
 
-    // 41c. Stage 3 (Sky Islands): break all 5 cores -> kill Archon with >=2 active projectiles -> deferred 0.12s advance to Stage 4 (zero mid-loop crash!)
+    // 41c. Stage 3 (Sky Islands): break all 5 cores -> kill Archon with >=2 active projectiles -> deferred 0.12s opens Stage 4 Gate (keeps Boss drops & freezes timer)!
     const skyCores = camp.objectiveNodes.filter((n) => n.kind === 'sky-core');
     assert(skyCores.length === 5, `Campaign Sky Islands should have 5 cores: ${skyCores.length}`);
     for (const c of skyCores) {
@@ -4337,19 +4453,36 @@ export function runHeadlessVerification(): VerificationReport {
       camp.bossCrystals = [];
       skyArchon!.shieldInvuln = false;
     }
-    for (let i = 0; i < 6 && camp.campaignStageIndex === 2; i++) camp.step(0.05);
+    for (let i = 0; i < 6 && !camp.vaultPortal?.active; i++) camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 2 &&
+        Boolean(camp.vaultPortal?.active) &&
+        camp.vaultPortal?.targetArena === 'train-heist' &&
+        camp.campaignTimerFrozen === true &&
+        camp.loots.length >= 2,
+      `Stage 3 Boss kill should open Stage 4 Gate, freeze timer & keep Boss drops: idx=${camp.campaignStageIndex}, portal=${Boolean(camp.vaultPortal?.active)}, loots=${camp.loots.length}`
+    );
+    const frozenElapsed3 = camp.campaignElapsedSec;
+    for (let i = 0; i < 10; i++) camp.step(0.05);
+    assert(
+      camp.campaignElapsedSec === frozenElapsed3,
+      `Stage 3 intermission timer was not frozen: ${camp.campaignElapsedSec}/${frozenElapsed3}`
+    );
+    assert(camp.enterVaultPortal(), 'enterVaultPortal() failed on Campaign Stage 3 gate');
     assert(
       camp.phase === 'playing' &&
         camp.campaignStageIndex === 3 &&
         camp.arenaId === 'train-heist' &&
         camp.gameMode === 'train-heist' &&
         camp.worldTier === 2 &&
+        camp.campaignTimerFrozen === false &&
         camp.campaignSplits.length === 3 &&
         camp.appliedUpgrades.includes('heavy-caliber'),
-      `Stage 3 -> Stage 4 deferred transition failed: phase=${camp.phase}, idx=${camp.campaignStageIndex}, arena=${camp.arenaId}`
+      `Stage 3 -> Stage 4 gate transition failed: phase=${camp.phase}, idx=${camp.campaignStageIndex}, arena=${camp.arenaId}`
     );
 
-    // Helper to clear current Campaign Train stage cleanly (step past 48ms engine-kill hitstop)
+    // Helper to clear current Campaign Train stage cleanly via Car 1 Next-Stage Portal Gate (step past 48ms engine-kill hitstop)
     const clearCampaignTrain = () => {
       const startIdx = camp.campaignStageIndex;
       camp.trainVaultUnlocked = true;
@@ -4357,11 +4490,17 @@ export function runHeadlessVerification(): VerificationReport {
         eng.locked = false;
         camp.damageObjectiveNode(eng, eng.maxHp + 500);
       }
-      assert(camp.trainEscapeActive, `Train engine kill did not activate escape on ${camp.arenaId}`);
-      const pod = camp.objectiveNodes.find((n) => n.kind === 'extract-pod')!;
-      camp.playerX = pod.x;
-      camp.playerY = pod.y;
-      camp.playerZ = pod.z;
+      const pod = camp.objectiveNodes.find((n) => n.kind === 'extract-pod');
+      assert(
+        camp.trainEscapeActive &&
+          Boolean(camp.vaultPortal?.active) &&
+          !pod?.active &&
+          camp.campaignTimerFrozen === false,
+        `Campaign Train engine kill must activate Car 1 Portal Gate (replacing extract-pod) with live escape timer on ${camp.arenaId}: escape=${camp.trainEscapeActive}, portal=${Boolean(camp.vaultPortal?.active)}, podActive=${Boolean(pod?.active)}`
+      );
+      camp.playerX = camp.vaultPortal!.x;
+      camp.playerY = camp.vaultPortal!.y;
+      camp.playerZ = camp.vaultPortal!.z;
       for (let i = 0; i < 3 && camp.campaignStageIndex === startIdx && camp.phase === 'playing'; i++) {
         camp.step(0.05);
       }
@@ -4426,6 +4565,8 @@ export function runHeadlessVerification(): VerificationReport {
       `Stage 5 -> Stage 6 transition failed: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}`
     );
     camp.anarchyStacks = 7;
+    const preSpeedrunWeapon0Id = camp.weapons[0].id;
+    const preSpeedrunBackpackLen = camp.backpack.length;
     clearCampaignTrain();
     camp.setInventoryOpen(true);
     assert(
@@ -4486,7 +4627,7 @@ export function runHeadlessVerification(): VerificationReport {
       `Campaign [R] restartSpeedrun wrongly kicked back to Stage 1: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, retries=${camp.campaignRetries}`
     );
 
-    // 41h. Finish Speedrun 03 -> 04 -> 05 (Stage 11/11) -> Grand Campaign Victory Summary + Zero-Shake!
+    // 41h. Finish Speedrun 03 -> 04 -> 05 (Stage 11/15) -> Stage 12 Vertical Escape Tower with VAULTED ARSENAL RESTORED!
     clearCampaignSpeedrun();
     clearCampaignSpeedrun();
     assert(
@@ -4494,26 +4635,205 @@ export function runHeadlessVerification(): VerificationReport {
       `Campaign did not reach Stage 11 speedrun-5: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}`
     );
     clearCampaignSpeedrun();
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 11 &&
+        camp.arenaId === 'vertical-tower' &&
+        camp.gameMode === 'vertical-tower' &&
+        camp.weapons[0].id === preSpeedrunWeapon0Id &&
+        camp.backpack.length >= preSpeedrunBackpackLen &&
+        camp.appliedUpgrades.includes('heavy-caliber'),
+      `Stage 11 -> Stage 12 Vertical Tower or vaulted arsenal restore failed: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, w0=${camp.weapons[0].id}/${preSpeedrunWeapon0Id}, bp=${camp.backpack.length}/${preSpeedrunBackpackLen}`
+    );
+
+    // 41i. Stage 12 (Vertical Escape Tower): climb to 102m summit -> kill Matrix Tesseract -> timer freezes & Stage 13 Gate opens!
+    camp.playerX = 0;
+    camp.playerY = 102.2;
+    camp.playerZ = 6.0;
+    camp.towerHighestFloor = 5;
+    camp.step(0.05);
+    const towerTess = camp.enemies.find((e) => e.kind === 'tesseract');
+    assert(Boolean(towerTess), 'Campaign Stage 12 summit Matrix Tesseract did not spawn');
+    if (towerTess!.modularParts) {
+      for (const p of towerTess!.modularParts) {
+        p.hp = 0;
+        p.alive = false;
+      }
+    }
+    camp.damageEnemy(towerTess!, 999999, 'shock', false, 1.0, false, true);
+    for (let i = 0; i < 6 && !camp.vaultPortal?.active; i++) camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 11 &&
+        Boolean(camp.vaultPortal?.active) &&
+        camp.vaultPortal?.targetArena === 'neon-viaduct' &&
+        camp.campaignTimerFrozen === true,
+      `Stage 12 Tesseract kill should freeze timer & open Stage 13 Gate: idx=${camp.campaignStageIndex}, portal=${Boolean(camp.vaultPortal?.active)}, frozen=${camp.campaignTimerFrozen}`
+    );
+    const frozenTowerElapsed = camp.campaignElapsedSec;
+    const lockedLavaY = camp.towerLavaY;
+    for (let i = 0; i < 6; i++) camp.step(0.05);
+    assert(
+      camp.campaignElapsedSec === frozenTowerElapsed && camp.towerLavaY === lockedLavaY,
+      `Stage 12 intermission leaked timer or lava rise: elapsed=${camp.campaignElapsedSec}/${frozenTowerElapsed}, lava=${camp.towerLavaY}/${lockedLavaY}`
+    );
+    assert(camp.enterVaultPortal(), 'enterVaultPortal() failed on Stage 12 summit gate');
+
+    // 41j. Stage 13 (Original: Neon Viaduct): 4 Rift Pylons + 3 laser barriers + Bridge Boss -> clear opens Stage 14 Gate!
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 12 &&
+        camp.arenaId === 'neon-viaduct' &&
+        camp.gameMode === 'campaign-finale' &&
+        camp.riftPylons.length === 4 &&
+        camp.trainLasers.length === 3 &&
+        camp.campaignTimerFrozen === false,
+      `Stage 13 Neon Viaduct init failed: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, pylons=${camp.riftPylons.length}, lasers=${camp.trainLasers.length}`
+    );
+    for (const py of camp.riftPylons) {
+      py.hp = 0;
+      py.active = false;
+    }
+    for (const e of [...camp.enemies]) {
+      e.phase2Triggered = true;
+      e.shieldInvuln = false;
+      camp.damageEnemy(e, 999999, 'shock', false, 1.0, false, true);
+    }
+    for (let i = 0; i < 6 && !camp.vaultPortal?.active; i++) camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 12 &&
+        Boolean(camp.vaultPortal?.active) &&
+        camp.vaultPortal?.targetArena === 'orbital-reactor' &&
+        camp.campaignTimerFrozen === true,
+      `Stage 13 Neon Viaduct clear did not open Stage 14 Gate: portal=${Boolean(camp.vaultPortal?.active)}, frozen=${camp.campaignTimerFrozen}, enemies=${camp.enemies.length}`
+    );
+    assert(camp.enterVaultPortal(), 'enterVaultPortal() failed on Stage 13 gate');
+
+    // 41k. Stage 14 (Original: Orbital Reactor): 4 outer Star-Cores + low gravity -> Reactor Archon -> opens Stage 15 Gate!
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 13 &&
+        camp.arenaId === 'orbital-reactor' &&
+        camp.gameMode === 'campaign-finale' &&
+        camp.objectiveNodes.filter((n) => n.kind === 'sky-core').length === 4,
+      `Stage 14 Orbital Reactor init failed: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}`
+    );
+    for (const core of camp.objectiveNodes.filter((n) => n.kind === 'sky-core')) {
+      camp.damageObjectiveNode(core, core.maxHp + 500);
+      if (camp.phase === 'upgrade' && camp.upgradeChoices.length > 0) {
+        camp.applyUpgrade(camp.upgradeChoices[0].id);
+      }
+    }
+    const reactorBoss = camp.enemies.find((e) => e.kind === 'archon');
+    assert(Boolean(reactorBoss), 'Stage 14 Reactor Archon did not spawn after 4 Star-Cores');
+    reactorBoss!.phase2Triggered = true;
+    reactorBoss!.shieldInvuln = false;
+    camp.damageEnemy(reactorBoss!, 999999, 'shock', false, 1.0, false, true);
+    for (let i = 0; i < 6 && !camp.vaultPortal?.active; i++) camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 13 &&
+        Boolean(camp.vaultPortal?.active) &&
+        camp.vaultPortal?.targetArena === 'vault-throne' &&
+        camp.campaignTimerFrozen === true,
+      `Stage 14 Archon kill did not open Stage 15 Gate: portal=${Boolean(camp.vaultPortal?.active)}, frozen=${camp.campaignTimerFrozen}`
+    );
+    assert(camp.enterVaultPortal(), 'enterVaultPortal() failed on Stage 14 gate');
+
+    // 41l. Stage 15 (Original Finale: Vault Throne + Brand-New Boss ZERO REAPER): Phase 2 Clones, Crescent Waves, Hostile Singularity & Final Golden Victory Gate!
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 14 &&
+        camp.arenaId === 'vault-throne' &&
+        camp.gameMode === 'campaign-finale',
+      `Stage 15 Vault Throne init failed: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}`
+    );
+    const reaperBoss = camp.enemies.find((e) => e.kind === 'reaper' && !e.isPhantomClone);
+    assert(
+      Boolean(reaperBoss) && camp.buildHudSnapshot().boss?.kind === 'reaper',
+      `Stage 15 Zero Reaper Boss or HUD kind='reaper' missing`
+    );
+    // Drop Zero Reaper below 50% HP & step to prove Phase-2 Dual Phantom Clones + Crescent Waves + Hostile Singularity!
+    reaperBoss!.shield = 0;
+    reaperBoss!.armor = 0;
+    reaperBoss!.flesh = Math.max(10, Math.round(reaperBoss!.maxFlesh * 0.4));
+    reaperBoss!.reaperSingularityCd = 0.01;
+    camp.step(0.05);
+    const phantomClones = camp.enemies.filter((e) => e.kind === 'reaper' && e.isPhantomClone);
+    assert(
+      Boolean(reaperBoss!.phase2Triggered) &&
+        phantomClones.length === 2 &&
+        camp.singularities.some((sg) => sg.hostile),
+      `Zero Reaper Phase 2 clones or hostile singularity failed: p2=${reaperBoss!.phase2Triggered}, clones=${phantomClones.length}, hostileSg=${camp.singularities.filter((s) => s.hostile).length}`
+    );
+    reaperBoss!.reaperSlashCd = 0.01;
+    reaperBoss!.blinkCooldown = 5.0;
+    reaperBoss!.reaperSingularityCd = 5.0;
+    camp.step(0.05);
+    assert(
+      camp.enemyProjectiles.some((pr) => pr.isCrescent),
+      `Zero Reaper failed to fire parryable crescent energy waves`
+    );
+    // Slay main Zero Reaper -> all phantom clones shatter, Boss drops retained, timer freezes & Golden Final Victory Gate opens!
+    camp.damageEnemy(reaperBoss!, 999999, 'incendiary', true, 2.0, false, true);
+    for (let i = 0; i < 6 && !camp.vaultPortal?.active; i++) camp.step(0.05);
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignStageIndex === 14 &&
+        camp.enemies.filter((e) => e.kind === 'reaper').length === 0 &&
+        Boolean(camp.vaultPortal?.active) &&
+        Boolean(camp.vaultPortal?.isFinalVictoryGate) &&
+        camp.campaignTimerFrozen === true &&
+        camp.loots.length >= 2,
+      `Zero Reaper defeat should shatter clones, keep loot, freeze timer & open Golden Victory Gate: portal=${Boolean(camp.vaultPortal?.active)}, finalGate=${Boolean(camp.vaultPortal?.isFinalVictoryGate)}, loots=${camp.loots.length}`
+    );
+    // Step past 1.0s auto-enter delay, walk physically through the Golden Victory Gate -> 15/15 Grand Campaign Victory!
+    for (let i = 0; i < 22; i++) camp.step(0.05);
+    camp.playerX = camp.vaultPortal!.x;
+    camp.playerY = camp.vaultPortal!.y;
+    camp.playerZ = camp.vaultPortal!.z;
+    camp.step(0.05);
     const finalHud = camp.buildHudSnapshot();
     const finalRender = camp.getRenderState();
     assert(
       camp.phase === 'victory' &&
         !camp.retryCurrentCampaignStage() &&
         Boolean(finalHud.victorySummary?.isCampaign) &&
-        finalHud.victorySummary?.campaignSplits?.length === 11 &&
+        finalHud.victorySummary?.campaignSplits?.length === 15 &&
         Boolean(finalHud.victorySummary?.medal) &&
         finalHud.victorySummary?.campaignRetries === 2 &&
         finalRender.shakeMag === 0 &&
         finalRender.camPunchPitch === 0,
-      `Grand Campaign final victory summary failed: phase=${camp.phase}, isCamp=${finalHud.victorySummary?.isCampaign}, splits=${finalHud.victorySummary?.campaignSplits?.length}, shake=${finalRender.shakeMag}`
+      `Grand Campaign 15/15 final victory summary failed: phase=${camp.phase}, isCamp=${finalHud.victorySummary?.isCampaign}, splits=${finalHud.victorySummary?.campaignSplits?.length}, shake=${finalRender.shakeMag}`
     );
 
-    // 41i. returnToTitle() resets preview cleanly to Stage 1 plaza & switching standalone mode disables campaignEnabled!
+    // 41m. Campaign arbitrary stage select (e.g. direct Stage 15 Vault Throne preview & launch with scaled weapons + Zero Reaper!)
     camp.returnToTitle();
     assert(
       camp.phase === 'title' && camp.campaignEnabled && !camp.campaignActive && camp.arenaId === 'plaza',
       `returnToTitle() did not reset campaign preview cleanly: phase=${camp.phase}, enabled=${camp.campaignEnabled}, arena=${camp.arenaId}`
     );
+    camp.setCampaignStartStage(14);
+    assert(
+      camp.phase === 'title' &&
+        camp.campaignStartStageIndex === 14 &&
+        camp.arenaId === 'vault-throne' &&
+        camp.buildHudSnapshot().campaignStartStageIndex === 14,
+      `setCampaignStartStage(14) preview failed: idx=${camp.campaignStartStageIndex}, arena=${camp.arenaId}`
+    );
+    camp.startCampaignRun();
+    assert(
+      camp.phase === 'playing' &&
+        camp.campaignActive &&
+        camp.campaignStageIndex === 14 &&
+        camp.arenaId === 'vault-throne' &&
+        camp.weapons[0].level >= 15 &&
+        camp.enemies.some((e) => e.kind === 'reaper' && !e.isPhantomClone),
+      `Direct stage-select launch into Stage 15 failed: idx=${camp.campaignStageIndex}, arena=${camp.arenaId}, wLvl=${camp.weapons[0].level}`
+    );
+    camp.setCampaignStartStage(0);
+    camp.returnToTitle();
     camp.setGameMode('sky-islands');
     assert(
       !camp.campaignEnabled && camp.gameMode === 'sky-islands' && camp.arenaId === 'sky-islands',
@@ -4521,7 +4841,7 @@ export function runHeadlessVerification(): VerificationReport {
     );
 
     setActiveArena('plaza');
-    passed.push('41. V11.3 Grand Campaign 11-Stage Seamless Marathon (Full 4-World Chain, Gear Carryover, Stage Retry & Final Summary)');
+    passed.push('41. V14 Grand Campaign 15-Stage All-Gated Marathon (6 Worlds, Arsenal Vault/Restore, Original Finale & Zero Reaper Boss)');
   }
 
   // 42. V11.3.1 High-Speed Teleport & Camera Flicker Root-Cause Regressions
@@ -4694,12 +5014,14 @@ export function runHeadlessVerification(): VerificationReport {
     passed.push('42. V11.3.1 High-Speed Teleport & Camera Flicker Fixes (26m/s steep ramp, 28m/s thin-wall slide, smooth FOV/hitstop & low-ceiling hold)');
   }
 
-  // 43. V11.3.1 8-Track Dynamic Soundtrack & Dynamic-BPM ROBOBEAT
+  // 43. V11.3.1 + V14 13-Track Dynamic Soundtrack (8 Classic + 5 Full-Length Multi-Section Album) & Dynamic-BPM ROBOBEAT
   {
-    // 43a. Validate MUSIC_TRACK_LIST catalog (8 unique tracks, BPM 90..150, valid scaleIntervals)
-    assert(MUSIC_TRACK_LIST.length === 8, `Expected 8 music tracks, got ${MUSIC_TRACK_LIST.length}`);
+    // 43a. Validate MUSIC_TRACK_LIST catalog (13 unique tracks: 5 full-length album + 8 classic, BPM 90..150)
+    assert(MUSIC_TRACK_LIST.length === 13, `Expected 13 music tracks, got ${MUSIC_TRACK_LIST.length}`);
     const trackIds = new Set(MUSIC_TRACK_LIST.map((t) => t.id));
-    assert(trackIds.size === 8, `Duplicate MusicTrackId entries detected`);
+    assert(trackIds.size === 13, `Duplicate MusicTrackId entries detected`);
+    const albumTracks = MUSIC_TRACK_LIST.filter((t) => t.isFullAlbum);
+    assert(albumTracks.length === 5, `Expected 5 full-length album tracks, got ${albumTracks.length}`);
     for (const t of MUSIC_TRACK_LIST) {
       assert(
         t.bpm >= 90 && t.bpm <= 150 && t.name.length > 0 && t.scaleIntervals.length >= 5,
@@ -4827,11 +5149,40 @@ export function runHeadlessVerification(): VerificationReport {
     musEng.setTrainRoute('train-orbital');
     musEng.startNewRun('titan');
     musEng.enemies = [];
-    assert(musEng.resolveAutoMusicTrack() === 'foundry-overdrive', `Train Orbital auto track mismatch: ${musEng.resolveAutoMusicTrack()}`);
+    assert(musEng.resolveAutoMusicTrack() === 'orbital-drift', `Train Orbital auto track mismatch: ${musEng.resolveAutoMusicTrack()}`);
     musEng.setTrainRoute('train-foundry');
     musEng.startNewRun('titan');
     musEng.enemies = [];
     assert(musEng.resolveAutoMusicTrack() === 'foundry-overdrive', `Train Foundry auto track mismatch: ${musEng.resolveAutoMusicTrack()}`);
+
+    // V14 Full-Length Album Auto-Routing across Vertical Tower, Extraction Delve, Horde Bonk & Campaign Finale
+    musEng.setGameMode('vertical-tower');
+    musEng.startNewRun('vex');
+    musEng.enemies = [];
+    assert(
+      musEng.resolveAutoMusicTrack() === 'tower-ascension' && musEng.getActiveMusicBpm() === 128,
+      `Vertical Tower auto track mismatch: ${musEng.resolveAutoMusicTrack()} (${musEng.getActiveMusicBpm()} BPM)`
+    );
+    musEng.setGameMode('extraction-delve');
+    musEng.startNewRun('vex');
+    musEng.enemies = [];
+    assert(
+      musEng.resolveAutoMusicTrack() === 'delve-noir' && musEng.getActiveMusicBpm() === 96,
+      `Extraction Delve auto track mismatch: ${musEng.resolveAutoMusicTrack()} (${musEng.getActiveMusicBpm()} BPM)`
+    );
+    musEng.setGameMode('horde-bonk');
+    musEng.startNewRun('vex');
+    musEng.enemies = [];
+    assert(
+      musEng.resolveAutoMusicTrack() === 'jade-blade' && musEng.getActiveMusicBpm() === 112,
+      `Horde Bonk auto track mismatch: ${musEng.resolveAutoMusicTrack()} (${musEng.getActiveMusicBpm()} BPM)`
+    );
+    musEng.setGameMode('campaign-finale');
+    musEng.startNewRun('vex');
+    assert(
+      musEng.resolveAutoMusicTrack() === 'kairos-finale' && musEng.getActiveMusicBpm() === 134,
+      `Campaign Finale auto track mismatch: ${musEng.resolveAutoMusicTrack()} (${musEng.getActiveMusicBpm()} BPM)`
+    );
 
     // Speedrun -> speedrun-hyper (144 BPM)
     musEng.setSpeedrunCourse('speedrun-1');
@@ -4897,7 +5248,7 @@ export function runHeadlessVerification(): VerificationReport {
       `Victory stopMusicFadeOut was not strictly one-shot: before=${fadeBeforeVictory}, after1=${fadeAfterFirstVictoryFrame}, after11=${fadeOutCalls}`
     );
 
-    // 43g. All-8-track studio mix integrity (zero discordant echoMix, sparse breathing arps & zero self-overlapping pad triggers!)
+    // 43g. All-13-track studio mix & V14 full-length multi-section arrangement integrity
     for (const meta of MUSIC_TRACK_LIST) {
       const score = getMusicTrackScore(meta.id);
       assert(
@@ -4919,6 +5270,178 @@ export function runHeadlessVerification(): VerificationReport {
         minPadGap >= score.pad.durSteps,
         `Track ${meta.id} pad triggers overlap themselves: minGap=${minPadGap}, durSteps=${score.pad.durSteps}`
       );
+
+      if (meta.isFullAlbum) {
+        const arr = score.arrangement;
+        assert(Boolean(arr), `Full-length album track ${meta.id} is missing arrangement`);
+        const totalBars = arr!.sequence.length * 8;
+        const durationSec = (totalBars * 4 * 60) / meta.bpm;
+        assert(
+          totalBars >= 56 && durationSec >= 125 && durationSec <= 150,
+          `Album track ${meta.id} out of 2:05-2:30 range: bars=${totalBars}, dur=${durationSec.toFixed(1)}s`
+        );
+        const distinctSections = new Set(arr!.sequence);
+        assert(
+          distinctSections.size >= 6,
+          `Album track ${meta.id} needs >=6 distinct musical sections, got ${distinctSections.size}`
+        );
+        for (const secId of arr!.sequence) {
+          const sec = arr!.sections[secId];
+          assert(Boolean(sec), `Album track ${meta.id} references missing section "${secId}"`);
+          assert(
+            sec.barRoots.length === 8 && sec.barChords.length === 8 && sec.barArps.length === 8,
+            `Album track ${meta.id} section "${secId}" bar arrays must all have length 8`
+          );
+          for (let barIdx = 0; barIdx < 8; barIdx++) {
+            const sorted = [...sec.barChords[barIdx]].sort((a, b) => a - b);
+            for (let j = 1; j < sorted.length; j++) {
+              assert(
+                sorted[j] - sorted[j - 1] >= 2,
+                `Album track ${meta.id} section "${secId}" bar ${barIdx} has harsh semitone rub: [${sorted.join(',')}]`
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 43g2. Exercise real stereo Web Audio graph across all 5 full-length album tracks (all 8 channels + stereo panner + ping-pong delay + riser + taiko!)
+    {
+      const g = globalThis as unknown as { window?: unknown };
+      const prevWin = g.window;
+      let createdOscs = 0;
+      let createdPanners = 0;
+      let createdDelays = 0;
+      let squareOscCount = 0;
+      const makeParam = () => ({
+        value: 1,
+        setValueAtTime: (v: number, t: number) => {
+          assert(Number.isFinite(v) && Number.isFinite(t), `Invalid AudioParam setValueAtTime(${v}, ${t})`);
+        },
+        linearRampToValueAtTime: (v: number, t: number) => {
+          assert(Number.isFinite(v) && Number.isFinite(t), `Invalid AudioParam linearRamp(${v}, ${t})`);
+        },
+        exponentialRampToValueAtTime: (v: number, t: number) => {
+          assert(Number.isFinite(v) && v > 0 && Number.isFinite(t), `Invalid AudioParam expRamp(${v}, ${t})`);
+        },
+        setTargetAtTime: (v: number, t: number, tc: number) => {
+          assert(Number.isFinite(v) && Number.isFinite(t) && tc > 0, `Invalid AudioParam setTarget(${v}, ${t}, ${tc})`);
+        },
+        cancelScheduledValues: (t: number) => {
+          assert(Number.isFinite(t), `Invalid AudioParam cancelScheduledValues(${t})`);
+        },
+      });
+      const makeNode = (): Record<string, unknown> => {
+        const node: Record<string, unknown> = {
+          connect: (dest: unknown) => dest,
+          disconnect: () => {},
+        };
+        return node;
+      };
+      class MockAudioContext {
+        public state = 'running';
+        public sampleRate = 48000;
+        public currentTime = 1.0;
+        public destination = makeNode();
+        public resume = () => Promise.resolve();
+        public close = () => Promise.resolve();
+        public createGain() {
+          return { ...makeNode(), gain: makeParam() };
+        }
+        public createBiquadFilter() {
+          return { ...makeNode(), type: 'lowpass', frequency: makeParam(), Q: makeParam(), gain: makeParam() };
+        }
+        public createOscillator() {
+          createdOscs += 1;
+          let oscType = 'sine';
+          return {
+            ...makeNode(),
+            get type() {
+              return oscType;
+            },
+            set type(next: string) {
+              oscType = next;
+              if (next === 'square') squareOscCount += 1;
+            },
+            frequency: makeParam(),
+            detune: makeParam(),
+            start: (t: number) => {
+              assert(Number.isFinite(t), `Invalid osc.start(${t})`);
+            },
+            stop: (t: number) => {
+              assert(Number.isFinite(t), `Invalid osc.stop(${t})`);
+            },
+          };
+        }
+        public createBuffer(_ch: number, len: number, sr: number) {
+          const channels = [new Float32Array(len), new Float32Array(len)];
+          return {
+            sampleRate: sr,
+            length: len,
+            getChannelData: (c: number) => channels[c] ?? channels[0],
+          };
+        }
+        public createBufferSource() {
+          return {
+            ...makeNode(),
+            buffer: null,
+            loop: false,
+            playbackRate: makeParam(),
+            start: (t: number) => {
+              assert(Number.isFinite(t), `Invalid src.start(${t})`);
+            },
+            stop: (t: number) => {
+              assert(Number.isFinite(t), `Invalid src.stop(${t})`);
+            },
+          };
+        }
+        public createStereoPanner() {
+          createdPanners += 1;
+          return { ...makeNode(), pan: makeParam() };
+        }
+        public createDelay() {
+          createdDelays += 1;
+          return { ...makeNode(), delayTime: makeParam() };
+        }
+        public createConvolver() {
+          return { ...makeNode(), buffer: null };
+        }
+        public createWaveShaper() {
+          return { ...makeNode(), curve: null, oversample: 'none' };
+        }
+        public createDynamicsCompressor() {
+          return {
+            ...makeNode(),
+            threshold: makeParam(),
+            knee: makeParam(),
+            ratio: makeParam(),
+            attack: makeParam(),
+            release: makeParam(),
+          };
+        }
+      }
+      try {
+        g.window = { AudioContext: MockAudioContext };
+        const synth = new FpsSoundSynth();
+        synth.unlock();
+        synth.setMusicVolume(0.75);
+        for (const meta of albumTracks) {
+          const score = getMusicTrackScore(meta.id);
+          const totalSteps = score.arrangement!.sequence.length * 128;
+          const stepSec = 60 / meta.bpm / 4;
+          for (let s = 0; s < totalSteps; s++) {
+            synth.playMusicStep(s, s % 3, s > totalSteps - 128, meta.id, 1.05 + s * stepSec);
+          }
+          synth.stopMusicFadeOut(0.05);
+        }
+        synth.dispose();
+        assert(
+          squareOscCount === 0 && createdOscs >= 2000 && createdPanners >= 500 && createdDelays >= 10,
+          `Album live Web Audio graph exercise failed: squares=${squareOscCount}, oscs=${createdOscs}, panners=${createdPanners}, delays=${createdDelays}`
+        );
+      } finally {
+        g.window = prevWin;
+      }
     }
 
     // 43h. Sample-accurate Web Audio lookahead scheduling (0.000ms RAF jitter + clean track-switch reset!)
@@ -5026,7 +5549,7 @@ export function runHeadlessVerification(): VerificationReport {
     }
 
     setActiveArena('plaza');
-    passed.push('43. V11.3.1 8-Track Dynamic Soundtrack & Dynamic-BPM ROBOBEAT (8 tracks, auto/manual/off routing, decoupled BGM & 144/120 BPM sync)');
+    passed.push('43. V11.3.1 + V14 13-Track Dynamic Soundtrack & Dynamic-BPM ROBOBEAT (5 full-length multi-section stereo album tracks + 8 classic tracks, auto/manual/off routing, decoupled BGM & 144/120 BPM sync)');
   }
 
   // 44. V11.4 Mobile Touch Input Engine (Analog Stick, Touch Slide, Look w/o PointerLock, Double Jump, Fire, Perfect Reload & Input Cleanup)
@@ -6096,22 +6619,39 @@ export function runHeadlessVerification(): VerificationReport {
     jh.yaw = 0;
     jh.pitch = -0.12;
     assert(jh.triggerGrenade(), '47e first [G] sticky C4 throw failed');
+    // V13.5 85ms synced release frame: hand animation begins immediately before C4 leaves left hand
+    assert(
+      jh.getRenderState().viewModel.c4ActionKind === 'throw' && jh.buildHudSnapshot().activeC4Count === 0,
+      `47e C4 throw should enter synced pre-release windup first: kind=${jh.getRenderState().viewModel.c4ActionKind}, count=${jh.buildHudSnapshot().activeC4Count}`
+    );
+    for (let i = 0; i < 4; i++) jh.step(0.03);
     assert(
       jh.buildHudSnapshot().activeC4Count === 1 &&
         jh.activeGrenades.some((g) => g.isStickyC4 && !g.isFootSelfC4),
-      `47e sticky C4 did not spawn: activeC4=${jh.buildHudSnapshot().activeC4Count}`
+      `47e sticky C4 did not spawn at 85ms release frame: activeC4=${jh.buildHudSnapshot().activeC4Count}`
     );
     // Advance until C4 sticks to enemy/floor
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 16; i++) {
       jh.step(0.04);
       if (jh.activeGrenades.some((g) => g.isStickyC4 && g.stuck)) break;
     }
+    const stuckC4 = jh.activeGrenades.find((g) => g.isStickyC4 && g.stuck);
     assert(
-      jh.activeGrenades.some((g) => g.isStickyC4 && g.stuck),
+      Boolean(stuckC4),
       '47e thrown C4 did not stick to enemy or surface'
     );
-    // Press [G] a second time to remotely detonate!
+    assert(
+      typeof stuckC4!.stuckNormalY === 'number' && Number.isFinite(stuckC4!.stuckNormalY),
+      `47e stuck C4 missing surface normal: ${JSON.stringify([stuckC4!.stuckNormalX, stuckC4!.stuckNormalY, stuckC4!.stuckNormalZ])}`
+    );
+    // Press [G] a second time to trigger 55ms clacker click -> remote detonate!
     assert(jh.triggerGrenade(), '47e second [G] remote detonate returned false');
+    assert(
+      jh.getRenderState().viewModel.c4ActionKind === 'detonate',
+      `47e remote C4 detonate did not trigger clacker pose: kind=${jh.getRenderState().viewModel.c4ActionKind}`
+    );
+    jh.step(0.04);
+    jh.step(0.04);
     assert(
       jh.buildHudSnapshot().activeC4Count === 0 &&
         c4Victim.shield + c4Victim.armor + c4Victim.flesh < c4Hp0,
@@ -6935,18 +7475,32 @@ export function runHeadlessVerification(): VerificationReport {
         rsLaser.laserHitDist < 9.5,
       `49d 3D laser enemy raycast failed: active=${rsLaser.laserActive}, enemy=${rsLaser.laserHitEnemy}, dist=${rsLaser.laserHitDist}`
     );
-    // Press L to toggle laser OFF in hipfire
-    eng.pressControlCode('KeyL');
+    // Short-tap [Y] (V13.5 default tactical device master key) toggles laser & flashlight OFF
+    eng.pressControlCode('KeyY');
     eng.step(0.02);
-    assert(eng.laserEnabled === false && eng.getRenderState().laserActive === false, '49d [L] laser off failed');
-    // Tactical stance still illuminates laser automatically
+    eng.releaseControlCode('KeyY');
+    eng.step(0.02);
+    assert(
+      eng.laserEnabled === false &&
+        eng.flashlightEnabled === false &&
+        eng.getRenderState().laserActive === false &&
+        eng.getRenderState().flashlightActive === false,
+      '49d [Y] tactical device master off failed'
+    );
+    // V13.5 Explicit laser OFF stays respected during tactical stance (never forced back on)
     eng.setTouchAds(true); // tacticalStancePreferred is true
     for (let i = 0; i < 15; i++) eng.step(0.03);
-    assert(eng.getRenderState().laserActive === true, '49d Laser should auto-illuminate during tactical stance');
+    assert(eng.getRenderState().laserActive === false, '49d Laser should stay OFF when user toggled it off');
     eng.setTouchAds(false);
     for (let i = 0; i < 20; i++) eng.step(0.03);
-    assert(eng.getRenderState().laserActive === false, '49d Laser should restore user OFF preference after exiting stance');
-    eng.pressControlCode('KeyL'); // turn back on
+    eng.pressControlCode('KeyY'); // short-tap back on
+    eng.step(0.02);
+    eng.releaseControlCode('KeyY');
+    eng.step(0.02);
+    assert(
+      eng.laserEnabled === true && eng.flashlightEnabled === true && eng.getRenderState().laserActive === true,
+      '49d [Y] tactical device master restore failed'
+    );
 
     // 49e. Custom Jiahao Jet key [Q] fires Jet while leaving [V]/[E] non-jet & preserving Vex's [Q]/[V] bindings
     assert(
@@ -6984,6 +7538,7 @@ export function runHeadlessVerification(): VerificationReport {
       sfxEng.getSfxProfile() === 'realistic' && sfxEng.sound.getSfxProfile() === 'realistic',
       `49f Default SFX profile should be realistic: got=${sfxEng.getSfxProfile()}`
     );
+    sfxEng.selectHunter('vex');
     sfxEng.setSfxProfile('classic');
     assert(
       sfxEng.getSfxProfile() === 'classic',
@@ -7089,6 +7644,7 @@ export function runHeadlessVerification(): VerificationReport {
     assert(evoEng.triggerGrenade(), '50b C4 throw failed');
     for (let i = 0; i < 8; i++) evoEng.step(0.03);
     assert(evoEng.triggerGrenade(), '50b C4 remote detonate failed');
+    for (let i = 0; i < 3; i++) evoEng.step(0.03);
     assert(
       evoEng.novaCooldown === 0,
       `50b T8 milestone failed to refresh Jet CD on C4 hit: novaCd=${evoEng.novaCooldown}`
@@ -8771,5 +9327,1671 @@ export function runHeadlessVerification(): VerificationReport {
     );
   }
 
+  // 58. Delta Force Sensitivity Suite (Presets, Custom Yaw, XY Split, Standard MDV, Per-Zoom, 16:9 HFOV, cm/360°, 4:3 Stretched Comp)
+  {
+    // 58a. Preset conversion preserves exact physical cm/360° across Delta Force, CS2, Valorant & Native
+    const dfSens = 2.0;
+    const valSens = convertPresetSensitivity(dfSens, 'deltaForce', 'valorant', 0.022);
+    const csSens = convertPresetSensitivity(dfSens, 'deltaForce', 'cs2', 0.022);
+    const dfRad = calcBaseRadPerCount({ ...DEFAULT_AIM_PREFS, preset: 'deltaForce', sensitivity: dfSens, customYawDeg: 0.022 });
+    const valRad = calcBaseRadPerCount({ ...DEFAULT_AIM_PREFS, preset: 'valorant', sensitivity: valSens });
+    const csRad = calcBaseRadPerCount({ ...DEFAULT_AIM_PREFS, preset: 'cs2', sensitivity: csSens });
+    const dfCm = calcCmPer360(dfRad, 800);
+    const valCm = calcCmPer360(valRad, 800);
+    assert(
+      Math.abs(dfCm - 25.977) < 0.05 &&
+        Math.abs(csSens - 2.0) < 1e-4 &&
+        Math.abs(dfRad - csRad) < 1e-7 &&
+        Math.abs(dfCm - valCm) < 0.15,
+      `58a preset conversion cm/360 mismatch: dfCm=${dfCm.toFixed(3)}, valCm=${valCm.toFixed(3)}, valSens=${valSens}`
+    );
+
+    // Custom Yaw calibration (0.030°/count KovaaK scale) shifts cm/360° proportionally
+    const dfRad03 = calcBaseRadPerCount({ ...DEFAULT_AIM_PREFS, preset: 'deltaForce', sensitivity: 2.0, customYawDeg: 0.03 });
+    const dfCm03 = calcCmPer360(dfRad03, 800);
+    assert(
+      Math.abs(dfCm03 / dfCm - 0.022 / 0.03) < 0.005,
+      `58a custom yaw calibration ratio wrong: cm03=${dfCm03.toFixed(3)}, cm022=${dfCm.toFixed(3)}`
+    );
+
+    // 58b. Standard MDV (c=0 < c=1.33 < c=1.78) + Per-Zoom bucket resolution & modes
+    const mdv0 = calcMdvMultiplier(76, 32, 0);
+    const mdv133 = calcMdvMultiplier(76, 32, 1.33);
+    const mdv178 = calcMdvMultiplier(76, 32, 1.78);
+    assert(
+      mdv0 > 0.3 && mdv0 < mdv133 && mdv133 < mdv178 && mdv178 < 0.85,
+      `58b MDV ordering invalid: m0=${mdv0.toFixed(4)}, m133=${mdv133.toFixed(4)}, m178=${mdv178.toFixed(4)}`
+    );
+    assert(
+      resolveZoomBucket(1.3) === 'z1x' &&
+        resolveZoomBucket(2.0) === 'z2x' &&
+        resolveZoomBucket(3.0) === 'z3x' &&
+        resolveZoomBucket(5.0) === 'z4x' &&
+        resolveZoomBucket(7.0) === 'z7x',
+      '58b zoom bucket mapping mismatch'
+    );
+    const perZoomPrefs = {
+      ...DEFAULT_AIM_PREFS,
+      adsMode: 'mdv-per-zoom' as const,
+      adsGlobalMult: 0.9,
+      mdvCoeff: 1.33,
+      zoomMults: { ...DEFAULT_AIM_PREFS.zoomMults, z3x: 0.5 },
+    };
+    const m3x = calcAdsSensitivityMultiplier(perZoomPrefs, 76, 32);
+    assert(
+      Math.abs(m3x - 0.9 * mdv133 * 0.5) < 0.01,
+      `58b mdv-per-zoom multiplier mismatch: got=${m3x.toFixed(4)}, expected=${(0.9 * mdv133 * 0.5).toFixed(4)}`
+    );
+
+    // 58c. 16:9 HFOV <-> VFOV Hor+ conversion & optical magnification preservation
+    const vfov1085 = hfov16x9ToVfovDeg(108.5);
+    const vfov90 = hfov16x9ToVfovDeg(90);
+    const vfov120 = hfov16x9ToVfovDeg(120);
+    assert(
+      Math.abs(vfov1085 - 76.0) < 0.1 &&
+        Math.abs(vfov90 - 58.715) < 0.1 &&
+        Math.abs(vfov120 - 88.5) < 0.2,
+      `58c Hor+ HFOV->VFOV mismatch: v108.5=${vfov1085.toFixed(2)}, v90=${vfov90.toFixed(2)}, v120=${vfov120.toFixed(2)}`
+    );
+    const scaled3xAt90 = scaleWeaponAdsVfovDeg(32, vfov90);
+    const magRef = Math.tan((76 * Math.PI) / 360) / Math.tan((32 * Math.PI) / 360);
+    const magAt90 = Math.tan((vfov90 * Math.PI) / 360) / Math.tan((scaled3xAt90 * Math.PI) / 360);
+    assert(
+      Math.abs(magRef - magAt90) < 0.02,
+      `58c ADS magnification drifted when changing base FOV: ref=${magRef.toFixed(3)}, at90=${magAt90.toFixed(3)}`
+    );
+
+    // 58d. Engine live aimPrefs (XY split, 4:3 stretched 0.75x comp, FOV update, telemetry, and high-DPI non-clipping)
+    const aimEng = new FpsGameEngine(() => {});
+    aimEng.setGameMode('arena');
+    aimEng.setStartArena('plaza');
+    aimEng.startNewRun('vex');
+    aimEng.setAimPrefs({
+      preset: 'deltaForce',
+      sensitivity: 2.0,
+      mouseDpi: 800,
+      horizMult: 1.0,
+      vertMult: 1.4,
+      hipFovH16x9: 103,
+      stretchHorizComp: false,
+    });
+    aimEng.setAspectRatioMode('4:3-stretched');
+    const teleRaw = calcAimTelemetry(aimEng.aimPrefs, '4:3-stretched');
+    const effRaw = calcEffectiveRadPerCount(aimEng.aimPrefs, '4:3-stretched', teleRaw.hipVfovDeg, teleRaw.hipVfovDeg, 0);
+    assert(
+      Math.abs(effRaw.pitchRadPerCount / effRaw.yawRadPerCount - 1.4) < 1e-5 &&
+        Math.abs(aimEng.getRenderState().fovDeg - hfov16x9ToVfovDeg(103)) < 0.25 &&
+        teleRaw.hipHfov4x3Deg < 103 &&
+        teleRaw.hipHfov4x3Deg > 80,
+      `58d XY split or 4:3 FOV telemetry wrong: ratio=${(effRaw.pitchRadPerCount / effRaw.yawRadPerCount).toFixed(3)}, fov=${aimEng.getRenderState().fovDeg.toFixed(2)}, hfov4x3=${teleRaw.hipHfov4x3Deg.toFixed(2)}`
+    );
+
+    aimEng.setAimPrefs({ stretchHorizComp: true });
+    const teleComp = calcAimTelemetry(aimEng.aimPrefs, '4:3-stretched');
+    assert(
+      Math.abs(teleComp.hipCm360 / teleRaw.hipCm360 - 1 / STRETCH_4X3_HORIZ_COMP) < 0.01,
+      `58d 4:3 stretched horizontal comp failed: raw=${teleRaw.hipCm360.toFixed(2)}, comp=${teleComp.hipCm360.toFixed(2)}`
+    );
+
+    // High-DPI single-frame mouse flick (300 counts) must NOT be clipped at 90/180
+    aimEng.setAimPrefs({ stretchHorizComp: false, horizMult: 1.0, vertMult: 1.0 });
+    aimEng.yaw = 0;
+    aimEng.pitch = 0;
+    (aimEng as unknown as { pendingMouseDx: number; pendingMouseDy: number; consumePendingMouseLook: () => void }).pendingMouseDx = 300;
+    (aimEng as unknown as { pendingMouseDx: number; pendingMouseDy: number; consumePendingMouseLook: () => void }).pendingMouseDy = 0;
+    (aimEng as unknown as { consumePendingMouseLook: () => void }).consumePendingMouseLook();
+    const expectedYaw300 = 300 * calcBaseRadPerCount(aimEng.aimPrefs);
+    assert(
+      Math.abs(aimEng.yaw - expectedYaw300) < 1e-6,
+      `58d high-DPI flick was clipped: got=${aimEng.yaw.toFixed(6)}, expected=${expectedYaw300.toFixed(6)}`
+    );
+
+    aimEng.resetAimPrefs();
+    assert(
+      aimEng.aimPrefs.preset === 'deltaForce' &&
+        aimEng.aimPrefs.mdvCoeff === 1.33 &&
+        Math.abs(aimEng.aimPrefs.hipFovH16x9 - 108.5) < 0.05,
+      '58d resetAimPrefs did not restore Delta Force defaults'
+    );
+
+    passed.push(
+      '58. Delta Force Sensitivity Suite (Presets, Custom Yaw, XY Split, Standard MDV, Per-Zoom, 16:9 HFOV, cm/360° & 4:3 Stretched)'
+    );
+  }
+
+  // 59. Default Hunter Jiahao Startup, 5-Step Setup Wizard Payload (4:3 + Sens/FOV + Branching Mode/Key + Jet) & Mouse Wheel Scope-Toggle
+  {
+    // 59a. Fresh engine defaults to Jiahao with AWM starter loadout & Wheel keybind formatting
+    const freshJh = new FpsGameEngine(() => {});
+    assert(
+      freshJh.hunterId === 'jiahao' &&
+        freshJh.weapons.length >= 1 &&
+        Boolean(freshJh.weapons[0]?.isAwm),
+      `59a Default hunter should be jiahao with AWM: hunter=${freshJh.hunterId}, isAwm=${freshJh.weapons[0]?.isAwm}`
+    );
+    assert(
+      isWheelBindCode('WheelUp') &&
+        isWheelBindCode('WheelDown') &&
+        isWheelBindCode('WheelAny') &&
+        !isWheelBindCode('MouseMiddle') &&
+        matchesWheelDelta('WheelUp', -120) &&
+        !matchesWheelDelta('WheelUp', 120) &&
+        matchesWheelDelta('WheelDown', 120) &&
+        !matchesWheelDelta('WheelDown', -120) &&
+        matchesWheelDelta('WheelAny', -120) &&
+        matchesWheelDelta('WheelAny', 120) &&
+        formatKeyCode('WheelUp') === '滚轮上' &&
+        formatKeyCode('WheelDown') === '滚轮下' &&
+        formatKeyCode('WheelAny') === '滚轮上/下',
+      '59a Wheel bind code helpers or labels mismatch'
+    );
+
+    // 59b. 5-step quick setup applies 4:3 stretched, custom sens/FOV, scope-toggle + WheelAny & Jet key
+    freshJh.setGameMode('arena');
+    freshJh.setStartArena('plaza');
+    freshJh.setRhythmMode(false);
+    freshJh.setBulletTimeMode(false);
+    freshJh.startNewRun('jiahao');
+    const anchor59 = freshJh.spawnEnemy('trooper', [freshJh.playerX, freshJh.playerY, freshJh.playerZ - 14.0]);
+    anchor59.speed = 0;
+    anchor59.fireCooldown = 999;
+    freshJh.enemies = [anchor59];
+    freshJh.spawnQueue = [];
+    freshJh.applyJiahaoQuickSetup({
+      aspectRatioMode: '4:3-stretched',
+      aimPatch: {
+        preset: 'deltaForce',
+        sensitivity: 2.5,
+        mouseDpi: 1600,
+        mdvCoeff: 1.33,
+        hipFovH16x9: 103,
+        stretchHorizComp: true,
+      },
+      tacticalStanceMode: 'scope-toggle',
+      tacticalStanceToggle: true,
+      tacticalStanceKey: 'WheelAny',
+      jiahaoJetKey: 'MouseBack',
+    });
+    assert(
+      freshJh.aspectRatioMode === '4:3-stretched' &&
+        Math.abs(freshJh.aimPrefs.sensitivity - 2.5) < 1e-4 &&
+        freshJh.aimPrefs.mouseDpi === 1600 &&
+        Math.abs(freshJh.aimPrefs.hipFovH16x9 - 103) < 0.1 &&
+        freshJh.aimPrefs.stretchHorizComp === true &&
+        freshJh.controlPrefs.tacticalStanceMode === 'scope-toggle' &&
+        freshJh.controlPrefs.keybinds.tacticalStance === 'WheelAny' &&
+        freshJh.controlPrefs.jiahaoJetKey === 'MouseBack' &&
+        freshJh.controlPrefs.jiahaoSetupCompleted === true,
+      '59b 5-step applyJiahaoQuickSetup failed to persist full wizard payload'
+    );
+
+    // 59c. Mid-ADS wheel scroll toggles Scope <-> Tactical Stance without weapon swap, debounces rapid double-notch, and still cycles weapon in hipfire
+    freshJh.step(0.1);
+    freshJh.setTouchAds(true);
+    for (let i = 0; i < 20; i++) freshJh.step(0.03);
+    assert(
+      freshJh.adsAlpha > 0.85 && freshJh.tacticalStanceAlpha < 0.1 && freshJh.activeSlot === 0,
+      `59c Initial ADS before wheel toggle failed: ads=${freshJh.adsAlpha}, tac=${freshJh.tacticalStanceAlpha}`
+    );
+    // Scroll UP -> flips to Tactical Stance; immediate second notch within <90ms is debounced
+    freshJh.cycleWeaponWheel(-120);
+    freshJh.cycleWeaponWheel(-120);
+    assert(
+      freshJh.tacticalStancePreferred === true && freshJh.activeSlot === 0,
+      `59c WheelUp mid-ADS toggle or debounce failed: pref=${freshJh.tacticalStancePreferred}, slot=${freshJh.activeSlot}`
+    );
+    for (let i = 0; i < 22; i++) freshJh.step(0.03);
+    assert(
+      freshJh.tacticalStanceAlpha > 0.85 && freshJh.adsAlpha < 0.1,
+      `59c Wheel-triggered Tactical Stance did not settle: tac=${freshJh.tacticalStanceAlpha}, ads=${freshJh.adsAlpha}`
+    );
+    // Scroll DOWN after >90ms -> flips back to normal AWM scope!
+    freshJh.cycleWeaponWheel(120);
+    for (let i = 0; i < 22; i++) freshJh.step(0.03);
+    assert(
+      freshJh.tacticalStancePreferred === false && freshJh.adsAlpha > 0.85 && freshJh.activeSlot === 0,
+      `59c WheelDown toggle back to scope failed: pref=${freshJh.tacticalStancePreferred}, ads=${freshJh.adsAlpha}`
+    );
+    // Exit ADS back to hipfire -> wheel still cycles weapons normally (AWM -> Knife)!
+    freshJh.setTouchAds(false);
+    for (let i = 0; i < 25; i++) freshJh.step(0.03);
+    freshJh.cycleWeaponWheel(120);
+    for (let i = 0; i < 10; i++) freshJh.step(0.05);
+    assert(
+      freshJh.isKnifeActive(),
+      `59c Hipfire wheel should still cycle weapon slot to knife: active=${freshJh.activeSlot}, knife=${freshJh.isKnifeActive()}`
+    );
+
+    // Directional WheelUp-only bind ignores WheelDown in scope-toggle
+    freshJh.setTouchAds(false);
+    freshJh.switchSlot(0);
+    for (let i = 0; i < 25; i++) freshJh.step(0.03);
+    freshJh.rebindKey('tacticalStance', 'WheelUp');
+    freshJh.tacticalStancePreferred = false;
+    freshJh.setTouchAds(true);
+    for (let i = 0; i < 20; i++) freshJh.step(0.03);
+    freshJh.cycleWeaponWheel(120); // Down should NOT toggle tactical stance when bound to WheelUp
+    assert(
+      freshJh.buildHudSnapshot().tacticalStancePreferred === false,
+      '59c WheelUp-only binding wrongly triggered on WheelDown'
+    );
+    freshJh.cycleWeaponWheel(-120); // Up toggles tactical stance
+    assert(
+      freshJh.buildHudSnapshot().tacticalStancePreferred === true,
+      '59c WheelUp-only binding failed to trigger on WheelUp'
+    );
+    // While settled in tactical stance with directional WheelUp bind, scrolling WheelDown must NOT swap to knife!
+    for (let i = 0; i < 22; i++) freshJh.step(0.03);
+    freshJh.cycleWeaponWheel(120);
+    for (let i = 0; i < 6; i++) freshJh.step(0.05);
+    assert(
+      !freshJh.isKnifeActive() && freshJh.activeSlot === 0,
+      `59c Opposite wheel scroll mid-tactical-stance wrongly swapped weapon: slot=${freshJh.activeSlot}, knife=${freshJh.isKnifeActive()}`
+    );
+
+    passed.push(
+      '59. Default Hunter Jiahao Startup, 5-Step Setup Wizard (4:3 + Sens/FOV + Branching Keys + Jet) & Mouse Wheel Scope-Toggle'
+    );
+  }
+
+  runKnifeSpinClarityChecks(passed);
+  runJiahaoStrobeChecks(passed);
+  runV135TacticalC4AndFlashlightChecks(passed);
+  runDualKeybindChecks(passed);
+  runHipfireBalanceChecks(passed);
+
   return { passed };
+}
+
+/** V13.3 KNIFE_HIGH_SPEED_CLARITY_SPEC v2.1 §5.A checks #60~#64 (pure math, exact production pose model). */
+function runKnifeSpinClarityChecks(passed: string[]): void {
+  const styles: readonly KnifeDrawStyle[] = ['snap', 'toss'];
+  const skins = KNIFE_SKINS.map((k) => k.id);
+  const d = createKnifeDrawDelta();
+  const off = new Float64Array(3);
+  const pivotAt = (skin: (typeof skins)[number], style: KnifeDrawStyle, variant: number, p: number, out: Float64Array) => {
+    evalKnifeDrawDelta(skin, style, variant, p, d, { aspect: 16 / 9 });
+    return spinPivotOffset(
+      skin,
+      d.pivotW,
+      KNIFE_IDLE_POSE.rotY + d.rotY,
+      KNIFE_IDLE_POSE.rotX + d.rotX,
+      KNIFE_IDLE_POSE.rotZ + d.rotZ,
+      d.spinRotX,
+      KNIFE_VM_SCALE,
+      out
+    );
+  };
+
+  // 60. Pivot identity & C1 continuity
+  {
+    let maxIdentity = 0;
+    for (const skin of skins) {
+      for (const spin of [0, Math.PI * 2, Math.PI * 8, -Math.PI * 4]) {
+        spinPivotOffset(skin, 1, 1.3, -0.14 + spin, 0.02, spin, KNIFE_VM_SCALE, off);
+        maxIdentity = Math.max(maxIdentity, Math.abs(off[0]), Math.abs(off[1]), Math.abs(off[2]));
+      }
+      spinPivotOffset(skin, 0, 1.3, 2.1, 0.02, 2.24, KNIFE_VM_SCALE, off);
+      maxIdentity = Math.max(maxIdentity, Math.abs(off[0]), Math.abs(off[1]), Math.abs(off[2]));
+    }
+    assert(maxIdentity < 1e-9, `60 Pivot offset must vanish when w=0 or spinRotX≡0 (mod 2π): ${maxIdentity}`);
+
+    const a = new Float64Array(3);
+    const b = new Float64Array(3);
+    const c = new Float64Array(3);
+    const h = 1e-5;
+    let maxKink = 0;
+    let maxStep = 0;
+    let maxStepFine = 0;
+    for (const style of styles) {
+      for (const skin of skins) {
+        const cfg = KNIFE_SNAP_DRAW[skin];
+        const pl = Math.min(0.9, cfg.lockSec / cfg.duration);
+        for (const variant of [0, 1]) {
+          // Kink test at the two lock points: one-sided derivatives must agree
+          for (const p0 of [pl, 1 - h]) {
+            pivotAt(skin, style, variant, p0 - h, a);
+            pivotAt(skin, style, variant, p0, b);
+            pivotAt(skin, style, variant, p0 + h, c);
+            for (let k = 0; k < 3; k++) {
+              const dl = (b[k] - a[k]) / h;
+              const dr = (c[k] - b[k]) / h;
+              maxKink = Math.max(maxKink, Math.abs(dl - dr) * h);
+            }
+          }
+          // Continuity across the whole draw: max adjacent-sample step must halve when sampling doubles (no jumps)
+          for (const [n, fine] of [
+            [2400, false],
+            [4800, true],
+          ] as const) {
+            pivotAt(skin, style, variant, 0, a);
+            for (let i = 1; i <= n; i++) {
+              pivotAt(skin, style, variant, i / n, b);
+              const step = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+              if (fine) maxStepFine = Math.max(maxStepFine, step);
+              else maxStep = Math.max(maxStep, step);
+              a.set(b);
+            }
+          }
+          pivotAt(skin, style, variant, 1, a);
+          assert(Math.hypot(a[0], a[1], a[2]) < 1e-12, `60 ${skin}/${style} pivot offset must be exactly 0 at p=1`);
+        }
+      }
+    }
+    assert(maxKink < 1e-4, `60 Pivot C1 kink at p=pl / p=1 too large: ${maxKink.toExponential(2)}`);
+    assert(
+      maxStepFine < maxStep * 0.6 + 1e-9,
+      `60 Pivot offset is discontinuous: max step ${maxStep.toFixed(5)} @2400 vs ${maxStepFine.toFixed(5)} @4800 samples`
+    );
+    passed.push(
+      `60. Knife MEC spin pivot identity (w=0 / spin≡0 → 0) & C1 at p=pl/1 (kink ${maxKink.toExponential(1)}, step ${(maxStep * 1000).toFixed(2)}→${(maxStepFine * 1000).toFixed(2)} mm on 2× sampling)`
+    );
+  }
+
+  // 61. Hand-knife coupling & low-arm guard: closed hand (tossAlpha <= 0.08) keeps the grip on the hand anchor
+  // (<= 1 px @1080p) and stays low, while all 6 skins run airborne MEC spin at mid-draw so no long arm rises.
+  {
+    const th = Math.tan((KNIFE_VM_FOV_DEG * Math.PI) / 360);
+    let maxPx = 0;
+    let maxClosedGripNdcY = -Infinity;
+    let closedSamples = 0;
+    for (const style of styles) {
+      for (const skin of skins) {
+        for (const variant of [0, 1]) {
+          for (let i = 0; i <= 1200; i++) {
+            const p = i / 1200;
+            pivotAt(skin, style, variant, p, off);
+            if (d.tossAlpha > 0.08) continue;
+            closedSamples += 1;
+            const z = -Math.min(KNIFE_IDLE_POSE.tz + d.tz, -0.34);
+            const px = (Math.hypot(off[0], off[1]) / Math.max(1e-4, z - off[2]) / th) * 540;
+            maxPx = Math.max(maxPx, px);
+            const gripY = (KNIFE_IDLE_POSE.ty + d.ty) / Math.max(1e-4, z) / th;
+            maxClosedGripNdcY = Math.max(maxClosedGripNdcY, gripY);
+          }
+        }
+      }
+    }
+    for (const style of styles) {
+      for (const skin of skins) {
+        evalKnifeDrawDelta(skin, style, 0, 0.45, d, { aspect: 16 / 9 });
+        assert(
+          d.tossAlpha > 0.5 && d.pivotW > 0.9,
+          `61 ${skin}/${style} mid-spin must be airborne MEC spin (tossAlpha=${d.tossAlpha.toFixed(2)}, pivotW=${d.pivotW.toFixed(2)})`
+        );
+      }
+    }
+    assert(closedSamples > 1000, `61 Expected closed-hand samples, got ${closedSamples}`);
+    assert(maxPx <= 1, `61 Closed-hand grip drifted ${maxPx.toFixed(3)} px from the hand anchor`);
+    assert(
+      maxClosedGripNdcY <= -0.6,
+      `61 Closed-hand grip rose too high during draw (long-arm regression): ndcY=${maxClosedGripNdcY.toFixed(3)}`
+    );
+    passed.push(
+      `61. Knife hand-grip coupling & low-arm guard (${closedSamples} closed samples, max drift ${maxPx.toFixed(3)} px@1080p, max closed grip ndcY ${maxClosedGripNdcY.toFixed(2)})`
+    );
+  }
+
+  // 62. Spin framing: 16:9 fully in frame & zero crosshair cover (margin 0.04); 4:3 fully in frame & cover ≤ baseline
+  {
+    let worst = 0;
+    let checkedCases = 0;
+    for (const style of styles) {
+      for (const skin of skins) {
+        for (const variant of style === 'snap' ? [0, 1] : [0]) {
+          const wide = measureKnifeSpinFraming(skin, style, variant, 16 / 9, { margin: 0.04 });
+          const narrow = measureKnifeSpinFraming(skin, style, variant, 4 / 3, { margin: 0 });
+          const base43 = measureKnifeSpinFraming(skin, style, variant, 4 / 3, { margin: 0, legacy: true });
+          for (const [tag, r] of [
+            ['16:9', wide],
+            ['4:3', narrow],
+          ] as const) {
+            const ext = Math.max(-r.minX, r.maxX, -r.minY, r.maxY);
+            worst = Math.max(worst, ext);
+            assert(
+              ext <= 0.98,
+              `62 ${skin}/${style}/v${variant} ${tag} spin leaves frame: x[${r.minX.toFixed(3)},${r.maxX.toFixed(3)}] y[${r.minY.toFixed(3)},${r.maxY.toFixed(3)}]`
+            );
+          }
+          assert(wide.coverFrac === 0, `62 ${skin}/${style}/v${variant} 16:9 covers crosshair ${(wide.coverFrac * 100).toFixed(1)}%`);
+          assert(
+            narrow.coverFrac <= base43.coverFrac + 1e-9,
+            `62 ${skin}/${style}/v${variant} 4:3 cover ${(narrow.coverFrac * 100).toFixed(1)}% > baseline ${(base43.coverFrac * 100).toFixed(1)}%`
+          );
+          checkedCases += 1;
+        }
+      }
+    }
+    passed.push(
+      `62. Knife spin framing over t∈[pe/pl,0.84] (${checkedCases} cases × 16:9/4:3, max |NDC| ${worst.toFixed(3)}, 16:9 zero crosshair cover, 4:3 ≤ baseline)`
+    );
+  }
+
+  // 63. Timing snapshot & near-constant spin curve
+  {
+    const snapshot: Record<string, [number, number, number]> = {
+      butterfly: [1.8, 1.58, 4],
+      karambit: [1.76, 1.54, 4],
+      katana: [1.88, 1.66, 4],
+      phase: [1.84, 1.62, 4],
+      kunai: [1.72, 1.5, 4],
+      scythe: [1.96, 1.72, 4],
+    };
+    for (const skin of skins) {
+      const cfg = KNIFE_SNAP_DRAW[skin];
+      const snap = snapshot[skin];
+      assert(
+        cfg.duration === snap[0] && cfg.lockSec === snap[1] && cfg.spins === snap[2],
+        `63 KNIFE_SNAP_DRAW.${skin} changed: ${cfg.duration}/${cfg.lockSec}/${cfg.spins}`
+      );
+      assert(Number.isInteger(cfg.spins) && cfg.spins >= 4, `63 ${skin} spins must be an integer ≥ 4`);
+      for (const style of styles) {
+        const pl = Math.min(0.9, cfg.lockSec / cfg.duration);
+        const pe = Math.min(pl, (style === 'snap' ? 0.13 : 0.15) / cfg.duration);
+        const remaining = (1 - spinCurve(pe / pl)) * cfg.spins;
+        assert(remaining >= 3, `63 ${skin}/${style} only ${remaining.toFixed(2)} laps remain after entry`);
+      }
+    }
+    assert(spinCurve(0) === 0 && Math.abs(spinCurve(1) - 1) < 1e-12, '63 spinCurve must map 0→0 and 1→1');
+    assert(Math.abs(spinCurveDeriv(0) - 13 / 12) < 1e-12 && spinCurveDeriv(1) === 0, "63 spinCurve' must be 13/12 at 0 and 0 at 1");
+    let prev = 0;
+    let maxDerivErr = 0;
+    for (let i = 1; i <= 2000; i++) {
+      const t = i / 2000;
+      const v = spinCurve(t);
+      assert(v >= prev - 1e-12, `63 spinCurve not monotonic at t=${t}`);
+      prev = v;
+      const fd = (spinCurve(Math.min(1, t + 1e-6)) - spinCurve(t - 1e-6)) / (Math.min(1, t + 1e-6) - (t - 1e-6));
+      maxDerivErr = Math.max(maxDerivErr, Math.abs(fd - spinCurveDeriv(t)));
+    }
+    assert(maxDerivErr < 1e-4, `63 spinCurveDeriv disagrees with spinCurve: ${maxDerivErr}`);
+    const peakDrop = 1 - spinCurveDeriv(0) / LEGACY_SPIN_PEAK;
+    assert(peakDrop >= 0.1, `63 Peak spin rate must drop ≥ 10% vs legacy: ${(peakDrop * 100).toFixed(1)}%`);
+    passed.push(
+      `63. Knife draw timing snapshot unchanged (6 skins, 4 laps) & near-constant spin curve (peak ω −${(peakDrop * 100).toFixed(1)}%, monotonic, C1 lock)`
+    );
+  }
+
+  // 64. GLSL expression smoothstep audit + VM anti-strobe uniform contract
+  {
+    const splitArgs = (src: string, open: number): string[] => {
+      const args: string[] = [];
+      let depth = 0;
+      let cur = '';
+      for (let i = open + 1; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === '(') depth += 1;
+        if (ch === ')') {
+          if (depth === 0) {
+            args.push(cur.trim());
+            return args;
+          }
+          depth -= 1;
+        }
+        if (ch === ',' && depth === 0) {
+          args.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      return args;
+    };
+    const num = /^-?\d+(?:\.\d+)?$/;
+    const offsetForm = /^(-?\d+(?:\.\d+)?)\s*([+-])\s*([A-Za-z_]\w*)$/;
+    let audited = 0;
+    for (const sh of ALL_SHADERS) {
+      const src = sh.source;
+      let idx = src.indexOf('smoothstep(');
+      while (idx >= 0) {
+        const args = splitArgs(src, idx + 'smoothstep'.length);
+        const [lo, hi] = args;
+        const literalOffset = /\d/.test(lo) && /[A-Za-z_]/.test(lo.replace(/\d+(?:\.\d+)?/g, '')) && !num.test(lo);
+        if (args.length === 3 && !(num.test(lo) && num.test(hi)) && literalOffset) {
+          const mLo = offsetForm.exec(lo);
+          const mHi = offsetForm.exec(hi);
+          assert(
+            Boolean(mLo && mHi && mLo[2] === '-' && mHi[2] === '+' && Number(mLo[1]) === Number(mHi[1]) && mLo[3] === mHi[3]),
+            `64 GLSL ${sh.name} expression smoothstep must be smoothstep(C - k, C + k, x): smoothstep(${lo}, ${hi}, ...)`
+          );
+          const k = mLo![3];
+          const guard = new RegExp(`float\\s+${k}\\s*=\\s*max\\([^;]*,\\s*0\\.001\\s*\\)\\s*;`);
+          assert(guard.test(src), `64 GLSL ${sh.name} smoothstep half-width '${k}' must be declared as max(..., 0.001)`);
+          audited += 1;
+        }
+        idx = src.indexOf('smoothstep(', idx + 1);
+      }
+    }
+    assert(audited >= 3, `64 Expected ≥ 3 guarded expression smoothsteps (VM bands + spec chip), found ${audited}`);
+    assert(/uniform\s+vec2\s+uVmSpin\s*;/.test(CEL_FRAG), '64 CEL_FRAG must declare uniform vec2 uVmSpin');
+    assert(
+      CEL_FRAG.includes('max(darkB, 0.62), 0.82, bMid), 1.08, bHi)'),
+      '64 VM cel band levels must stay 0.62 / 0.82 / 1.08 (art invariant)'
+    );
+    assert(!/fwidth\(\s*ndl\s*\)/.test(CEL_FRAG), '64 CEL_FRAG must not use fwidth(ndl) on flat-shaded facets');
+    passed.push(`64. GLSL expression smoothstep(C±k) guard audit (${audited} calls) & VM uVmSpin anti-strobe contract (bands 0.62/0.82/1.08)`);
+  }
+
+  // 65. Frame-cap pacing hint (hint only, never auto-snap)
+  {
+    assert(isFpsCapUneven(144, 120) && isFpsCapUneven(240, 180) && isFpsCapUneven(165, 144), '65 Uneven caps must be flagged');
+    assert(
+      !isFpsCapUneven(240, 120) && !isFpsCapUneven(144, 144) && !isFpsCapUneven(144, 300) && !isFpsCapUneven(60, 60) && !isFpsCapUneven(144, 0),
+      '65 Even / vsync-bound / unlimited caps must not be flagged'
+    );
+    assert(recommendedFpsCaps(240).join(',') === '0,240,120,60', `65 240Hz recommendations wrong: ${recommendedFpsCaps(240).join(',')}`);
+    assert(recommendedFpsCaps(144).join(',') === '0,144', `65 144Hz recommendations wrong: ${recommendedFpsCaps(144).join(',')}`);
+    const hint = fpsCapJudderHint(144, 120);
+    assert(Boolean(hint && hint.includes('144Hz') && hint.includes('1:2 抖动') && hint.includes('不限 / 144')), `65 Hint text wrong: ${hint}`);
+    assert(fpsCapJudderHint(240, 120) === null && fpsCapJudderHint(0, 120) === null, '65 No hint for even caps or unknown refresh');
+    let ts = 1000;
+    for (let i = 0; i < 400; i++) {
+      ts += 1000 / 144 + (i % 4 === 0 ? 0.4 : i % 4 === 2 ? -0.4 : 0);
+      feedRafTimestamp(ts);
+    }
+    assert(getDetectedRefreshHz() === 144, `65 rAF median detection expected 144Hz, got ${getDetectedRefreshHz()}`);
+    passed.push('65. Frame-cap judder hint (refresh-rate median detection, uneven-cap flag & recommendations, hint-only)');
+  }
+}
+
+/** V13.4 Hunter Jiahao AWM Tactical Strobe checks (#66): 3D mount, keybind/v3 migration, cone LOS blind, +20% vuln, kill reset & knife-switch abort. */
+function runJiahaoStrobeChecks(passed: string[]): void {
+  // 66a. AWM mesh includes right-rail (+Z) strobe emitter & strictly positive signed volume
+  const awmBuilt = buildWeaponMesh(createJiahaoAwm());
+  const awmVol = computeSignedVolume(awmBuilt.mesh);
+  assert(
+    Boolean(awmBuilt.strobeEmitterLocalPos && awmBuilt.strobeEmitterLocalPos[2] > 0.1) && awmVol > 0,
+    `66a AWM strobe emitter missing or non-positive volume: emitter=${JSON.stringify(awmBuilt.strobeEmitterLocalPos)}, vol=${awmVol}`
+  );
+
+  // 66b. Legacy jiahaoSetupV2 save (without jiahaoSetupV3) re-prompts setup wizard once for strobe key
+  const g = globalThis as unknown as { window?: { localStorage?: Storage } };
+  const prevWindow = g.window;
+  const memStore = new Map<string, string>();
+  const mockStorage = {
+    get length() {
+      return memStore.size;
+    },
+    clear: () => memStore.clear(),
+    getItem: (k: string) => memStore.get(k) ?? null,
+    key: (i: number) => Array.from(memStore.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      memStore.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      memStore.set(k, String(v));
+    },
+  } as Storage;
+  g.window = { localStorage: mockStorage };
+  try {
+    mockStorage.setItem(
+      KEYBIND_STORAGE_KEY,
+      JSON.stringify({
+        jiahaoJetKey: 'KeyV',
+        jiahaoSetupCompleted: true,
+        jiahaoSetupV2: true,
+      })
+    );
+    const upgraded = loadControlPrefs();
+    assert(
+      upgraded.jiahaoSetupCompleted === false && upgraded.jiahaoStrobeKey === 'KeyQ',
+      `66b Legacy V2 save must re-open setup wizard and default strobe to KeyQ: completed=${upgraded.jiahaoSetupCompleted}, key=${upgraded.jiahaoStrobeKey}`
+    );
+    // Legacy V2 save with jiahaoJetKey === 'KeyQ' must auto-pick a non-colliding strobe key
+    mockStorage.setItem(
+      KEYBIND_STORAGE_KEY,
+      JSON.stringify({
+        jiahaoJetKey: 'KeyQ',
+        jiahaoSetupCompleted: true,
+        jiahaoSetupV2: true,
+      })
+    );
+    const upgradedQ = loadControlPrefs();
+    assert(
+      upgradedQ.jiahaoJetKey === 'KeyQ' &&
+        upgradedQ.jiahaoStrobeKey !== 'KeyQ' &&
+        upgradedQ.jiahaoSetupCompleted === false,
+      `66b Legacy V2 KeyQ jet save collided with default strobe: jet=${upgradedQ.jiahaoJetKey}, strobe=${upgradedQ.jiahaoStrobeKey}`
+    );
+    // Manual Jet <-> Strobe rebind freely allows co-binding to the same key
+    const coBound = rebindJiahaoStrobeKey(upgradedQ, 'KeyQ');
+    assert(
+      coBound.jiahaoStrobeKey === 'KeyQ' && coBound.jiahaoJetKey === 'KeyQ',
+      `66b rebindJiahaoStrobeKey should allow co-binding with Jet on KeyQ: jet=${coBound.jiahaoJetKey}, strobe=${coBound.jiahaoStrobeKey}`
+    );
+    const jetSame = rebindJiahaoJetKey(coBound, 'KeyQ');
+    assert(
+      jetSame.jiahaoJetKey === 'KeyQ' && jetSame.jiahaoStrobeKey === 'KeyQ',
+      `66b rebindJiahaoJetKey failed on shared KeyQ: jet=${jetSame.jiahaoJetKey}, strobe=${jetSame.jiahaoStrobeKey}`
+    );
+  } finally {
+    g.window = prevWindow;
+  }
+
+  // 66c. Custom rebind, knife-hold block, cone LOS blind, wall occlusion, sweep blind, +20% vuln, boss immunity, knife abort & kill reset
+  setActiveArena('plaza');
+  const eng = new FpsGameEngine(() => {});
+  eng.setStartArena('plaza');
+  eng.setRhythmMode(false);
+  eng.setBulletTimeMode(false);
+  eng.startNewRun('jiahao');
+  eng.applyJiahaoQuickSetup({
+    tacticalStanceMode: 'dedicated',
+    tacticalStanceToggle: true,
+    tacticalStanceKey: 'CapsLock',
+    jiahaoJetKey: 'KeyV',
+    jiahaoStrobeKey: 'KeyH',
+  });
+  assert(
+    eng.controlPrefs.jiahaoStrobeKey === 'KeyH' && eng.controlPrefs.keybinds.nova === 'KeyQ',
+    `66c Jiahao strobe rebind corrupted keybinds: strobe=${eng.controlPrefs.jiahaoStrobeKey}, nova=${eng.controlPrefs.keybinds.nova}`
+  );
+
+  // Place player clear of central-dais at (0, 0, 8) facing -Z (yaw = 0, pitch = 0)
+  eng.playerX = 0;
+  eng.playerY = 0;
+  eng.playerZ = 8;
+  eng.yaw = 0;
+  eng.pitch = 0;
+  eng.spawnQueue = [];
+
+  // Knife-hold must block strobe activation
+  eng.switchSlot(3);
+  eng.pressControlCode('KeyH');
+  assert(
+    eng.jiahaoStrobeTimer === 0 && eng.jiahaoStrobeCooldown === 0,
+    `66c Strobe must not activate while holding knife: timer=${eng.jiahaoStrobeTimer}, cd=${eng.jiahaoStrobeCooldown}`
+  );
+
+  // Switch back to AWM and set up enemies: front clear, behind, side sweep target (-X), wall-occluded behind plaza pillar, and boss
+  eng.switchSlot(0);
+  const frontTrooper = eng.spawnEnemy('trooper', [0, 0, -2]);
+  frontTrooper.shield = 0;
+  frontTrooper.armor = 0;
+  frontTrooper.flesh = 500;
+  frontTrooper.maxFlesh = 500;
+  const rearTrooper = eng.spawnEnemy('trooper', [0, 0, 18]);
+  const sweepTrooper = eng.spawnEnemy('trooper', [-10, 0, 8]);
+  // Plaza NW/SW/NE/SE cover wall sits near (-10, -10) / (10, -10) and central-dais pillars; verify wall-occluded target at (0, 0, -14) behind solid obstacle if present, or place player near wall cover
+  const boss = eng.spawnEnemy('boss', [1.5, 0, -4]);
+  boss.shieldInvuln = false;
+  eng.enemies = [frontTrooper, rearTrooper, sweepTrooper, boss];
+
+  // Baseline unblinded damage vs blinded +20% vulnerability check
+  const dmgFn = (
+    eng as unknown as {
+      damageEnemy: (
+        e: typeof frontTrooper,
+        dmg: number,
+        elem: 'kinetic',
+        isCrit: boolean,
+        critMult: number,
+        isHeadshot: boolean,
+        suppressAudio: boolean,
+        impactPos?: Vec3,
+        suppressText?: boolean
+      ) => { dealt: number };
+    }
+  ).damageEnemy.bind(eng);
+  const baseRes = dmgFn(frontTrooper, 100, 'kinetic', false, 1, false, true, undefined, true);
+  frontTrooper.flesh = 500;
+
+  // Trigger strobe via bound key
+  eng.pressControlCode('KeyH');
+  const rsActive = eng.getRenderState();
+  const hudActive = eng.buildHudSnapshot();
+  assert(
+    eng.jiahaoStrobeTimer > 1.1 &&
+      eng.jiahaoStrobeCooldown >= 5.9 &&
+      rsActive.jiahaoStrobeActive &&
+      hudActive.jiahaoStrobeActive,
+    `66c Strobe activation state mismatch: timer=${eng.jiahaoStrobeTimer}, cd=${eng.jiahaoStrobeCooldown}`
+  );
+  assert(
+    (frontTrooper.blindTimer ?? 0) >= 2.15 &&
+      (rearTrooper.blindTimer ?? 0) === 0 &&
+      (sweepTrooper.blindTimer ?? 0) === 0 &&
+      (boss.blindTimer ?? 0) >= 0.95 &&
+      (boss.blindImmuneTimer ?? 0) >= 2.95,
+    `66c Cone blind targets wrong: front=${frontTrooper.blindTimer}, rear=${rearTrooper.blindTimer}, sweep=${sweepTrooper.blindTimer}, boss=${boss.blindTimer}/${boss.blindImmuneTimer}`
+  );
+
+  // Verify +20% vulnerability bonus while blinded
+  const blindRes = dmgFn(frontTrooper, 100, 'kinetic', false, 1, false, true, undefined, true);
+  assert(
+    Math.abs(blindRes.dealt - Math.round(baseRes.dealt * 1.2)) <= 1,
+    `66c Blinded +20% vulnerability mismatch: base=${baseRes.dealt}, blinded=${blindRes.dealt}`
+  );
+
+  // Sweep crosshair left (-X = yaw -PI/2) during 1.2s active window -> blinds newly swept enemy
+  eng.yaw = -Math.PI * 0.5;
+  eng.step(0.05);
+  assert(
+    (sweepTrooper.blindTimer ?? 0) >= 2.0,
+    `66c Sweeping active strobe across new enemy failed to blind: blindTimer=${sweepTrooper.blindTimer}`
+  );
+
+  // Cross-feature guard: switching to knife mid-strobe immediately aborts active strobe while preserving CD
+  eng.switchSlot(3);
+  assert(
+    eng.jiahaoStrobeTimer === 0 && !eng.getRenderState().jiahaoStrobeActive && eng.jiahaoStrobeCooldown > 4.0,
+    `66c Knife switch mid-strobe must abort beam while preserving CD: timer=${eng.jiahaoStrobeTimer}, cd=${eng.jiahaoStrobeCooldown}`
+  );
+
+  // Kill resets strobe CD immediately to 0 and allows immediate re-trigger (boss immunity still blocks re-blind!)
+  eng.switchSlot(0);
+  eng.yaw = 0;
+  frontTrooper.flesh = 1;
+  dmgFn(frontTrooper, 50, 'kinetic', false, 1, false, true, undefined, true);
+  assert(
+    eng.jiahaoStrobeCooldown === 0,
+    `66c Jiahao kill failed to reset strobe cooldown: cd=${eng.jiahaoStrobeCooldown}`
+  );
+  // Step past boss 1.0s blind so boss is inside its 3.0s immunity window, then re-trigger strobe
+  for (let i = 0; i < 24; i++) eng.step(0.05);
+  assert(
+    (boss.blindTimer ?? 0) === 0 && (boss.blindImmuneTimer ?? 0) > 1.5,
+    `66c Boss should be in post-blind immunity window: blind=${boss.blindTimer}, immune=${boss.blindImmuneTimer}`
+  );
+  eng.pressControlCode('KeyH');
+  assert(
+    eng.jiahaoStrobeTimer > 1.1 && (boss.blindTimer ?? 0) === 0,
+    `66c Boss immunity failed to block back-to-back re-blind: bossBlind=${boss.blindTimer}`
+  );
+
+  // 66d. Wall LOS occlusion & Sky-Islands blinded enemy cliff-guard safety
+  {
+    // Plaza wall pillar occlusion check: place player and enemy on opposite sides of a solid Plaza cover box
+    const plazaBox = getArenaConfig('plaza').boxes.find((b) => b.maxY - b.minY >= 2.4 && b.maxX - b.minX >= 1.5);
+    if (plazaBox) {
+      const cx = (plazaBox.minX + plazaBox.maxX) * 0.5;
+      const cz = (plazaBox.minZ + plazaBox.maxZ) * 0.5;
+      eng.playerX = cx;
+      eng.playerY = 0;
+      eng.playerZ = plazaBox.maxZ + 3.0;
+      eng.yaw = 0; // looking -Z straight through the solid cover box
+      eng.pitch = 0;
+      const hidden = eng.spawnEnemy('trooper', [cx, 0, plazaBox.minZ - 3.0]);
+      eng.enemies = [hidden];
+      eng.jiahaoStrobeTimer = 0;
+      eng.jiahaoStrobeCooldown = 0;
+      eng.pressControlCode('KeyH');
+      assert(
+        (hidden.blindTimer ?? 0) === 0,
+        `66d Wall-occluded enemy must not be blinded through cover ${plazaBox.id} (cz=${cz.toFixed(1)}): blind=${hidden.blindTimer}`
+      );
+    }
+
+    // Sky-Islands cliff-guard safety: blinded ground enemies near island edge must NOT walk off into void
+    const skyEng = new FpsGameEngine(() => {});
+    skyEng.setGameMode('sky-islands');
+    skyEng.setRhythmMode(false);
+    skyEng.setBulletTimeMode(false);
+    skyEng.startNewRun('jiahao');
+    skyEng.spawnQueue = [];
+    // Place right on the north cliff edge of sky-center (maxY=3.5, minZ=-15)
+    const edgeTrooper = skyEng.spawnEnemy('trooper', [0, 3.5, -14.3]);
+    edgeTrooper.blindTimer = 2.0;
+    skyEng.enemies = [edgeTrooper];
+    for (let i = 0; i < 40; i++) skyEng.step(0.05);
+    assert(
+      !edgeTrooper.dead && edgeTrooper.y >= 3.2,
+      `66d Blinded Sky-Islands enemy walked off cliff into void: dead=${edgeTrooper.dead}, y=${edgeTrooper.y.toFixed(2)}`
+    );
+    setActiveArena('plaza');
+  }
+
+  passed.push(
+    '66. V13.4 Hunter Jiahao AWM Tactical Strobe (right-rail mount, V3/KeyQ migration & swap, 1.2s sweep+LOS blind, +20% vuln, boss immunity, cliff-guard, knife-switch abort & kill CD reset)'
+  );
+}
+
+/** V13.5 Jiahao C4 Throw/Clacker + All-Weapon Flashlight Illumination + [Y] Radial Tactical Wheel (#67). */
+function runV135TacticalC4AndFlashlightChecks(passed: string[]): void {
+  // 67a. C4 left-hand meshes, all-weapon flashlight mounts, shader spotlight uniforms & CC0 SFX integrity
+  const throwHandVol = computeSignedVolume(buildJiahaoC4ThrowLeftHandMesh());
+  const detHandVol = computeSignedVolume(buildJiahaoC4DetonatorLeftHandMesh());
+  assert(
+    throwHandVol > 0.001 && detHandVol > 0.001,
+    `67a Jiahao C4 left hand meshes must have positive signed volume: throw=${throwHandVol}, det=${detHandVol}`
+  );
+  const rng = createSeededRng('v135-flashlight-mounts');
+  const archetypes = ['carbine', 'twin', 'rail', 'scatter', 'seeker', 'sidearm'] as const;
+  for (const arch of archetypes) {
+    const w = createWeapon({ wave: 1, rng, archetype: arch, rarity: 'rare' });
+    const built = buildWeaponMesh(w);
+    const vol = computeSignedVolume(built.mesh);
+    const fl = built.flashlightEmitterLocalPos;
+    assert(
+      vol > 0 && fl.every((v) => Number.isFinite(v)),
+      `67a Weapon ${arch} missing valid flashlight mount or positive volume: vol=${vol}, fl=${JSON.stringify(fl)}`
+    );
+  }
+  const awmBuilt = buildWeaponMesh(createJiahaoAwm());
+  assert(
+    awmBuilt.flashlightEmitterLocalPos.every((v) => Number.isFinite(v)) && awmBuilt.flashlightEmitterLocalPos[2] > 0.08,
+    `67a AWM flashlight emitter invalid: ${JSON.stringify(awmBuilt.flashlightEmitterLocalPos)}`
+  );
+  assert(
+    CEL_FRAG.includes('uSpotOrigin') &&
+      CEL_FRAG.includes('uSpotDir') &&
+      CEL_FRAG.includes('uSpotParams') &&
+      CEL_FRAG.includes('uSpotColor'),
+    '67a CEL_FRAG missing dynamic flashlight spotlight uniforms'
+  );
+  const tacKeys = Object.keys(TACTICAL_CC0_SFX_BASE64) as Array<keyof typeof TACTICAL_CC0_SFX_BASE64>;
+  assert(tacKeys.length === 7, `67a Expected 7 tactical CC0 SFX keys, got ${tacKeys.length}`);
+  for (const k of tacKeys) {
+    assert(
+      TACTICAL_CC0_SFX_BASE64[k].startsWith('SUQz'),
+      `67a Tactical CC0 asset ${k} missing ID3v2 header`
+    );
+  }
+
+  // 67b. Default KeyY & one-time KeyL -> KeyY migration without clobbering existing KeyY bindings
+  assert(DEFAULT_KEYBINDS.toggleLaser === 'KeyY', `67b DEFAULT_KEYBINDS.toggleLaser must be KeyY, got ${DEFAULT_KEYBINDS.toggleLaser}`);
+  const g = globalThis as unknown as { window?: { localStorage?: Storage } };
+  const prevWindow = g.window;
+  const memStore = new Map<string, string>();
+  const mockStorage = {
+    get length() {
+      return memStore.size;
+    },
+    clear: () => memStore.clear(),
+    getItem: (k: string) => memStore.get(k) ?? null,
+    key: (i: number) => Array.from(memStore.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      memStore.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      memStore.set(k, String(v));
+    },
+  } as Storage;
+  g.window = { localStorage: mockStorage };
+  try {
+    memStore.set(
+      KEYBIND_STORAGE_KEY,
+      JSON.stringify({
+        keybinds: { ...DEFAULT_KEYBINDS, toggleLaser: 'KeyL' },
+        jiahaoSetupV3: true,
+        jiahaoSetupCompleted: true,
+      })
+    );
+    const migrated = loadControlPrefs();
+    assert(
+      migrated.keybinds.toggleLaser === 'KeyY' &&
+        migrated.flashlightDefaultOn === true,
+      `67b Legacy KeyL save failed to migrate to KeyY: key=${migrated.keybinds.toggleLaser}`
+    );
+
+    // If user already bound KeyY to another action (e.g., tossCoin), preserve KeyL!
+    memStore.set(
+      KEYBIND_STORAGE_KEY,
+      JSON.stringify({
+        keybinds: { ...DEFAULT_KEYBINDS, toggleLaser: 'KeyL', tossCoin: 'KeyY' },
+        jiahaoSetupV3: true,
+        jiahaoSetupCompleted: true,
+      })
+    );
+    const collisionSafe = loadControlPrefs();
+    assert(
+      collisionSafe.keybinds.toggleLaser === 'KeyL' && collisionSafe.keybinds.tossCoin === 'KeyY',
+      `67b Migration collided with custom KeyY bind: toggle=${collisionSafe.keybinds.toggleLaser}, toss=${collisionSafe.keybinds.tossCoin}`
+    );
+  } finally {
+    g.window = prevWindow;
+  }
+
+  // 67c. [Y] short-tap master toggle vs >=200ms long-hold pointer-locked radial wheel & memory mask
+  const eng = new FpsGameEngine(() => {});
+  eng.setGameMode('arena');
+  eng.setRhythmMode(false);
+  eng.setBulletTimeMode(false);
+  eng.startNewRun('jiahao');
+  const dummy67 = eng.spawnEnemy('trooper', [0, 0, -25]);
+  dummy67.speed = 0;
+  dummy67.fireCooldown = 999;
+  eng.enemies = [dummy67];
+  eng.spawnQueue = [];
+  eng.waveClearDelay = 99;
+  eng.step(0.05);
+  assert(eng.flashlightEnabled && eng.laserEnabled, '67c Flashlight and laser should both default ON');
+
+  // Short tap (<200ms) -> master OFF without opening wheel
+  eng.pressControlCode('KeyY');
+  eng.step(0.06);
+  assert(!eng.buildHudSnapshot().tacWheelOpen, '67c Short tap should not open radial wheel before 200ms');
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(
+    !eng.flashlightEnabled && !eng.laserEnabled,
+    `67c Short tap should turn off both flashlight and laser: fl=${eng.flashlightEnabled}, laser=${eng.laserEnabled}, knife=${eng.isKnifeActive()}, phase=${eng.phase}, key=${eng.controlPrefs.keybinds.toggleLaser}`
+  );
+
+  // Short tap again -> restores both
+  eng.pressControlCode('KeyY');
+  eng.step(0.05);
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(eng.flashlightEnabled && eng.laserEnabled, '67c Second short tap should restore both devices');
+
+  // Long hold (>=200ms) -> opens radial wheel; mouse steering selects left sector (flashlight) with ZERO yaw/pitch drift
+  const yawBeforeWheel = eng.yaw;
+  const pitchBeforeWheel = eng.pitch;
+  eng.pressControlCode('KeyY');
+  for (let i = 0; i < 6; i++) eng.step(0.04); // 240ms
+  assert(eng.buildHudSnapshot().tacWheelOpen === true, '67c Long hold >=200ms did not open tactical wheel');
+  const engPriv = eng as unknown as { pendingMouseDx: number; pendingMouseDy: number };
+  engPriv.pendingMouseDx = -90;
+  engPriv.pendingMouseDy = 0;
+  eng.step(0.02);
+  const hudWheel = eng.buildHudSnapshot();
+  assert(
+    hudWheel.tacWheelHover === 'flashlight' &&
+      Math.abs(eng.yaw - yawBeforeWheel) < 1e-6 &&
+      Math.abs(eng.pitch - pitchBeforeWheel) < 1e-6,
+    `67c Wheel mouse steer failed or moved camera: hover=${hudWheel.tacWheelHover}, dyaw=${eng.yaw - yawBeforeWheel}`
+  );
+  // Release [Y] commits hovered flashlight toggle -> flashlight OFF, laser stays ON!
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(
+    !eng.buildHudSnapshot().tacWheelOpen && !eng.flashlightEnabled && eng.laserEnabled,
+    `67c Release commit failed: wheel=${eng.buildHudSnapshot().tacWheelOpen}, fl=${eng.flashlightEnabled}, laser=${eng.laserEnabled}`
+  );
+
+  // Master toggle remembers active mask (laser-only): OFF -> ON restores ONLY laser!
+  eng.pressControlCode('KeyY');
+  eng.step(0.05);
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(!eng.flashlightEnabled && !eng.laserEnabled, '67c Master toggle should shut off remaining laser');
+  eng.pressControlCode('KeyY');
+  eng.step(0.05);
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(
+    !eng.flashlightEnabled && eng.laserEnabled,
+    `67c Master toggle did not restore remembered laser-only mask: fl=${eng.flashlightEnabled}, laser=${eng.laserEnabled}`
+  );
+
+  // Long hold + Digit1 toggles flashlight live immediately without double-toggle on release
+  eng.pressControlCode('KeyY');
+  for (let i = 0; i < 6; i++) eng.step(0.04);
+  eng.pressControlCode('Digit1');
+  assert(eng.flashlightEnabled === true, '67c Digit1 while holding wheel did not toggle flashlight live');
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(eng.flashlightEnabled === true, '67c Releasing wheel after Digit1 wrongly double-toggled flashlight');
+
+  // 67d. GPU Spotlight state (steady flashlight vs [Q] blinding strobe vs knife) + live tuning snapshot sync
+  eng.setFlashlightTuning(2.25, 1.45, 48);
+  const hudTuned = eng.buildHudSnapshot();
+  const rsTuned = eng.getRenderState();
+  assert(
+    Math.abs((hudTuned.controlPrefs.flashlightPower ?? 0) - 2.25) < 0.01 &&
+      Math.abs((hudTuned.controlPrefs.flashlightConeScale ?? 0) - 1.45) < 0.01 &&
+      hudTuned.controlPrefs.flashlightRange === 48 &&
+      rsTuned.flashlightIntensity > 2.0 &&
+      Math.abs((rsTuned.flashlightConeScale ?? 0) - 1.45) < 0.01 &&
+      rsTuned.flashlightRange === 48,
+    `67d setFlashlightTuning failed to update HUD snapshot or render state: hud=${JSON.stringify([hudTuned.controlPrefs.flashlightPower, hudTuned.controlPrefs.flashlightConeScale, hudTuned.controlPrefs.flashlightRange])}, rs=${JSON.stringify([rsTuned.flashlightIntensity, rsTuned.flashlightConeScale, rsTuned.flashlightRange])}`
+  );
+  eng.setFlashlightTuning(1.0, 1.0, 30);
+  const rsSteady = eng.getRenderState();
+  assert(
+    rsSteady.flashlightActive && rsSteady.flashlightIntensity > 0.7 && rsSteady.flashlightRange >= 24 && !rsSteady.flashlightStrobeColor,
+    `67d Steady flashlight render state invalid: ${JSON.stringify([rsSteady.flashlightActive, rsSteady.flashlightIntensity, rsSteady.flashlightRange, rsSteady.flashlightStrobeColor])}`
+  );
+  // Turn steady flashlight off, then fire [Q] Jiahao Strobe -> spotlight must fire at high strobe intensity!
+  eng.pressControlCode('KeyY');
+  for (let i = 0; i < 6; i++) eng.step(0.04);
+  eng.pressControlCode('Digit1');
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(!eng.getRenderState().flashlightActive && eng.getRenderState().flashlightIntensity === 0, '67d Flashlight OFF still lit spotlight');
+  eng.jiahaoStrobeCooldown = 0;
+  eng.pressControlCode(eng.controlPrefs.jiahaoStrobeKey);
+  eng.step(0.02);
+  const rsStrobeDefault = eng.getRenderState();
+  // Default strobe mode is now 柔和护眼模式 (strobeEyeCareMode === true)
+  assert(
+    eng.buildHudSnapshot().controlPrefs.strobeEyeCareMode === true &&
+      rsStrobeDefault.jiahaoStrobeActive &&
+      rsStrobeDefault.flashlightEyeCare === true &&
+      rsStrobeDefault.flashlightIntensity > 0.7 &&
+      rsStrobeDefault.flashlightIntensity <= 1.15,
+    `67d Default strobe should be eye-care mode: hud=${eng.buildHudSnapshot().controlPrefs.strobeEyeCareMode}, eyeCare=${rsStrobeDefault.flashlightEyeCare}, int=${rsStrobeDefault.flashlightIntensity}`
+  );
+  // Switching to ⚠ 少爷爆闪模式 (strobeEyeCareMode === false) applies 1.7x / 1.5x / 60m high-glare strobe profile
+  eng.setStrobeEyeCareMode(false);
+  eng.step(0.04);
+  const hudMasterStrobe = eng.buildHudSnapshot();
+  const rsMasterStrobe = eng.getRenderState();
+  assert(
+    hudMasterStrobe.controlPrefs.strobeEyeCareMode === false &&
+      Math.abs((hudMasterStrobe.controlPrefs.flashlightPower ?? 0) - 1.7) < 0.01 &&
+      Math.abs((hudMasterStrobe.controlPrefs.flashlightConeScale ?? 0) - 1.5) < 0.01 &&
+      hudMasterStrobe.controlPrefs.flashlightRange === 60 &&
+      rsMasterStrobe.jiahaoStrobeActive &&
+      !rsMasterStrobe.flashlightEyeCare &&
+      rsMasterStrobe.flashlightIntensity > 1.8 &&
+      rsMasterStrobe.flashlightRange >= 60 &&
+      (rsMasterStrobe.flashlightConeScale ?? 0) >= 1.5,
+    `67d Master Strobe warning mode failed: hud=${JSON.stringify([hudMasterStrobe.controlPrefs.strobeEyeCareMode, hudMasterStrobe.controlPrefs.flashlightPower, hudMasterStrobe.controlPrefs.flashlightConeScale, hudMasterStrobe.controlPrefs.flashlightRange])}, rs=${JSON.stringify([rsMasterStrobe.flashlightEyeCare, rsMasterStrobe.flashlightIntensity, rsMasterStrobe.flashlightConeScale, rsMasterStrobe.flashlightRange])}`
+  );
+  // Restore default 柔和护眼模式 & verify 80..135 deg FOV support
+  eng.setStrobeEyeCareMode(true);
+  eng.setAimPrefs({ hipFovH16x9: 80 });
+  assert(Math.abs(eng.aimPrefs.hipFovH16x9 - 80) < 0.05, `67d Min FOV 80 failed: got=${eng.aimPrefs.hipFovH16x9}`);
+  eng.setAimPrefs({ hipFovH16x9: 135 });
+  assert(Math.abs(eng.aimPrefs.hipFovH16x9 - 135) < 0.05, `67d Max FOV 135 failed: got=${eng.aimPrefs.hipFovH16x9}`);
+  eng.setAimPrefs({ hipFovH16x9: 108.5 });
+  eng.pressSlotKey('slot3'); // knife
+  eng.step(0.05);
+  assert(!eng.getRenderState().flashlightActive, '67d Knife active must shut off weapon spotlight');
+  eng.pressSlotKey('slot1');
+  for (let i = 0; i < 10; i++) eng.step(0.05);
+
+  // 67e. C4 AWM ADS brief suppress + auto re-scope on throw vs unbroken ADS on remote detonate + velocity inheritance & raycast normal
+  const hitWall = raycastWorldGeometry([0, 1.4, 0], [0, -1, 0], 10);
+  assert(
+    hitWall.hit && Math.abs(hitWall.normal[1] - 1) < 0.01,
+    `67e Floor raycast surface normal invalid: hit=${hitWall.hit}, n=${JSON.stringify(hitWall.normal)}`
+  );
+
+  eng.activeGrenades = [];
+  eng.grenadeCooldown = 0;
+  eng.playerX = 0;
+  eng.playerY = 0;
+  eng.playerZ = 12;
+  eng.playerVx = 0;
+  eng.playerVy = 0;
+  eng.playerVz = 0;
+  eng.yaw = 0;
+  eng.pitch = -0.05;
+  eng.tacticalStancePreferred = false;
+  eng.setTouchAds(true);
+  for (let i = 0; i < 18; i++) eng.step(0.03);
+  assert(eng.adsAlpha > 0.85, `67e AWM failed to scope before C4 throw: ads=${eng.adsAlpha}`);
+
+  // Throw C4 while scoped: ADS briefly drops to show left-hand toss, then auto re-scopes while RMB stays held!
+  assert(eng.triggerGrenade(), '67e Scoped C4 throw failed');
+  let minAdsDuringThrow = 1;
+  for (let i = 0; i < 8; i++) {
+    eng.step(0.03);
+    minAdsDuringThrow = Math.min(minAdsDuringThrow, eng.adsAlpha);
+  }
+  assert(
+    minAdsDuringThrow < 0.5,
+    `67e C4 throw did not briefly drop AWM ADS to show toss: minAds=${minAdsDuringThrow}`
+  );
+  for (let i = 0; i < 24; i++) eng.step(0.03);
+  assert(
+    eng.adsAlpha > 0.82 && eng.activeGrenades.some((g) => g.isStickyC4),
+    `67e AWM did not auto re-scope after C4 throw: ads=${eng.adsAlpha}`
+  );
+
+  // Remote detonate while scoped: AWM scope stays UNBROKEN!
+  assert(eng.triggerGrenade(), '67e Scoped remote C4 detonate failed');
+  let minAdsDuringDet = 1;
+  for (let i = 0; i < 10; i++) {
+    eng.step(0.03);
+    minAdsDuringDet = Math.min(minAdsDuringDet, eng.adsAlpha);
+  }
+  assert(
+    minAdsDuringDet > 0.82 && eng.activeGrenades.length === 0,
+    `67e Remote C4 detonate wrongly broke AWM ADS or failed to clear C4: minAds=${minAdsDuringDet}, left=${eng.activeGrenades.length}`
+  );
+  eng.setTouchAds(false);
+
+  // Velocity inheritance check: moving forward (-Z) boosts C4 forward speed compared to stationary throw
+  eng.activeGrenades = [];
+  eng.grenadeCooldown = 0;
+  eng.playerVx = 0;
+  eng.playerVz = 0;
+  eng.yaw = 0;
+  eng.pitch = 0;
+  eng.triggerGrenade();
+  eng.step(0.05);
+  eng.step(0.05);
+  const stillC4 = eng.activeGrenades.find((g) => g.isStickyC4);
+  const stillVz = stillC4 ? stillC4.vz : 0;
+
+  eng.activeGrenades = [];
+  eng.grenadeCooldown = 0;
+  eng.playerVx = 0;
+  eng.playerVz = -10;
+  eng.triggerGrenade();
+  eng.step(0.05);
+  eng.step(0.05);
+  const movingC4 = eng.activeGrenades.find((g) => g.isStickyC4);
+  const movingVz = movingC4 ? movingC4.vz : 0;
+  assert(
+    movingVz < stillVz - 2.0,
+    `67e C4 throw did not inherit player forward velocity: stillVz=${stillVz.toFixed(2)}, movingVz=${movingVz.toFixed(2)}`
+  );
+
+  passed.push(
+    '67. V13.5 Jiahao C4 Throw/Clacker + All-Weapon Flashlight Illumination + [Y] Radial Tactical Wheel (85ms release, momentum inheritance, ADS handoff, surface normal, KeyL->KeyY migration, pointer-locked wheel & GPU spotlight)'
+  );
+}
+
+/** Dual Keybind Mapping checks (#68): primary+secondary WASD+Arrows, dual-hold release guard, Jiahao alt binds, conflict safety & persistence. */
+function runDualKeybindChecks(passed: string[]): void {
+  // 68a. Default secondary keybinds map ArrowUp/Down/Left/Right alongside WASD
+  assert(
+    DEFAULT_SECONDARY_KEYBINDS.moveForward === 'ArrowUp' &&
+      DEFAULT_SECONDARY_KEYBINDS.moveBack === 'ArrowDown' &&
+      DEFAULT_SECONDARY_KEYBINDS.moveLeft === 'ArrowLeft' &&
+      DEFAULT_SECONDARY_KEYBINDS.moveRight === 'ArrowRight',
+    `68a Default secondary movement keys mismatch: ${JSON.stringify(DEFAULT_SECONDARY_KEYBINDS)}`
+  );
+
+  const eng = new FpsGameEngine(() => {});
+  eng.setGameMode('arena');
+  eng.setRhythmMode(false);
+  eng.setBulletTimeMode(false);
+  eng.startNewRun('jiahao');
+  const dummy = eng.spawnEnemy('trooper', [0, 0, -25]);
+  dummy.speed = 0;
+  dummy.fireCooldown = 999;
+  eng.enemies = [dummy];
+  eng.spawnQueue = [];
+  eng.waveClearDelay = 99;
+  eng.playerX = 0;
+  eng.playerY = 0;
+  eng.playerZ = 10;
+  eng.yaw = 0;
+  eng.pitch = 0;
+  const engKeys = (eng as unknown as { keys: Set<string> }).keys;
+
+  // Move forward via secondary ArrowUp key
+  engKeys.clear();
+  engKeys.add('ArrowUp');
+  for (let i = 0; i < 6; i++) eng.step(0.04);
+  const zAfterArrow = eng.playerZ;
+  assert(zAfterArrow < 9.2, `68a ArrowUp secondary moveForward failed: z=${zAfterArrow.toFixed(2)}`);
+
+  // Dual-hold KeyW + ArrowUp, then release ArrowUp -> keeps moving forward cleanly!
+  engKeys.add('KeyW');
+  eng.step(0.04);
+  engKeys.delete('ArrowUp');
+  eng.releaseControlCode('ArrowUp');
+  const zBeforeSingle = eng.playerZ;
+  for (let i = 0; i < 5; i++) eng.step(0.04);
+  assert(
+    eng.playerZ < zBeforeSingle - 0.35,
+    `68a Releasing secondary ArrowUp while KeyW held interrupted forward movement: before=${zBeforeSingle.toFixed(2)}, after=${eng.playerZ.toFixed(2)}`
+  );
+  engKeys.clear();
+
+  // 68b. Secondary keybind on toggleLaser (KeyU) + clear secondary
+  eng.rebindKey('toggleLaser', 'KeyU', 'secondary');
+  assert(
+    eng.buildHudSnapshot().controlPrefs.secondaryKeybinds?.toggleLaser === 'KeyU',
+    '68b Secondary toggleLaser KeyU did not sync to HUD snapshot'
+  );
+  assert(eng.flashlightEnabled && eng.laserEnabled, '68b Expected tactical devices ON before KeyU tap');
+  eng.pressControlCode('KeyU');
+  eng.step(0.04);
+  eng.releaseControlCode('KeyU');
+  eng.step(0.02);
+  assert(!eng.flashlightEnabled && !eng.laserEnabled, '68b Secondary KeyU short tap did not toggle devices OFF');
+  eng.rebindKey('toggleLaser', '', 'secondary');
+  assert(
+    !eng.buildHudSnapshot().controlPrefs.secondaryKeybinds?.toggleLaser,
+    '68b Clearing secondary toggleLaser failed'
+  );
+  eng.pressControlCode('KeyU');
+  eng.step(0.04);
+  eng.releaseControlCode('KeyU');
+  eng.step(0.02);
+  assert(!eng.flashlightEnabled && !eng.laserEnabled, '68b Cleared secondary KeyU wrongly still triggered toggle');
+  // Primary KeyY still works!
+  eng.pressControlCode('KeyY');
+  eng.step(0.04);
+  eng.releaseControlCode('KeyY');
+  eng.step(0.02);
+  assert(eng.flashlightEnabled && eng.laserEnabled, '68b Primary KeyY broken after clearing secondary');
+
+  // 68c. Jiahao Jet & Strobe secondary keys (KeyJ / KeyH)
+  eng.rebindJiahaoJetKey('KeyJ', 'secondary');
+  eng.rebindJiahaoStrobeKey('KeyH', 'secondary');
+  eng.novaCooldown = 0;
+  eng.jiahaoStrobeCooldown = 0;
+  eng.pressControlCode('KeyJ');
+  assert(eng.novaCooldown > 0, `68c Secondary Jiahao Jet key KeyJ did not trigger Jet: cd=${eng.novaCooldown}`);
+  eng.pressControlCode('KeyH');
+  assert(eng.jiahaoStrobeTimer > 1.0, `68c Secondary Jiahao Strobe key KeyH did not trigger Strobe: timer=${eng.jiahaoStrobeTimer}`);
+  eng.rebindJiahaoJetKey('', 'secondary');
+  eng.rebindJiahaoStrobeKey('', 'secondary');
+  assert(
+    eng.controlPrefs.jiahaoJetKeyAlt === '' && eng.controlPrefs.jiahaoStrobeKeyAlt === '',
+    '68c Clearing Jiahao secondary keys failed'
+  );
+
+  // 68d. Free duplicate multi-action co-binding:
+  //   (1) Space -> Jump + Jiahao Strobe triggers BOTH simultaneously!
+  //   (2) MouseLeft -> Native Fire + Tactical Stance (hold mode) enters & exits tactical stance cleanly!
+  eng.rebindJiahaoStrobeKey('Space', 'secondary');
+  assert(
+    eng.controlPrefs.keybinds.jump === 'Space' && eng.controlPrefs.jiahaoStrobeKeyAlt === 'Space',
+    `68d Co-binding Space to jump + strobe failed: jump=${eng.controlPrefs.keybinds.jump}, strobeAlt=${eng.controlPrefs.jiahaoStrobeKeyAlt}`
+  );
+  eng.grounded = true;
+  eng.playerY = 0;
+  eng.playerVy = 0;
+  eng.jiahaoStrobeCooldown = 0;
+  eng.jiahaoStrobeTimer = 0;
+  eng.pressControlCode('Space');
+  eng.step(0.04);
+  assert(
+    eng.jiahaoStrobeTimer > 1.0 && (eng.playerVy > 2.0 || eng.playerY > 0.05),
+    `68d Shared Space bind did not trigger BOTH jump and strobe: strobeTimer=${eng.jiahaoStrobeTimer}, vy=${eng.playerVy}, y=${eng.playerY}`
+  );
+
+  // Co-bind MouseLeft to tacticalStance (dedicated hold mode) alongside native LMB fire
+  eng.setTacticalStanceMode('dedicated');
+  eng.setTacticalStanceToggle(false);
+  eng.rebindKey('tacticalStance', 'MouseLeft', 'secondary');
+  assert(
+    eng.controlPrefs.secondaryKeybinds?.tacticalStance === 'MouseLeft',
+    '68d MouseLeft binding to tacticalStance failed'
+  );
+  engKeys.add('MouseLeft');
+  eng.pressControlCode('MouseLeft');
+  for (let i = 0; i < 12; i++) eng.step(0.03);
+  assert(
+    eng.tacticalStanceAlpha > 0.85,
+    `68d MouseLeft co-bound tactical stance did not activate on LMB press: alpha=${eng.tacticalStanceAlpha}`
+  );
+  engKeys.delete('MouseLeft');
+  eng.releaseControlCode('MouseLeft');
+  for (let i = 0; i < 16; i++) eng.step(0.03);
+  assert(
+    eng.tacticalStanceAlpha < 0.08,
+    `68d MouseLeft co-bound tactical stance did not exit on LMB release: alpha=${eng.tacticalStanceAlpha}`
+  );
+
+  // Co-bind KeyR to moveForward secondary without touching reload primary!
+  eng.rebindKey('moveForward', 'KeyR', 'secondary');
+  assert(
+    eng.controlPrefs.keybinds.reload === 'KeyR' && eng.controlPrefs.secondaryKeybinds?.moveForward === 'KeyR',
+    `68d Duplicate KeyR across reload + moveForward secondary failed: reload=${eng.controlPrefs.keybinds.reload}, fwdSec=${eng.controlPrefs.secondaryKeybinds?.moveForward}`
+  );
+
+  // 68e. localStorage round-trip (preserving duplicate bindings!) & legacy fallback
+  const g = globalThis as unknown as { window?: { localStorage?: Storage } };
+  const prevWindow = g.window;
+  const memStore = new Map<string, string>();
+  const mockStorage = {
+    get length() {
+      return memStore.size;
+    },
+    clear: () => memStore.clear(),
+    getItem: (k: string) => memStore.get(k) ?? null,
+    key: (i: number) => Array.from(memStore.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      memStore.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      memStore.set(k, String(v));
+    },
+  } as Storage;
+  g.window = { localStorage: mockStorage };
+  try {
+    eng.rebindJiahaoJetKey('KeyJ', 'secondary');
+    saveControlPrefs(eng.controlPrefs);
+    const loaded = loadControlPrefs();
+    assert(
+      loaded.secondaryKeybinds?.moveForward === 'KeyR' &&
+        loaded.keybinds.reload === 'KeyR' &&
+        loaded.secondaryKeybinds?.tacticalStance === 'MouseLeft' &&
+        loaded.jiahaoStrobeKeyAlt === 'Space' &&
+        loaded.jiahaoJetKeyAlt === 'KeyJ',
+      `68e Duplicate secondary keybinds persistence round-trip failed: ${JSON.stringify([loaded.secondaryKeybinds?.moveForward, loaded.keybinds.reload, loaded.secondaryKeybinds?.tacticalStance, loaded.jiahaoStrobeKeyAlt, loaded.jiahaoJetKeyAlt])}`
+    );
+
+    // Legacy save without secondaryKeybinds field auto-fills non-colliding Arrow defaults
+    memStore.set(
+      KEYBIND_STORAGE_KEY,
+      JSON.stringify({
+        keybinds: { ...DEFAULT_KEYBINDS, jump: 'ArrowUp' },
+        jiahaoSetupV3: true,
+        jiahaoSetupCompleted: true,
+      })
+    );
+    const legacyLoaded = loadControlPrefs();
+    assert(
+      !legacyLoaded.secondaryKeybinds?.moveForward &&
+        legacyLoaded.secondaryKeybinds?.moveBack === 'ArrowDown' &&
+        legacyLoaded.keybinds.jump === 'ArrowUp',
+      `68e Legacy save Arrow fallback collided with primary jump=ArrowUp: ${JSON.stringify(legacyLoaded.secondaryKeybinds)}`
+    );
+  } finally {
+    g.window = prevWindow;
+  }
+
+  passed.push(
+    '68. Dual Keybind Mapping (primary+secondary WASD+Arrows, dual-hold release guard, Jiahao alt binds, conflict-safe promotion & persistence)'
+  );
+}
+
+/** Hipfire Nerf Balance checks (#69): mild tiered hipfire spread, preserved ADS & 45° tactical stance precision, 0.85x laser, real 1.45x bloom + fast recovery, Apex posture spread, legendary group offset & legacy save sync. */
+function runHipfireBalanceChecks(passed: string[]): void {
+  const rng = createSeededRng('6901');
+  const eng = new FpsGameEngine(() => {});
+  eng.setGameMode('arena');
+  eng.setStartArena('plaza');
+  eng.setRhythmMode(false);
+  eng.setBulletTimeMode(false);
+  eng.resetKeybinds();
+  eng.startNewRun('vex');
+  eng.spawnQueue = [];
+  const anchor = eng.spawnEnemy('trooper', [eng.playerX, eng.playerY, eng.playerZ - 18.0]);
+  anchor.speed = 0;
+  anchor.fireCooldown = 999;
+  anchor.flesh = 99999;
+  anchor.maxFlesh = 99999;
+  eng.enemies = [anchor];
+  eng.yaw = 0;
+  eng.pitch = 0;
+  eng.playerVx = 0;
+  eng.playerVy = 0;
+  eng.playerVz = 0;
+  eng.grounded = true;
+  eng.isSliding = false;
+  eng.isCrouching = false;
+
+  // 69a. All 7 weapon classes: widened hipfire baselines + preserved ADS & 45° Tactical Stance absolute spread
+  const expected: Array<{
+    label: string;
+    weapon: ReturnType<typeof createWeapon>;
+    hip: number;
+    adsAbs: number;
+    tacAbs: number;
+  }> = [
+    { label: 'awm', weapon: createJiahaoAwm(1), hip: 0.06, adsAbs: 0.0, tacAbs: 0.00009 },
+    {
+      label: 'rail',
+      weapon: createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'order', archetype: 'rail', element: 'kinetic', rng }),
+      hip: 0.058,
+      adsAbs: 0.001102,
+      tacAbs: 0.003074,
+    },
+    {
+      label: 'carbine',
+      weapon: createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'daedalus', archetype: 'carbine', element: 'kinetic', rng }),
+      hip: 0.055,
+      adsAbs: 0.00616,
+      tacAbs: 0.00616,
+    },
+    {
+      label: 'seeker',
+      weapon: createWeapon({ wave: 1, rarity: 'legendary', manufacturer: 'maliwan', archetype: 'seeker', element: 'shock', rng }),
+      hip: 0.06,
+      adsAbs: 0.00768,
+      tacAbs: 0.00768,
+    },
+    {
+      label: 'sidearm',
+      weapon: createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'jakobs', archetype: 'sidearm', element: 'kinetic', rng }),
+      hip: 0.034,
+      adsAbs: 0.001292,
+      tacAbs: 0.001768,
+    },
+    {
+      label: 'twin',
+      weapon: createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'ripper', archetype: 'twin', element: 'kinetic', rng }),
+      hip: 0.072,
+      adsAbs: 0.017712,
+      tacAbs: 0.017712,
+    },
+    {
+      label: 'scatter',
+      weapon: createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'jakobs', archetype: 'scatter', element: 'kinetic', rng }),
+      hip: 0.13,
+      adsAbs: 0.06435,
+      tacAbs: 0.06435,
+    },
+  ];
+
+  for (const row of expected) {
+    eng.weapons[0] = row.weapon;
+    eng.activeSlot = 0;
+    eng.laserEnabled = false;
+    eng.adsAlpha = 0;
+    eng.tacticalStanceAlpha = 0;
+    const hipSpread = eng.computeEffectiveSpreadRad(row.weapon);
+    assert(
+      Math.abs(hipSpread - row.hip) < 1e-4,
+      `69a ${row.label} hipfire spread mismatch: got=${hipSpread.toFixed(5)}, expected=${row.hip}`
+    );
+
+    eng.adsAlpha = 1;
+    eng.tacticalStanceAlpha = 0;
+    const adsSpread = eng.computeEffectiveSpreadRad(row.weapon);
+    assert(
+      Math.abs(adsSpread - row.adsAbs) < 2e-4,
+      `69a ${row.label} ADS absolute spread not preserved: got=${adsSpread.toFixed(5)}, expected=${row.adsAbs}`
+    );
+
+    eng.adsAlpha = 0;
+    eng.tacticalStanceAlpha = 1;
+    const tacSpread = eng.computeEffectiveSpreadRad(row.weapon);
+    assert(
+      Math.abs(tacSpread - row.tacAbs) < 2e-4 && getWeaponTacSpreadMult(row.weapon) > 0,
+      `69a ${row.label} 45° tactical stance absolute spread not preserved: got=${tacSpread.toFixed(5)}, expected=${row.tacAbs}`
+    );
+  }
+
+  // 69b. PEQ Laser gives 0.85x hipfire reduction (tuned back from 0.78x)
+  const carbine = createWeapon({ wave: 1, rarity: 'rare', manufacturer: 'daedalus', archetype: 'carbine', element: 'kinetic', rng });
+  eng.weapons[0] = carbine;
+  eng.activeSlot = 0;
+  eng.adsAlpha = 0;
+  eng.tacticalStanceAlpha = 0;
+  eng.laserEnabled = false;
+  const noLaserHip = eng.computeEffectiveSpreadRad(carbine);
+  eng.laserEnabled = true;
+  const withLaserHip = eng.computeEffectiveSpreadRad(carbine);
+  assert(
+    Math.abs(withLaserHip / noLaserHip - 0.85) < 1e-4,
+    `69b PEQ laser hipfire multiplier expected 0.85, got ${(withLaserHip / noLaserHip).toFixed(4)}`
+  );
+
+  // 69c. Real ballistic hipfire bloom: shot #1 starts clean (1.0x), sustained auto climbs to 1.45x cap, recovers cleanly in ~0.4s, suppressed in 45° tactical stance & ADS
+  const engPriv = eng as unknown as { fireTimer: number };
+  eng.laserEnabled = false;
+  const baseHip = eng.computeEffectiveSpreadRad(carbine);
+  for (let i = 0; i < 6; i++) {
+    engPriv.fireTimer = 0;
+    eng.fireActiveWeapon();
+  }
+  const bloomedHip = eng.computeEffectiveSpreadRad(carbine);
+  assert(
+    Math.abs(bloomedHip / baseHip - 1.45) < 0.02,
+    `69c Sustained hipfire bloom cap expected ~1.45x, got ${(bloomedHip / baseHip).toFixed(3)}x`
+  );
+  // 45° Tactical Stance and ADS must suppress ballistic bloom completely
+  eng.tacticalStanceAlpha = 1;
+  const bloomedTac = eng.computeEffectiveSpreadRad(carbine);
+  assert(
+    Math.abs(bloomedTac - carbine.spreadRad * getWeaponTacSpreadMult(carbine)) < 1e-5,
+    `69c 45° tactical stance did not suppress hipfire bloom: got=${bloomedTac.toFixed(5)}`
+  );
+  eng.tacticalStanceAlpha = 0;
+  eng.adsAlpha = 1;
+  const bloomedAds = eng.computeEffectiveSpreadRad(carbine);
+  assert(
+    Math.abs(bloomedAds - carbine.spreadRad * carbine.adsSpreadMult) < 1e-5,
+    `69c ADS did not suppress hipfire bloom: got=${bloomedAds.toFixed(5)}`
+  );
+  // Fast recovery back to baseHip after ~0.42s pause
+  eng.adsAlpha = 0;
+  for (let i = 0; i < 14; i++) eng.step(0.03);
+  const recoveredHip = eng.computeEffectiveSpreadRad(carbine);
+  assert(
+    Math.abs(recoveredHip - baseHip) < 1e-4,
+    `69c Hipfire bloom did not recover within 0.42s: got=${recoveredHip.toFixed(5)}, base=${baseHip.toFixed(5)}`
+  );
+
+  // 69d. Apex-style posture & movement spread + airborne 45° tactical stance / ADS suppression + crosshair sync
+  eng.playerVx = 0;
+  eng.playerVz = 0;
+  eng.grounded = true;
+  eng.isSliding = false;
+  eng.isCrouching = true;
+  const crouchSpread = eng.computeEffectiveSpreadRad(carbine);
+  eng.isCrouching = false;
+  const standSpread = eng.computeEffectiveSpreadRad(carbine);
+  const standCh = eng.getRenderState().crosshairSpreadPx;
+
+  eng.isSliding = true;
+  eng.playerVz = -eng.moveSpeed * 1.3;
+  const slideSpread = eng.computeEffectiveSpreadRad(carbine);
+
+  eng.isSliding = false;
+  eng.playerVz = -eng.moveSpeed;
+  const walkSpread = eng.computeEffectiveSpreadRad(carbine);
+  const walkCh = eng.getRenderState().crosshairSpreadPx;
+
+  eng.playerVz = 0;
+  eng.grounded = false;
+  eng.playerY = 2.5;
+  const airSpread = eng.computeEffectiveSpreadRad(carbine);
+  const airCh = eng.getRenderState().crosshairSpreadPx;
+
+  assert(
+    Math.abs(crouchSpread / standSpread - 0.8) < 1e-3 &&
+      Math.abs(slideSpread - standSpread) < 1e-5 &&
+      Math.abs(walkSpread / standSpread - 1.35) < 1e-2 &&
+      Math.abs(airSpread / standSpread - 1.9) < 1e-2,
+    `69d Apex posture ratios mismatch: crouch=${(crouchSpread / standSpread).toFixed(3)}, slide=${(slideSpread / standSpread).toFixed(3)}, walk=${(walkSpread / standSpread).toFixed(3)}, air=${(airSpread / standSpread).toFixed(3)}`
+  );
+  assert(
+    standCh < walkCh && walkCh < airCh,
+    `69d Dynamic crosshairSpreadPx did not track movement/airborne spread: stand=${standCh.toFixed(1)}, walk=${walkCh.toFixed(1)}, air=${airCh.toFixed(1)}`
+  );
+
+  // Airborne + 45° Tactical Stance or ADS suppresses the 1.9x airborne penalty completely
+  eng.tacticalStanceAlpha = 1;
+  const airTacSpread = eng.computeEffectiveSpreadRad(carbine);
+  const airTacCh = eng.getRenderState().crosshairSpreadPx;
+  eng.tacticalStanceAlpha = 0;
+  eng.adsAlpha = 1;
+  const airAdsSpread = eng.computeEffectiveSpreadRad(carbine);
+  eng.adsAlpha = 0;
+  assert(
+    Math.abs(airTacSpread - carbine.spreadRad * getWeaponTacSpreadMult(carbine)) < 1e-5 &&
+      Math.abs(airAdsSpread - carbine.spreadRad * carbine.adsSpreadMult) < 1e-5 &&
+      airTacCh < standCh,
+    `69d Airborne 45° tactical stance / ADS did not suppress airborne penalty: airTac=${airTacSpread.toFixed(5)}, airAds=${airAdsSpread.toFixed(5)}, airTacCh=${airTacCh.toFixed(1)}`
+  );
+
+  // Airborne card (aerialSpreadMult = 0.6) meaningfully reduces airborne hipfire spread
+  eng.mods.aerialSpreadMult = 0.6;
+  const airCardSpread = eng.computeEffectiveSpreadRad(carbine);
+  eng.mods.aerialSpreadMult = 1.0;
+  assert(
+    Math.abs(airCardSpread / airSpread - 0.6) < 1e-3,
+    `69d aerialSpreadMult card did not scale airborne hipfire spread: ratio=${(airCardSpread / airSpread).toFixed(3)}`
+  );
+
+  // 69e. Fixed-pattern legendaries (Lyuda / Sandhawk / Plasma Coil) keep formation while applying group hipfire jitter
+  eng.grounded = true;
+  eng.playerY = 0;
+  eng.playerVx = 0;
+  eng.playerVz = 0;
+  eng.isSliding = false;
+  eng.isCrouching = false;
+  eng.adsAlpha = 0;
+  eng.tacticalStanceAlpha = 0;
+  eng.laserEnabled = false;
+  eng.enemies = [];
+  const lyuda = createNamedLegendaryWeapon('lyuda', 3, rng);
+  eng.weapons[0] = lyuda;
+  eng.activeSlot = 0;
+  const centerOffsetsX: number[] = [];
+  for (let s = 0; s < 10; s++) {
+    lyuda.ammo = lyuda.magSize;
+    eng.reloading = false;
+    eng.tracers = [];
+    engPriv.fireTimer = 0;
+    eng.pitch = 0;
+    eng.yaw = 0;
+    eng.fireActiveWeapon();
+    assert(eng.tracers.length === 3, `69e Lyuda expected 3 tracers, got ${eng.tracers.length}`);
+    const dirs = eng.tracers.map((tr) => {
+      const dx = tr.x1 - tr.x0;
+      const dz = tr.z1 - tr.z0;
+      const len = Math.hypot(dx, dz) || 1;
+      return dx / len;
+    });
+    // Formation spacing preserved: left < center < right with symmetric ~0.024 rad gaps
+    const leftGap = dirs[1] - dirs[0];
+    const rightGap = dirs[2] - dirs[1];
+    assert(
+      leftGap > 0.015 && rightGap > 0.015 && Math.abs(leftGap - rightGap) < 0.008,
+      `69e Lyuda 3-shot formation broken under hipfire group jitter: dirs=${dirs.map((d) => d.toFixed(4)).join(',')}`
+    );
+    centerOffsetsX.push(dirs[1]);
+  }
+  const lyudaRange = Math.max(...centerOffsetsX) - Math.min(...centerOffsetsX);
+  assert(
+    lyudaRange > 0.012,
+    `69e Lyuda hipfire group center never jittered across 10 shots: range=${lyudaRange.toFixed(5)}`
+  );
+
+  // 69f. Legacy save weapon spread migration refreshes pre-nerf AWM (0.0022) & carbine (0.028) on loadRunFromSlot
+  const legacyAwm = { ...createJiahaoAwm(1), spreadRad: 0.0022, adsSpreadMult: 0.0, tacSpreadMult: undefined };
+  const syncedAwm = syncWeaponSpreadStats(legacyAwm);
+  assert(
+    Math.abs(syncedAwm.spreadRad - 0.06) < 1e-6 &&
+      syncedAwm.adsSpreadMult === 0 &&
+      Math.abs((syncedAwm.tacSpreadMult ?? 0) - 0.0015) < 1e-6,
+    `69f syncWeaponSpreadStats failed on legacy AWM: ${JSON.stringify([syncedAwm.spreadRad, syncedAwm.adsSpreadMult, syncedAwm.tacSpreadMult])}`
+  );
+  const g = globalThis as unknown as { window?: { localStorage?: Storage } };
+  const prevWindow = g.window;
+  const memStore = new Map<string, string>();
+  g.window = {
+    localStorage: {
+      get length() {
+        return memStore.size;
+      },
+      clear: () => memStore.clear(),
+      getItem: (k: string) => memStore.get(k) ?? null,
+      key: (i: number) => Array.from(memStore.keys())[i] ?? null,
+      removeItem: (k: string) => {
+        memStore.delete(k);
+      },
+      setItem: (k: string, v: string) => {
+        memStore.set(k, String(v));
+      },
+    } as Storage,
+  };
+  try {
+    const saveEng = new FpsGameEngine(() => {});
+    saveEng.startNewRun('vex');
+    saveEng.weapons[0].spreadRad = 0.028;
+    saveEng.weapons[0].adsSpreadMult = 0.22;
+    delete saveEng.weapons[0].tacSpreadMult;
+    assert(saveEng.saveRunToSlot(0, 'legacy-spread-test'), '69f saveRunToSlot failed');
+    const loadEng = new FpsGameEngine(() => {});
+    assert(loadEng.loadRunFromSlot(0), '69f loadRunFromSlot failed');
+    assert(
+      Math.abs(loadEng.weapons[0].spreadRad - 0.055) < 1e-6 &&
+        Math.abs(loadEng.weapons[0].adsSpreadMult - 0.112) < 1e-6 &&
+        Math.abs((loadEng.weapons[0].tacSpreadMult ?? 0) - 0.112) < 1e-6,
+      `69f loadRunFromSlot did not migrate legacy carbine spread: ${JSON.stringify([loadEng.weapons[0].spreadRad, loadEng.weapons[0].adsSpreadMult, loadEng.weapons[0].tacSpreadMult])}`
+    );
+  } finally {
+    g.window = prevWindow;
+  }
+
+  passed.push(
+    '69. Hipfire Nerf Balance (7-class mild hipfire spread, preserved ADS & 45° tactical stance precision, 0.85x laser, real 1.45x bloom+recovery, Apex slide/walk/air posture, legendary group offset & legacy save migration)'
+  );
 }

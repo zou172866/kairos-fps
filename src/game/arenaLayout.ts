@@ -1478,6 +1478,297 @@ export const ARENA_CONFIGS: Record<ArenaId, ArenaConfig> = {
     upgradeStationSpot: [0, -100, 0],
     portalSpot: [0, 0.55, 0],
   },
+
+  /**
+   * V14 ORIGINAL FINALE STAGE 13: NEON VIADUCT — RIFT BREAKTHROUGH
+   * 3-tier broken cyber-viaduct, pulsing bridge laser gates, 4 Rift Pylons & north apex Next-Stage Gate!
+   */
+  'neon-viaduct': {
+    id: 'neon-viaduct',
+    mode: 'campaign-finale',
+    name: '终章 I · 霓虹断桥·裂隙突围',
+    enName: 'NEON VIADUCT // RIFT BREAKTHROUGH',
+    subtitle: '三层悬浮赛博断桥 · 脉冲激光闸 + 4 座裂隙晶塔护阵 · 破塔清场开启北端跃迁大门',
+    startWave: 12,
+    bossKind: 'boss',
+    deckY: 6.0,
+    daisY: 3.0,
+    bounds: { minX: -28, maxX: 28, minZ: -64, maxZ: 44 },
+    hasGroundPlane: false,
+    voidFloorY: -12,
+    gravityMult: 0.92,
+    hasTerminals: false,
+    playerSpawn: [0, 0.2, 34.0],
+    bossSpawn: [0, 6.2, -44.0],
+    boxes: [
+      // Tier 1 South Staging Bridge (y = 0, z = 22..38)
+      { id: 'nv-south-deck', minX: -12, maxX: 12, minY: -2.0, maxY: 0.0, minZ: 22, maxZ: 38, walkableTop: true, kind: 'platform' },
+      { id: 'nv-s-bunk-l', minX: -6.5, maxX: -2.2, minY: 0.0, maxY: 1.25, minZ: 26.5, maxZ: 28.0, walkableTop: true, kind: 'bunker' },
+      { id: 'nv-s-bunk-r', minX: 2.2, maxX: 6.5, minY: 0.0, maxY: 1.25, minZ: 26.5, maxZ: 28.0, walkableTop: true, kind: 'bunker' },
+      // Tier 2 Central Viaduct Nexus (y = 3.0, z = -18..12) + Twin Flanking Catwalks
+      { id: 'nv-mid-deck', minX: -12, maxX: 12, minY: 0.8, maxY: 3.0, minZ: -18, maxZ: 12, walkableTop: true, kind: 'platform' },
+      { id: 'nv-catwalk-w', minX: -22, maxX: -14, minY: 1.2, maxY: 3.0, minZ: -14, maxZ: 8, walkableTop: true, kind: 'platform' },
+      { id: 'nv-catwalk-e', minX: 14, maxX: 22, minY: 1.2, maxY: 3.0, minZ: -14, maxZ: 8, walkableTop: true, kind: 'platform' },
+      { id: 'nv-bridge-w', minX: -14, maxX: -12, minY: 1.8, maxY: 3.0, minZ: -6, maxZ: 0, walkableTop: true, kind: 'dais' },
+      { id: 'nv-bridge-e', minX: 12, maxX: 14, minY: 1.8, maxY: 3.0, minZ: -6, maxZ: 0, walkableTop: true, kind: 'dais' },
+      { id: 'nv-mid-pil-l', minX: -7.5, maxX: -5.5, minY: 3.0, maxY: 6.8, minZ: -5.5, maxZ: -3.5, walkableTop: false, kind: 'pillar' },
+      { id: 'nv-mid-pil-r', minX: 5.5, maxX: 7.5, minY: 3.0, maxY: 6.8, minZ: -5.5, maxZ: -3.5, walkableTop: false, kind: 'pillar' },
+      { id: 'nv-mid-bunk', minX: -3.2, maxX: 3.2, minY: 3.0, maxY: 4.25, minZ: -1.5, maxZ: 0.2, walkableTop: true, kind: 'bunker' },
+      // Tier 3 North Apex Citadel Span (y = 6.0, z = -58..-26)
+      { id: 'nv-north-deck', minX: -15, maxX: 15, minY: 3.6, maxY: 6.0, minZ: -58, maxZ: -26, walkableTop: true, kind: 'platform' },
+      { id: 'nv-n-pil-nw', minX: -10.5, maxX: -8.5, minY: 6.0, maxY: 10.2, minZ: -47, maxZ: -45, walkableTop: false, kind: 'pillar' },
+      { id: 'nv-n-pil-ne', minX: 8.5, maxX: 10.5, minY: 6.0, maxY: 10.2, minZ: -47, maxZ: -45, walkableTop: false, kind: 'pillar' },
+      { id: 'nv-n-bunk-l', minX: -7.5, maxX: -3.0, minY: 6.0, maxY: 7.3, minZ: -36.5, maxZ: -35.0, walkableTop: true, kind: 'bunker' },
+      { id: 'nv-n-bunk-r', minX: 3.0, maxX: 7.5, minY: 6.0, maxY: 7.3, minZ: -36.5, maxZ: -35.0, walkableTop: true, kind: 'bunker' },
+    ],
+    ramps: [
+      { id: 'nv-r-s2m', minX: -4.2, maxX: 4.2, minZ: 12, maxZ: 22, axis: 'z', yLow: 0.0, yHigh: 3.0, dir: -1 },
+      { id: 'nv-r-m2n', minX: -4.2, maxX: 4.2, minZ: -26, maxZ: -18, axis: 'z', yLow: 3.0, yHigh: 6.0, dir: -1 },
+    ],
+    rampEntries: [
+      { side: 's', x: 0, z: 22.8 },
+      { side: 'n', x: 0, z: -17.2 },
+    ],
+    crateSpots: [
+      [-9.0, 0.0, 31.0],
+      [9.0, 0.0, 31.0],
+      [-18.0, 3.0, 4.0],
+      [18.0, 3.0, 4.0],
+      [-11.5, 6.0, -32.0],
+      [11.5, 6.0, -32.0],
+    ],
+    jumpPadSpots: [
+      { id: 'nv-jp-sl', pos: [-9.0, 0.0, 23.5], boostX: -3.2, boostZ: -8.5 },
+      { id: 'nv-jp-sr', pos: [9.0, 0.0, 23.5], boostX: 3.2, boostZ: -8.5 },
+      { id: 'nv-jp-ml', pos: [-9.5, 3.0, -15.5], boostX: -1.5, boostZ: -9.0 },
+      { id: 'nv-jp-mr', pos: [9.5, 3.0, -15.5], boostX: 1.5, boostZ: -9.0 },
+      { id: 'nv-jp-cw', pos: [-18.0, 3.0, -11.5], boostX: 4.2, boostZ: -9.5 },
+      { id: 'nv-jp-ce', pos: [18.0, 3.0, -11.5], boostX: -4.2, boostZ: -9.5 },
+    ],
+    crystalSpots: [
+      [-10.0, 10.5, -42.0],
+      [10.0, 10.5, -42.0],
+    ],
+    enemySpawnPads: [
+      [-6.0, 3.0, 6.0],
+      [6.0, 3.0, 6.0],
+      [-18.0, 3.0, -2.0],
+      [18.0, 3.0, -2.0],
+      [0.0, 3.0, -10.0],
+      [-8.0, 6.0, -34.0],
+      [8.0, 6.0, -34.0],
+      [-6.0, 6.0, -48.0],
+      [6.0, 6.0, -48.0],
+    ],
+    grappleAnchors: [
+      [-11.0, 7.8, 16.0],
+      [11.0, 7.8, 16.0],
+      [-18.0, 8.6, 0.0],
+      [18.0, 8.6, 0.0],
+      [-11.0, 10.6, -22.0],
+      [11.0, 10.6, -22.0],
+      [-10.0, 12.2, -42.0],
+      [10.0, 12.2, -42.0],
+    ],
+    slotMachineSpot: [0, -100, 0],
+    upgradeStationSpot: [0, -100, 0],
+    portalSpot: [0, 6.0, -52.0],
+    trainLaserSpots: [
+      { id: 'nv-laser-1', z: 5.5, minX: -11.6, maxX: 11.6, yLow: 4.32, yHigh: 5.7, period: 3.1, phase: 0.0 },
+      { id: 'nv-laser-2', z: -11.5, minX: -11.6, maxX: 11.6, yLow: 4.32, yHigh: 5.7, period: 2.9, phase: 1.45 },
+      { id: 'nv-laser-3', z: -30.5, minX: -14.4, maxX: 14.4, yLow: 7.32, yHigh: 8.7, period: 2.7, phase: 0.7 },
+    ],
+  },
+
+  /**
+   * V14 ORIGINAL FINALE STAGE 14: ORBITAL REACTOR — STAR-CORE ASSAULT
+   * 0.68x low-gravity orbital ring chamber, 4 outer reactor cores, mid-stage upgrade draft & Reactor Archon Boss!
+   */
+  'orbital-reactor': {
+    id: 'orbital-reactor',
+    mode: 'campaign-finale',
+    name: '终章 II · 轨道星核·反应堆强攻',
+    enName: 'ORBITAL REACTOR // STAR-CORE ASSAULT',
+    subtitle: '0.68x 低重环轨反应堆室 · 击破 4 座外环星核触发超载 → 击坠星核执政官开启中央大门',
+    startWave: 14,
+    bossKind: 'archon',
+    deckY: 8.0,
+    daisY: 4.0,
+    bounds: { minX: -52, maxX: 52, minZ: -52, maxZ: 52 },
+    hasGroundPlane: false,
+    voidFloorY: -14,
+    gravityMult: 0.68,
+    hasTerminals: false,
+    playerSpawn: [0, 4.2, 8.5],
+    bossSpawn: [0, 9.5, -18.0],
+    boxes: [
+      // Central Star-Core Hub (y = 4.0, ±12)
+      { id: 'or-core-hub', minX: -12, maxX: 12, minY: 1.5, maxY: 4.0, minZ: -12, maxZ: 12, walkableTop: true, kind: 'platform' },
+      { id: 'or-hub-b1', minX: -8.5, maxX: -5.5, minY: 4.0, maxY: 5.3, minZ: -7.5, maxZ: -6.0, walkableTop: true, kind: 'bunker' },
+      { id: 'or-hub-b2', minX: 5.5, maxX: 8.5, minY: 4.0, maxY: 5.3, minZ: -7.5, maxZ: -6.0, walkableTop: true, kind: 'bunker' },
+      { id: 'or-hub-b3', minX: -8.5, maxX: -5.5, minY: 4.0, maxY: 5.3, minZ: 6.0, maxZ: 7.5, walkableTop: true, kind: 'bunker' },
+      { id: 'or-hub-b4', minX: 5.5, maxX: 8.5, minY: 4.0, maxY: 5.3, minZ: 6.0, maxZ: 7.5, walkableTop: true, kind: 'bunker' },
+      // 4 Suspended Outer Orbital Reactor Decks (N, S, W, E)
+      { id: 'or-deck-n', minX: -11, maxX: 11, minY: 4.8, maxY: 7.0, minZ: -42, maxZ: -24, walkableTop: true, kind: 'platform' },
+      { id: 'or-deck-s', minX: -11, maxX: 11, minY: 4.3, maxY: 6.5, minZ: 24, maxZ: 42, walkableTop: true, kind: 'platform' },
+      { id: 'or-deck-w', minX: -42, maxX: -24, minY: 5.8, maxY: 8.0, minZ: -11, maxZ: 11, walkableTop: true, kind: 'platform' },
+      { id: 'or-deck-e', minX: 24, maxX: 42, minY: 5.8, maxY: 8.0, minZ: -11, maxZ: 11, walkableTop: true, kind: 'platform' },
+      // 4 Diagonal Orbital Stepping Nodes (seamlessly chain air mobility around the ring)
+      { id: 'or-step-nw', minX: -23, maxX: -15, minY: 4.0, maxY: 5.6, minZ: -23, maxZ: -15, walkableTop: true, kind: 'platform' },
+      { id: 'or-step-ne', minX: 15, maxX: 23, minY: 4.0, maxY: 5.6, minZ: -23, maxZ: -15, walkableTop: true, kind: 'platform' },
+      { id: 'or-step-sw', minX: -23, maxX: -15, minY: 4.0, maxY: 5.6, minZ: 15, maxZ: 23, walkableTop: true, kind: 'platform' },
+      { id: 'or-step-se', minX: 15, maxX: 23, minY: 4.0, maxY: 5.6, minZ: 15, maxZ: 23, walkableTop: true, kind: 'platform' },
+      // Outer deck cover pillars
+      { id: 'or-pil-n', minX: -7.5, maxX: -5.5, minY: 7.0, maxY: 10.6, minZ: -29, maxZ: -27, walkableTop: false, kind: 'pillar' },
+      { id: 'or-pil-s', minX: 5.5, maxX: 7.5, minY: 6.5, maxY: 10.1, minZ: 27, maxZ: 29, walkableTop: false, kind: 'pillar' },
+      { id: 'or-pil-w', minX: -29, maxX: -27, minY: 8.0, maxY: 11.6, minZ: -7.5, maxZ: -5.5, walkableTop: false, kind: 'pillar' },
+      { id: 'or-pil-e', minX: 27, maxX: 29, minY: 8.0, maxY: 11.6, minZ: 5.5, maxZ: 7.5, walkableTop: false, kind: 'pillar' },
+    ],
+    ramps: [],
+    rampEntries: [],
+    crateSpots: [
+      [0, 7.0, -26.5],
+      [0, 6.5, 26.5],
+      [-26.5, 8.0, 0],
+      [26.5, 8.0, 0],
+    ],
+    jumpPadSpots: [
+      { id: 'or-jp-hn', pos: [0, 4.0, -10.0], boostX: 0, boostZ: -11.0 },
+      { id: 'or-jp-hs', pos: [0, 4.0, 10.0], boostX: 0, boostZ: 11.0 },
+      { id: 'or-jp-hw', pos: [-10.0, 4.0, 0], boostX: -11.5, boostZ: 0 },
+      { id: 'or-jp-he', pos: [10.0, 4.0, 0], boostX: 11.5, boostZ: 0 },
+      { id: 'or-jp-rn', pos: [0, 7.0, -25.5], boostX: 0, boostZ: 10.5 },
+      { id: 'or-jp-rs', pos: [0, 6.5, 25.5], boostX: 0, boostZ: -10.5 },
+      { id: 'or-jp-rw', pos: [-25.5, 8.0, 0], boostX: 10.5, boostZ: 0 },
+      { id: 'or-jp-re', pos: [25.5, 8.0, 0], boostX: -10.5, boostZ: 0 },
+    ],
+    crystalSpots: [
+      [-19.0, 11.2, -19.0],
+      [19.0, 11.2, -19.0],
+    ],
+    enemySpawnPads: [
+      [0, 7.0, -31.0],
+      [0, 6.5, 31.0],
+      [-31.0, 8.0, 0],
+      [31.0, 8.0, 0],
+      [-19.0, 5.6, -19.0],
+      [19.0, 5.6, -19.0],
+      [-19.0, 5.6, 19.0],
+      [19.0, 5.6, 19.0],
+    ],
+    grappleAnchors: [
+      [0, 12.8, -19.0],
+      [0, 12.8, 19.0],
+      [-19.0, 13.5, 0],
+      [19.0, 13.5, 0],
+      [-26.0, 14.2, -26.0],
+      [26.0, 14.2, -26.0],
+      [-26.0, 14.2, 26.0],
+      [26.0, 14.2, 26.0],
+      [0, 15.5, 0],
+    ],
+    slotMachineSpot: [0, -100, 0],
+    upgradeStationSpot: [0, -100, 0],
+    portalSpot: [0, 4.0, 0],
+    objectiveSpots: [
+      { id: 'orb-core-n', label: '北环星核堆', pos: [0.0, 7.0, -35.0], kind: 'sky-core' },
+      { id: 'orb-core-s', label: '南环星核堆', pos: [0.0, 6.5, 35.0], kind: 'sky-core' },
+      { id: 'orb-core-w', label: '西环星核堆', pos: [-35.0, 8.0, 0.0], kind: 'sky-core' },
+      { id: 'orb-core-e', label: '东环星核堆', pos: [35.0, 8.0, 0.0], kind: 'sky-core' },
+    ],
+  },
+
+  /**
+   * V14 ORIGINAL FINALE STAGE 15: VAULT THRONE — ZERO REAPER SHOWDOWN
+   * Grand obsidian-gold sanctuary with Moxxi Slot & Marcus Forge courtyard, brand-new Zero Reaper Boss & Final Golden Victory Gate!
+   */
+  'vault-throne': {
+    id: 'vault-throne',
+    mode: 'campaign-finale',
+    name: '终章 III · 秘藏终极王座',
+    enName: 'VAULT THRONE // ZERO REAPER',
+    subtitle: '黑曜石黄金圣殿 · 决战全新原创 Boss「裂隙死神·零号收割者」· 斩杀后跨入终极凯旋金门',
+    startWave: 15,
+    bossKind: 'reaper',
+    deckY: 4.0,
+    daisY: 1.6,
+    bounds: { minX: -32, maxX: 32, minZ: -32, maxZ: 32 },
+    hasGroundPlane: true,
+    hasTerminals: true,
+    gravityMult: 0.96,
+    playerSpawn: [0, 0.2, 24.5],
+    bossSpawn: [0, 1.8, -14.0],
+    boxes: [
+      // Perimeter obsidian walls
+      { id: 'vt15-wall-n', minX: -33.2, maxX: 33.2, minY: 0, maxY: 8.0, minZ: -33.2, maxZ: -32, walkableTop: false, kind: 'wall' },
+      { id: 'vt15-wall-s', minX: -33.2, maxX: 33.2, minY: 0, maxY: 8.0, minZ: 32, maxZ: 33.2, walkableTop: false, kind: 'wall' },
+      { id: 'vt15-wall-w', minX: -33.2, maxX: -32, minY: 0, maxY: 8.0, minZ: -32, maxZ: 32, walkableTop: false, kind: 'wall' },
+      { id: 'vt15-wall-e', minX: 32, maxX: 33.2, minY: 0, maxY: 8.0, minZ: -32, maxZ: 32, walkableTop: false, kind: 'wall' },
+      // Grand Central Throne Dais (y = 1.6, ±7.5)
+      { id: 'vt15-throne-dais', minX: -7.5, maxX: 7.5, minY: 0, maxY: 1.6, minZ: -7.5, maxZ: 7.5, walkableTop: true, kind: 'dais' },
+      // 4 Monumental Royal Pillars (cover from crescent waves & singularity pull)
+      { id: 'vt15-pil-nw', minX: -15.5, maxX: -12.5, minY: 0, maxY: 7.5, minZ: -15.5, maxZ: -12.5, walkableTop: false, kind: 'pillar' },
+      { id: 'vt15-pil-ne', minX: 12.5, maxX: 15.5, minY: 0, maxY: 7.5, minZ: -15.5, maxZ: -12.5, walkableTop: false, kind: 'pillar' },
+      { id: 'vt15-pil-sw', minX: -15.5, maxX: -12.5, minY: 0, maxY: 7.5, minZ: 12.5, maxZ: 15.5, walkableTop: false, kind: 'pillar' },
+      { id: 'vt15-pil-se', minX: 12.5, maxX: 15.5, minY: 0, maxY: 7.5, minZ: 12.5, maxZ: 15.5, walkableTop: false, kind: 'pillar' },
+      // Upper Royal Galleries (W, E, N at y = 4.0)
+      { id: 'vt15-gal-w', minX: -29, maxX: -21, minY: 0, maxY: 4.0, minZ: -16, maxZ: 16, walkableTop: true, kind: 'platform' },
+      { id: 'vt15-gal-e', minX: 21, maxX: 29, minY: 0, maxY: 4.0, minZ: -16, maxZ: 16, walkableTop: true, kind: 'platform' },
+      { id: 'vt15-gal-n', minX: -16, maxX: 16, minY: 0, maxY: 4.0, minZ: -29, maxZ: -21, walkableTop: true, kind: 'platform' },
+      // Tactical Bunkers
+      { id: 'vt15-bunk-s', minX: -3.5, maxX: 3.5, minY: 0, maxY: 1.3, minZ: 15.5, maxZ: 17.0, walkableTop: true, kind: 'bunker' },
+      { id: 'vt15-bunk-n', minX: -3.5, maxX: 3.5, minY: 0, maxY: 1.3, minZ: -17.0, maxZ: -15.5, walkableTop: true, kind: 'bunker' },
+    ],
+    ramps: [
+      // 4 broad Throne Dais ramps
+      { id: 'vt15-r-dn', minX: -3.0, maxX: 3.0, minZ: -11.5, maxZ: -7.5, axis: 'z', yLow: 0, yHigh: 1.6, dir: 1 },
+      { id: 'vt15-r-ds', minX: -3.0, maxX: 3.0, minZ: 7.5, maxZ: 11.5, axis: 'z', yLow: 0, yHigh: 1.6, dir: -1 },
+      { id: 'vt15-r-dw', minX: -11.5, maxX: -7.5, minZ: -3.0, maxZ: 3.0, axis: 'x', yLow: 0, yHigh: 1.6, dir: 1 },
+      { id: 'vt15-r-de', minX: 7.5, maxX: 11.5, minZ: -3.0, maxZ: 3.0, axis: 'x', yLow: 0, yHigh: 1.6, dir: -1 },
+      // Gallery ascent ramps
+      { id: 'vt15-r-gw', minX: -27, maxX: -23, minZ: 16, maxZ: 24, axis: 'z', yLow: 0, yHigh: 4.0, dir: -1 },
+      { id: 'vt15-r-ge', minX: 23, maxX: 27, minZ: 16, maxZ: 24, axis: 'z', yLow: 0, yHigh: 4.0, dir: -1 },
+    ],
+    rampEntries: [
+      { side: 'w', x: -25, z: 24.8 },
+      { side: 'e', x: 25, z: 24.8 },
+    ],
+    crateSpots: [
+      [-25, 4.0, 0],
+      [25, 4.0, 0],
+      [0, 4.0, -25],
+      [-18, 0, 22],
+      [18, 0, 22],
+    ],
+    jumpPadSpots: [
+      { id: 'vt15-jp-nw', pos: [-17.5, 0, -17.5], boostX: 3.2, boostZ: 3.2 },
+      { id: 'vt15-jp-ne', pos: [17.5, 0, -17.5], boostX: -3.2, boostZ: 3.2 },
+      { id: 'vt15-jp-sw', pos: [-17.5, 0, 17.5], boostX: 3.2, boostZ: -3.2 },
+      { id: 'vt15-jp-se', pos: [17.5, 0, 17.5], boostX: -3.2, boostZ: -3.2 },
+    ],
+    crystalSpots: [],
+    enemySpawnPads: [
+      [-12, 0, -18],
+      [12, 0, -18],
+      [-24, 4.0, -6],
+      [24, 4.0, -6],
+      [-18, 0, 4],
+      [18, 0, 4],
+      [0, 4.0, -24],
+    ],
+    grappleAnchors: [
+      [-19, 8.2, -10],
+      [19, 8.2, -10],
+      [-19, 8.2, 10],
+      [19, 8.2, 10],
+      [-12, 9.2, -20],
+      [12, 9.2, -20],
+      [0, 10.5, 0],
+    ],
+    slotMachineSpot: [-9.5, 0, 25.5],
+    upgradeStationSpot: [9.5, 0, 25.5],
+    portalSpot: [0, 1.6, 0],
+  },
 };
 
 export function getArenaBounds(arena?: ArenaConfig): ArenaBounds {

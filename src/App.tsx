@@ -8,12 +8,16 @@ import { MobileTouchControls } from './components/MobileTouchControls';
 import { TitleOverlay } from './components/TitleOverlay';
 import { UpgradeModal } from './components/UpgradeModal';
 import { FpsWebGLRenderer } from './engine/fpsWebglRenderer';
+import { loadAspectRatioMode, saveAspectRatioMode } from './game/aimPrefs';
 import { FpsGameEngine } from './game/fpsEngine';
 import { renderOverlay2D } from './game/overlay2d';
+import { feedRafTimestamp } from './game/refreshRate';
 import {
   FPS_LIMIT_OPTIONS,
   GRAPHICS_PRESETS,
   RESOLUTION_SCALE_OPTIONS,
+  type AimPrefs,
+  type AspectRatioMode,
   type FpsLimitOption,
   type GraphicsPresetId,
   type HudSnapshot,
@@ -40,7 +44,7 @@ const FPS_LIMIT_STORAGE_KEY = 'kairos-fps-limit-v3';
 const SHOW_FPS_STORAGE_KEY = 'kairos-fps-show-fps-v1';
 
 function loadResolutionScale(): ResolutionScaleOption {
-  if (typeof window === 'undefined') return 0.75;
+  if (typeof window === 'undefined') return 1.0;
   try {
     const raw = Number(window.localStorage.getItem(RESOLUTION_SCALE_STORAGE_KEY));
     if (RESOLUTION_SCALE_OPTIONS.includes(raw as ResolutionScaleOption)) {
@@ -49,7 +53,7 @@ function loadResolutionScale(): ResolutionScaleOption {
   } catch {
     // ignore storage errors
   }
-  return 0.75;
+  return 1.0;
 }
 
 function saveResolutionScale(scale: ResolutionScaleOption): void {
@@ -62,13 +66,14 @@ function saveResolutionScale(scale: ResolutionScaleOption): void {
 }
 
 function loadMsaaOn(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
   try {
-    return window.localStorage.getItem(MSAA_STORAGE_KEY) === '1';
+    const raw = window.localStorage.getItem(MSAA_STORAGE_KEY);
+    if (raw === '0') return false;
   } catch {
     // ignore storage errors
   }
-  return false;
+  return true;
 }
 
 function saveMsaaOn(enabled: boolean): void {
@@ -292,6 +297,7 @@ export function App() {
   const [soundOn, setSoundOn] = useState(true);
   const [graphicsPreset, setGraphicsPreset] = useState<GraphicsPresetId>(loadGraphicsPreset);
   const [resolutionScale, setResolutionScale] = useState<ResolutionScaleOption>(loadResolutionScale);
+  const [aspectRatioMode, setAspectRatioMode] = useState<AspectRatioMode>(loadAspectRatioMode);
   const [msaaOn, setMsaaOn] = useState<boolean>(loadMsaaOn);
   const [impactFrameOn, setImpactFrameOn] = useState<boolean>(loadImpactFrameOn);
   const [jiahaoVoicesOn, setJiahaoVoicesOn] = useState<boolean>(loadJiahaoVoicesOn);
@@ -321,6 +327,8 @@ export function App() {
   graphicsPresetRef.current = graphicsPreset;
   const resolutionScaleRef = useRef(resolutionScale);
   resolutionScaleRef.current = resolutionScale;
+  const aspectRatioModeRef = useRef(aspectRatioMode);
+  aspectRatioModeRef.current = aspectRatioMode;
   const impactFrameOnRef = useRef(impactFrameOn);
   impactFrameOnRef.current = impactFrameOn;
   const jiahaoVoicesOnRef = useRef(jiahaoVoicesOn);
@@ -346,11 +354,15 @@ export function App() {
       setHud(snap);
     });
     engine.setTouchMode(touchActiveRef.current);
+    engine.setAspectRatioMode(aspectRatioModeRef.current);
     engine.setJiahaoVoicesEnabled(jiahaoVoicesOnRef.current);
     engine.setSfxProfile(sfxProfileRef.current);
     engine.setJiahaoMissPenaltyMode(jiahaoMissPenaltyModeRef.current);
     engine.setKillBroadcastEnabled(killBroadcastOnRef.current);
     engineRef.current = engine;
+    if (engine.hunterId === 'jiahao' && !engine.controlPrefs.jiahaoSetupCompleted) {
+      setJiahaoSetupOpen(true);
+    }
 
     // Unlock Web Audio cleanly on first activating user gesture (incl. iOS Safari touchstart)
     const detachAudioUnlock = () => {
@@ -411,6 +423,7 @@ export function App() {
       renderer = new FpsWebGLRenderer(glCanvas, { antialias: msaaOn });
       renderer.setGraphicsPreset(graphicsPresetRef.current);
       renderer.setResolutionScale(resolutionScaleRef.current);
+      renderer.setAspectRatioMode(aspectRatioModeRef.current);
       renderer.setImpactFrameEnabled(impactFrameOnRef.current);
       rendererRef.current = renderer;
     } catch (err) {
@@ -433,6 +446,8 @@ export function App() {
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick);
+      // V13.3 P0-3: sample every vsync-aligned rAF tick (before the cap gate) for refresh-rate detection
+      feedRafTimestamp(now);
 
       const limit = fpsLimitRef.current;
       if (limit > 0) {
@@ -509,6 +524,16 @@ export function App() {
   }, [resolutionScale]);
 
   useEffect(() => {
+    rendererRef.current?.setAspectRatioMode(aspectRatioMode);
+    engineRef.current?.setAspectRatioMode(aspectRatioMode);
+    if (typeof window === 'undefined') return;
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [aspectRatioMode]);
+
+  useEffect(() => {
     rendererRef.current?.setImpactFrameEnabled(impactFrameOn);
   }, [impactFrameOn]);
 
@@ -580,6 +605,16 @@ export function App() {
   const handleSelectResolutionScale = (scale: ResolutionScaleOption) => {
     setResolutionScale(scale);
     saveResolutionScale(scale);
+  };
+  const handleSelectAspectRatioMode = (mode: AspectRatioMode) => {
+    setAspectRatioMode(mode);
+    saveAspectRatioMode(mode);
+  };
+  const handleChangeAimPrefs = (patch: Partial<AimPrefs>) => {
+    engineRef.current?.setAimPrefs(patch);
+  };
+  const handleResetAimPrefs = () => {
+    engineRef.current?.resetAimPrefs();
   };
   const toggleMsaa = () => {
     setMsaaOn((prev) => {
@@ -664,6 +699,7 @@ export function App() {
     (kind: Exclude<JiahaoEmoteKind, 'none'>) => engineRef.current?.triggerJiahaoEmote(kind),
     []
   );
+  const handleHudTriggerJiahaoStrobe = useCallback(() => engineRef.current?.triggerJiahaoStrobe(), []);
   const handleHudRequestLock = useCallback(() => engineRef.current?.requestPointerLock(), []);
   const handleHudPause = useCallback(() => engineRef.current?.setPaused(true), []);
 
@@ -754,6 +790,7 @@ export function App() {
       data-bl-scan={scanOn ? 'on' : 'off'}
       data-bl-touch={touchActive ? 'on' : 'off'}
       data-bl-rotate={rotatedLandscape ? 'cw' : 'off'}
+      data-bl-aspect={aspectRatioMode}
     >
       <canvas
         key={msaaOn ? 'gl-msaa-on' : 'gl-msaa-off'}
@@ -804,6 +841,7 @@ export function App() {
           speedrunRushEnabled={hud.speedrunRushEnabled}
           speedrunRushBest={hud.speedrunRushBest}
           campaignEnabled={hud.campaignEnabled}
+          campaignStartStageIndex={hud.campaignStartStageIndex}
           campaignBest={hud.campaignBest}
           selectedHunter={hud.hunterId}
           selectedGrenadeMod={hud.grenadeMod}
@@ -813,6 +851,7 @@ export function App() {
           bestScore={hud.bestScore}
           leaderboard={hud.leaderboard}
           sensitivity={hud.sensitivity}
+          aimPrefs={hud.aimPrefs}
           masterVolume={hud.masterVolume}
           musicVolume={hud.musicVolume}
           musicSelection={hud.musicSelection}
@@ -841,6 +880,7 @@ export function App() {
           onSelectSpeedrunCourse={(courseId) => engineRef.current?.setSpeedrunCourse(courseId)}
           onToggleSpeedrunRush={(en) => engineRef.current?.setSpeedrunRushEnabled(en)}
           onToggleCampaign={(en) => engineRef.current?.setCampaignEnabled(en)}
+          onSelectCampaignStage={(idx) => engineRef.current?.setCampaignStartStage(idx)}
           onStartCampaign={() => {
             setCodexOpen(false);
             setJiahaoSetupOpen(false);
@@ -863,17 +903,23 @@ export function App() {
           onToggleStashLoadoutUid={(uid) => engineRef.current?.toggleStashLoadoutUid(uid)}
           onDeleteStashItem={(uid) => engineRef.current?.deleteStashItem(uid)}
           onOpenCodex={() => setCodexOpen(true)}
-          onRebindKey={(act, code) => engineRef.current?.rebindKey(act, code)}
-          onRebindJiahaoJetKey={(code) => engineRef.current?.rebindJiahaoJetKey(code)}
+          onRebindKey={(act, code, slot) => engineRef.current?.rebindKey(act, code, slot)}
+          onRebindJiahaoJetKey={(code, slot) => engineRef.current?.rebindJiahaoJetKey(code, slot)}
+          onRebindJiahaoStrobeKey={(code, slot) => engineRef.current?.rebindJiahaoStrobeKey(code, slot)}
           onToggleMovementMode={(kind, enabled) => engineRef.current?.setMovementToggle(kind, enabled)}
           onChangeTacticalStanceMode={(mode) => engineRef.current?.setTacticalStanceMode(mode)}
           onToggleTacticalStanceTrigger={(toggle) => engineRef.current?.setTacticalStanceToggle(toggle)}
           onToggleLaserDefault={(en) => engineRef.current?.setLaserDefaultOn(en)}
+          onToggleFlashlightDefault={(en) => engineRef.current?.setFlashlightDefaultOn(en)}
+          onChangeFlashlightTuning={(p, c, r) => engineRef.current?.setFlashlightTuning(p, c, r)}
+          onToggleStrobeEyeCare={(en) => engineRef.current?.setStrobeEyeCareMode(en)}
           onOpenJiahaoSetup={() => setJiahaoSetupOpen(true)}
           onResetKeybinds={() => engineRef.current?.resetKeybinds()}
           onChangeCrosshairPrefs={(prefs) => engineRef.current?.setCrosshairPrefs(prefs)}
           onResetCrosshairPrefs={() => engineRef.current?.resetCrosshairPrefs()}
           onChangeSensitivity={(v) => engineRef.current?.setSensitivity(v)}
+          onChangeAimPrefs={handleChangeAimPrefs}
+          onResetAimPrefs={handleResetAimPrefs}
           onChangeMasterVolume={(v) => engineRef.current?.setMasterVolume(v)}
           onChangeMusicVolume={(v) => engineRef.current?.setMusicVolume(v)}
           onChangeMusicSelection={(sel) => engineRef.current?.setMusicSelection(sel)}
@@ -882,6 +928,7 @@ export function App() {
             setJiahaoSetupOpen(false);
             engineRef.current?.startNewRun();
           }}
+          onLoadSlot={(idx) => engineRef.current?.loadRunFromSlot(idx) ?? false}
           onToggleTheme={toggleTheme}
           onToggleLinework={toggleLinework}
           onToggleScan={toggleScan}
@@ -889,6 +936,7 @@ export function App() {
           onCycleTouchMode={cycleTouchMode}
           graphicsPreset={graphicsPreset}
           resolutionScale={resolutionScale}
+          aspectRatioMode={aspectRatioMode}
           msaaOn={msaaOn}
           impactFrameOn={impactFrameOn}
           jiahaoVoicesOn={jiahaoVoicesOn}
@@ -899,6 +947,7 @@ export function App() {
           showFps={showFps}
           onChangeGraphicsPreset={handleSelectGraphicsPreset}
           onChangeResolutionScale={handleSelectResolutionScale}
+          onChangeAspectRatioMode={handleSelectAspectRatioMode}
           onToggleMsaa={toggleMsaa}
           onToggleImpactFrame={toggleImpactFrame}
           onToggleJiahaoVoices={toggleJiahaoVoices}
@@ -928,7 +977,10 @@ export function App() {
       {!glError && hud && hud.phase === 'title' && jiahaoSetupOpen && (
         <JiahaoSetupModal
           controlPrefs={hud.controlPrefs}
+          aimPrefs={hud.aimPrefs}
+          aspectRatioMode={aspectRatioMode}
           onApply={(res) => {
+            handleSelectAspectRatioMode(res.aspectRatioMode);
             engineRef.current?.applyJiahaoQuickSetup(res);
             setJiahaoSetupOpen(false);
           }}
@@ -957,6 +1009,7 @@ export function App() {
           onInteract={() => engineRef.current?.triggerTouchInteract()}
           onSecondary={() => engineRef.current?.triggerTouchSecondary()}
           onActionSkill={() => engineRef.current?.triggerActionSkill()}
+          onTriggerJiahaoStrobe={() => engineRef.current?.triggerJiahaoStrobe()}
           onGrenade={() => engineRef.current?.triggerGrenade()}
           onGrapple={() => engineRef.current?.triggerGrapple()}
           onKick={() => engineRef.current?.triggerKick()}
@@ -981,6 +1034,7 @@ export function App() {
           onInteractTerminal={handleHudInteractTerminal}
           onToggleJiahaoAutoDragonStep={handleHudToggleJiahaoAutoDragonStep}
           onTriggerJiahaoEmote={handleHudTriggerJiahaoEmote}
+          onTriggerJiahaoStrobe={handleHudTriggerJiahaoStrobe}
           onRequestLock={handleHudRequestLock}
           onPause={handleHudPause}
         />
@@ -1037,6 +1091,7 @@ export function App() {
           onCycleTouchMode={cycleTouchMode}
           graphicsPreset={graphicsPreset}
           resolutionScale={resolutionScale}
+          aspectRatioMode={aspectRatioMode}
           msaaOn={msaaOn}
           impactFrameOn={impactFrameOn}
           jiahaoVoicesOn={jiahaoVoicesOn}
@@ -1047,6 +1102,7 @@ export function App() {
           showFps={showFps}
           onChangeGraphicsPreset={handleSelectGraphicsPreset}
           onChangeResolutionScale={handleSelectResolutionScale}
+          onChangeAspectRatioMode={handleSelectAspectRatioMode}
           onToggleMsaa={toggleMsaa}
           onToggleImpactFrame={toggleImpactFrame}
           onToggleJiahaoVoices={toggleJiahaoVoices}
@@ -1062,16 +1118,22 @@ export function App() {
           onToggleRhythmMode={(en) => engineRef.current?.setRhythmMode(en)}
           onToggleBulletTime={(en) => engineRef.current?.setBulletTimeMode(en)}
           onToggleRecoilJump={(en) => engineRef.current?.setRecoilJumpEnabled(en)}
-          onRebindKey={(act, code) => engineRef.current?.rebindKey(act, code)}
-          onRebindJiahaoJetKey={(code) => engineRef.current?.rebindJiahaoJetKey(code)}
+          onRebindKey={(act, code, slot) => engineRef.current?.rebindKey(act, code, slot)}
+          onRebindJiahaoJetKey={(code, slot) => engineRef.current?.rebindJiahaoJetKey(code, slot)}
+          onRebindJiahaoStrobeKey={(code, slot) => engineRef.current?.rebindJiahaoStrobeKey(code, slot)}
           onToggleMovementMode={(kind, enabled) => engineRef.current?.setMovementToggle(kind, enabled)}
           onChangeTacticalStanceMode={(mode) => engineRef.current?.setTacticalStanceMode(mode)}
           onToggleTacticalStanceTrigger={(toggle) => engineRef.current?.setTacticalStanceToggle(toggle)}
           onToggleLaserDefault={(en) => engineRef.current?.setLaserDefaultOn(en)}
+          onToggleFlashlightDefault={(en) => engineRef.current?.setFlashlightDefaultOn(en)}
+          onChangeFlashlightTuning={(p, c, r) => engineRef.current?.setFlashlightTuning(p, c, r)}
+          onToggleStrobeEyeCare={(en) => engineRef.current?.setStrobeEyeCareMode(en)}
           onResetKeybinds={() => engineRef.current?.resetKeybinds()}
           onChangeCrosshairPrefs={(prefs) => engineRef.current?.setCrosshairPrefs(prefs)}
           onResetCrosshairPrefs={() => engineRef.current?.resetCrosshairPrefs()}
           onChangeSensitivity={(v) => engineRef.current?.setSensitivity(v)}
+          onChangeAimPrefs={handleChangeAimPrefs}
+          onResetAimPrefs={handleResetAimPrefs}
           onChangeMasterVolume={(v) => engineRef.current?.setMasterVolume(v)}
           onChangeMusicVolume={(v) => engineRef.current?.setMusicVolume(v)}
           onChangeMusicSelection={(sel) => engineRef.current?.setMusicSelection(sel)}
@@ -1084,8 +1146,10 @@ export function App() {
           onContinueNextTier={() => engineRef.current?.continueNextWorldTier()}
           onRetryBoss={() => engineRef.current?.retryActiveBoss()}
           onRetryCampaignStage={() => engineRef.current?.retryCurrentCampaignStage()}
-          onRestartCampaignFromStart={() => engineRef.current?.startCampaignRun()}
+          onRestartCampaignFromStart={() => engineRef.current?.startCampaignRun(undefined, 0)}
           onBackTitle={() => engineRef.current?.returnToTitle()}
+          onSaveSlot={(idx) => engineRef.current?.saveRunToSlot(idx) ?? false}
+          onLoadSlot={(idx) => engineRef.current?.loadRunFromSlot(idx) ?? false}
           onToggleTheme={toggleTheme}
           onToggleLinework={toggleLinework}
           onToggleScan={toggleScan}

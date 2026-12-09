@@ -1,4 +1,11 @@
-import type { ControlPrefs, KeyAction, KeybindMap, TacticalStanceMode } from './types';
+import type {
+  ControlPrefs,
+  KeyAction,
+  KeybindMap,
+  KeybindSlot,
+  SecondaryKeybindMap,
+  TacticalStanceMode,
+} from './types';
 
 export const KEYBIND_STORAGE_KEY = 'kairos-fps-keybinds-v1';
 
@@ -23,21 +30,37 @@ export const DEFAULT_KEYBINDS: KeybindMap = {
   switchElement: 'KeyC',
   cycleKnife: 'KeyB',
   tacticalStance: 'CapsLock',
-  toggleLaser: 'KeyL',
+  toggleLaser: 'KeyY',
   slot1: 'Digit1',
   slot2: 'Digit2',
   slot3: 'Digit3',
   slot4: 'Digit4',
 };
 
+export const DEFAULT_SECONDARY_KEYBINDS: SecondaryKeybindMap = {
+  moveForward: 'ArrowUp',
+  moveBack: 'ArrowDown',
+  moveLeft: 'ArrowLeft',
+  moveRight: 'ArrowRight',
+};
+
 export const DEFAULT_CONTROL_PREFS: ControlPrefs = {
   keybinds: { ...DEFAULT_KEYBINDS },
+  secondaryKeybinds: { ...DEFAULT_SECONDARY_KEYBINDS },
   sprintToggle: false,
   crouchToggle: false,
   tacticalStanceMode: 'dedicated',
   tacticalStanceToggle: true,
   laserDefaultOn: true,
+  flashlightDefaultOn: true,
+  flashlightPower: 1.0,
+  flashlightConeScale: 1.0,
+  flashlightRange: 30,
+  strobeEyeCareMode: true,
   jiahaoJetKey: 'KeyV',
+  jiahaoJetKeyAlt: '',
+  jiahaoStrobeKey: 'KeyQ',
+  jiahaoStrobeKeyAlt: '',
   jiahaoSetupCompleted: false,
 };
 
@@ -66,7 +89,7 @@ export const KEYBIND_META: readonly KeybindMetaItem[] = [
   { action: 'kick', label: '秘藏飞踢（踹飞/踢弹反，中键未绑亦可用）', group: 'combat' },
   { action: 'inspect', label: '枪械 / 刀皮检视', group: 'combat' },
   { action: 'tacticalStance', label: '战术据枪 / 切换倍率', group: 'combat' },
-  { action: 'toggleLaser', label: '战术镭射激光开关', group: 'combat' },
+  { action: 'toggleLaser', label: '战术设备开关（短按总控 / 长按单选）', group: 'combat' },
   { action: 'switchElement', label: 'MAL 双元素切换', group: 'combat' },
   { action: 'cycleKnife', label: '快捷轮换刀皮', group: 'combat' },
   { action: 'slot1', label: '主武器 1', group: 'combat' },
@@ -88,19 +111,39 @@ export const FORBIDDEN_REBIND_CODES = new Set<string>([
 ]);
 
 export function cloneControlPrefs(prefs: ControlPrefs): ControlPrefs {
+  const sec: SecondaryKeybindMap = {};
+  if (prefs.secondaryKeybinds) {
+    for (const act of ALL_ACTIONS) {
+      const code = prefs.secondaryKeybinds[act];
+      if (typeof code === 'string' && code.length > 0) {
+        sec[act] = code;
+      }
+    }
+  }
   return {
     keybinds: { ...prefs.keybinds },
+    secondaryKeybinds: sec,
     sprintToggle: prefs.sprintToggle,
     crouchToggle: prefs.crouchToggle,
     tacticalStanceMode: prefs.tacticalStanceMode,
     tacticalStanceToggle: prefs.tacticalStanceToggle,
     laserDefaultOn: prefs.laserDefaultOn,
+    flashlightDefaultOn: prefs.flashlightDefaultOn ?? true,
+    flashlightPower: prefs.flashlightPower ?? 1.0,
+    flashlightConeScale: prefs.flashlightConeScale ?? 1.0,
+    flashlightRange: prefs.flashlightRange ?? 30,
+    strobeEyeCareMode: prefs.strobeEyeCareMode ?? true,
     jiahaoJetKey: prefs.jiahaoJetKey,
+    jiahaoJetKeyAlt: prefs.jiahaoJetKeyAlt ?? '',
+    jiahaoStrobeKey: prefs.jiahaoStrobeKey,
+    jiahaoStrobeKeyAlt: prefs.jiahaoStrobeKeyAlt ?? '',
     jiahaoSetupCompleted: prefs.jiahaoSetupCompleted,
   };
 }
 
-export function mouseButtonToCode(button: number): string | null {
+export function mouseButtonToCode(button: number, includePrimary = false): string | null {
+  if (includePrimary && button === 0) return 'MouseLeft';
+  if (includePrimary && button === 2) return 'MouseRight';
   if (button === 1) return 'MouseMiddle';
   if (button === 3) return 'MouseBack';
   if (button === 4) return 'MouseForward';
@@ -108,7 +151,25 @@ export function mouseButtonToCode(button: number): string | null {
 }
 
 export function isMouseBindCode(code: string): boolean {
-  return code === 'MouseMiddle' || code === 'MouseBack' || code === 'MouseForward';
+  return (
+    code === 'MouseLeft' ||
+    code === 'MouseRight' ||
+    code === 'MouseMiddle' ||
+    code === 'MouseBack' ||
+    code === 'MouseForward'
+  );
+}
+
+export function isWheelBindCode(code: string): boolean {
+  return code === 'WheelUp' || code === 'WheelDown' || code === 'WheelAny';
+}
+
+export function matchesWheelDelta(bound: string, deltaY: number): boolean {
+  if (!bound || deltaY === 0) return false;
+  if (bound === 'WheelAny') return true;
+  if (bound === 'WheelUp') return deltaY < 0;
+  if (bound === 'WheelDown') return deltaY > 0;
+  return false;
 }
 
 export function loadControlPrefs(): ControlPrefs {
@@ -117,7 +178,15 @@ export function loadControlPrefs(): ControlPrefs {
   try {
     const raw = window.localStorage.getItem(KEYBIND_STORAGE_KEY);
     if (!raw) return base;
-    const parsed = JSON.parse(raw) as (Partial<ControlPrefs> & { jiahaoJetDefaultV2?: boolean }) | null;
+    const parsed = JSON.parse(raw) as
+      | (Partial<ControlPrefs> & {
+          jiahaoJetDefaultV2?: boolean;
+          jiahaoSetupV2?: boolean;
+          jiahaoSetupV3?: boolean;
+          tacDeviceKeyYDefaultV4?: boolean;
+          strobeEyeCareDefaultV5?: boolean;
+        })
+      | null;
     if (!parsed || typeof parsed !== 'object') return base;
     if (typeof parsed.sprintToggle === 'boolean') base.sprintToggle = parsed.sprintToggle;
     if (typeof parsed.crouchToggle === 'boolean') base.crouchToggle = parsed.crouchToggle;
@@ -129,6 +198,21 @@ export function loadControlPrefs(): ControlPrefs {
     }
     if (typeof parsed.laserDefaultOn === 'boolean') {
       base.laserDefaultOn = parsed.laserDefaultOn;
+    }
+    if (typeof parsed.flashlightDefaultOn === 'boolean') {
+      base.flashlightDefaultOn = parsed.flashlightDefaultOn;
+    }
+    if (typeof parsed.flashlightPower === 'number' && Number.isFinite(parsed.flashlightPower)) {
+      base.flashlightPower = Math.max(0.2, Math.min(3.0, parsed.flashlightPower));
+    }
+    if (typeof parsed.flashlightConeScale === 'number' && Number.isFinite(parsed.flashlightConeScale)) {
+      base.flashlightConeScale = Math.max(0.5, Math.min(2.0, parsed.flashlightConeScale));
+    }
+    if (typeof parsed.flashlightRange === 'number' && Number.isFinite(parsed.flashlightRange)) {
+      base.flashlightRange = Math.max(12, Math.min(60, Math.round(parsed.flashlightRange)));
+    }
+    if (typeof parsed.strobeEyeCareMode === 'boolean' && parsed.strobeEyeCareDefaultV5 === true) {
+      base.strobeEyeCareMode = parsed.strobeEyeCareMode;
     }
     if (
       typeof parsed.jiahaoJetKey === 'string' &&
@@ -142,8 +226,36 @@ export function loadControlPrefs(): ControlPrefs {
         base.jiahaoJetKey = parsed.jiahaoJetKey;
       }
     }
+    if (
+      typeof parsed.jiahaoStrobeKey === 'string' &&
+      parsed.jiahaoStrobeKey.length > 0 &&
+      !FORBIDDEN_REBIND_CODES.has(parsed.jiahaoStrobeKey)
+    ) {
+      base.jiahaoStrobeKey = parsed.jiahaoStrobeKey;
+    }
+    // Guard legacy V2 saves (before jiahaoSetupV3) where jiahaoJetKey was KeyQ so default strobe doesn't collide unexpectedly
+    if (parsed.jiahaoSetupV3 !== true && base.jiahaoStrobeKey === base.jiahaoJetKey) {
+      const strobeFallbacks = ['KeyQ', 'KeyH', 'MouseForward', 'MouseBack', 'KeyT', 'KeyG'];
+      const picked = strobeFallbacks.find((c) => c !== base.jiahaoJetKey);
+      if (picked) base.jiahaoStrobeKey = picked;
+    }
+    if (
+      typeof parsed.jiahaoJetKeyAlt === 'string' &&
+      !FORBIDDEN_REBIND_CODES.has(parsed.jiahaoJetKeyAlt) &&
+      parsed.jiahaoJetKeyAlt !== base.jiahaoJetKey
+    ) {
+      base.jiahaoJetKeyAlt = parsed.jiahaoJetKeyAlt;
+    }
+    if (
+      typeof parsed.jiahaoStrobeKeyAlt === 'string' &&
+      !FORBIDDEN_REBIND_CODES.has(parsed.jiahaoStrobeKeyAlt) &&
+      parsed.jiahaoStrobeKeyAlt !== base.jiahaoStrobeKey
+    ) {
+      base.jiahaoStrobeKeyAlt = parsed.jiahaoStrobeKeyAlt;
+    }
     if (typeof parsed.jiahaoSetupCompleted === 'boolean') {
-      base.jiahaoSetupCompleted = parsed.jiahaoSetupCompleted;
+      // Upgrade gate jiahaoSetupV3: legacy V2 saves re-open the setup wizard once to bind the tactical strobe key
+      base.jiahaoSetupCompleted = parsed.jiahaoSetupCompleted && parsed.jiahaoSetupV3 === true;
     }
     if (parsed.keybinds && typeof parsed.keybinds === 'object') {
       const kb = parsed.keybinds as Record<string, unknown>;
@@ -194,6 +306,43 @@ export function loadControlPrefs(): ControlPrefs {
           }
         }
       }
+      // V13.5 One-time migration: move legacy default KeyL tactical device key to KeyY unless KeyY is already taken
+      if (
+        !parsed.tacDeviceKeyYDefaultV4 &&
+        base.keybinds.toggleLaser === 'KeyL' &&
+        !ALL_ACTIONS.some((a) => a !== 'toggleLaser' && base.keybinds[a] === 'KeyY') &&
+        base.jiahaoJetKey !== 'KeyY' &&
+        base.jiahaoStrobeKey !== 'KeyY'
+      ) {
+        base.keybinds.toggleLaser = 'KeyY';
+      }
+    }
+    // Load secondary keybinds (duplicates across different actions are explicitly supported!)
+    if (parsed.secondaryKeybinds && typeof parsed.secondaryKeybinds === 'object') {
+      const nextSec: SecondaryKeybindMap = {};
+      const rawSec = parsed.secondaryKeybinds as Record<string, unknown>;
+      for (const act of ALL_ACTIONS) {
+        const val = rawSec[act];
+        if (
+          typeof val === 'string' &&
+          val.length > 0 &&
+          !FORBIDDEN_REBIND_CODES.has(val) &&
+          val !== base.keybinds[act]
+        ) {
+          nextSec[act] = val;
+        }
+      }
+      base.secondaryKeybinds = nextSec;
+    } else {
+      const nextSec: SecondaryKeybindMap = {};
+      const primaryUsed = new Set<string>(ALL_ACTIONS.map((a) => base.keybinds[a]));
+      for (const act of ALL_ACTIONS) {
+        const defAlt = DEFAULT_SECONDARY_KEYBINDS[act];
+        if (defAlt && !primaryUsed.has(defAlt)) {
+          nextSec[act] = defAlt;
+        }
+      }
+      base.secondaryKeybinds = nextSec;
     }
   } catch {
     // Ignore storage errors
@@ -206,7 +355,14 @@ export function saveControlPrefs(prefs: ControlPrefs): void {
   try {
     window.localStorage.setItem(
       KEYBIND_STORAGE_KEY,
-      JSON.stringify({ ...prefs, jiahaoJetDefaultV2: true })
+      JSON.stringify({
+        ...prefs,
+        jiahaoJetDefaultV2: true,
+        jiahaoSetupV2: Boolean(prefs.jiahaoSetupCompleted),
+        jiahaoSetupV3: Boolean(prefs.jiahaoSetupCompleted),
+        tacDeviceKeyYDefaultV4: true,
+        strobeEyeCareDefaultV5: true,
+      })
     );
   } catch {
     // Ignore storage errors
@@ -214,89 +370,219 @@ export function saveControlPrefs(prefs: ControlPrefs): void {
 }
 
 /**
- * Rebinds an action cleanly; if newCode is already bound to another action, swaps the two
- * bindings automatically so no action is ever orphaned or conflicted.
+ * Returns human-readable labels for ALL actions/native mouse triggers sharing `code`.
+ */
+export function getSharedBindLabels(prefs: ControlPrefs, code: string): string[] {
+  if (!code) return [];
+  const labels: string[] = [];
+  if (code === 'MouseLeft') labels.push('开火（原生左键）');
+  if (code === 'MouseRight') labels.push('开镜（原生右键）');
+  for (const meta of KEYBIND_META) {
+    if (prefs.keybinds[meta.action] === code || prefs.secondaryKeybinds?.[meta.action] === code) {
+      labels.push(meta.label.split('（')[0]);
+    }
+  }
+  if (prefs.jiahaoJetKey === code || prefs.jiahaoJetKeyAlt === code) {
+    labels.push('嘉豪动力喷气');
+  }
+  if (prefs.jiahaoStrobeKey === code || prefs.jiahaoStrobeKeyAlt === code) {
+    labels.push('嘉豪枪械爆闪');
+  }
+  return labels;
+}
+
+/**
+ * Rebinds an action cleanly (primary or optional secondary slot).
+ * Duplicate bindings across DIFFERENT actions are freely allowed so pressing one key
+ * (e.g., Space or MouseLeft) can trigger multiple actions simultaneously!
  */
 export function rebindAction(
   prefs: ControlPrefs,
   action: KeyAction,
-  newCode: string
+  newCode: string,
+  slot: KeybindSlot = 'primary'
 ): ControlPrefs {
+  const next = cloneControlPrefs(prefs);
+  const sec = (next.secondaryKeybinds = { ...(next.secondaryKeybinds ?? {}) });
+
+  if (slot === 'secondary') {
+    if (!newCode) {
+      delete sec[action];
+      return next;
+    }
+    if (FORBIDDEN_REBIND_CODES.has(newCode)) {
+      return prefs;
+    }
+    if (next.keybinds[action] === newCode) {
+      delete sec[action];
+      return next;
+    }
+    sec[action] = newCode;
+    return next;
+  }
+
   if (!newCode || FORBIDDEN_REBIND_CODES.has(newCode)) {
     return prefs;
   }
-  const next = cloneControlPrefs(prefs);
-  const prevCode = next.keybinds[action];
-  if (prevCode === newCode) return next;
-
-  for (const other of ALL_ACTIONS) {
-    if (other !== action && next.keybinds[other] === newCode) {
-      next.keybinds[other] = prevCode;
-      break;
-    }
+  if (sec[action] === newCode) {
+    delete sec[action];
   }
   next.keybinds[action] = newCode;
   return next;
 }
 
 /**
- * Rebinds Hunter Jiahao's dedicated Jet Thruster key without disturbing other hunters'
- * grapple (V), interact (E) or action skill (Q) bindings.
+ * Rebinds Hunter Jiahao's dedicated Jet Thruster key (primary or optional secondary slot).
+ * Freely allows co-binding with any other action (including Jump, Strobe, or MouseLeft/Right).
  */
-export function rebindJiahaoJetKey(prefs: ControlPrefs, newCode: string): ControlPrefs {
+export function rebindJiahaoJetKey(
+  prefs: ControlPrefs,
+  newCode: string,
+  slot: KeybindSlot = 'primary'
+): ControlPrefs {
+  const next = cloneControlPrefs(prefs);
+  if (slot === 'secondary') {
+    if (!newCode) {
+      next.jiahaoJetKeyAlt = '';
+      return next;
+    }
+    if (FORBIDDEN_REBIND_CODES.has(newCode)) return prefs;
+    if (next.jiahaoJetKey === newCode) {
+      next.jiahaoJetKeyAlt = '';
+      return next;
+    }
+    next.jiahaoJetKeyAlt = newCode;
+    return next;
+  }
+
   if (!newCode || FORBIDDEN_REBIND_CODES.has(newCode)) {
     return prefs;
   }
-  const next = cloneControlPrefs(prefs);
+  if (next.jiahaoJetKeyAlt === newCode) {
+    next.jiahaoJetKeyAlt = '';
+  }
   next.jiahaoJetKey = newCode;
   return next;
 }
 
-export function matchesCustomBindCode(code: string, bound: string, keybinds: KeybindMap): boolean {
+/**
+ * Rebinds Hunter Jiahao's dedicated AWM Tactical Strobe key (primary or optional secondary slot).
+ * Freely allows co-binding with any other action (e.g., Space for Jump + Strobe!).
+ */
+export function rebindJiahaoStrobeKey(
+  prefs: ControlPrefs,
+  newCode: string,
+  slot: KeybindSlot = 'primary'
+): ControlPrefs {
+  const next = cloneControlPrefs(prefs);
+  if (slot === 'secondary') {
+    if (!newCode) {
+      next.jiahaoStrobeKeyAlt = '';
+      return next;
+    }
+    if (FORBIDDEN_REBIND_CODES.has(newCode)) return prefs;
+    if (next.jiahaoStrobeKey === newCode) {
+      next.jiahaoStrobeKeyAlt = '';
+      return next;
+    }
+    next.jiahaoStrobeKeyAlt = newCode;
+    return next;
+  }
+
+  if (!newCode || FORBIDDEN_REBIND_CODES.has(newCode)) {
+    return prefs;
+  }
+  if (next.jiahaoStrobeKeyAlt === newCode) {
+    next.jiahaoStrobeKeyAlt = '';
+  }
+  next.jiahaoStrobeKey = newCode;
+  return next;
+}
+
+function matchesSingleCode(
+  code: string,
+  bound: string | undefined,
+  selfAction: KeyAction | null,
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
+): boolean {
   if (!bound) return false;
   if (code === bound) return true;
   if (
     bound === 'ShiftLeft' &&
     code === 'ShiftRight' &&
-    !isExplicitlyBoundElsewhere('ShiftRight', 'sprint', keybinds)
+    !isExplicitlyBoundElsewhere('ShiftRight', selfAction, keybinds, secondaryKeybinds)
   ) {
     return true;
   }
   if (
     bound === 'ControlLeft' &&
     code === 'ControlRight' &&
-    !isExplicitlyBoundElsewhere('ControlRight', 'crouch', keybinds)
+    !isExplicitlyBoundElsewhere('ControlRight', selfAction, keybinds, secondaryKeybinds)
   ) {
     return true;
   }
   return false;
+}
+
+export function matchesCustomBindCode(
+  code: string,
+  bound: string,
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap,
+  altBound?: string
+): boolean {
+  return (
+    matchesSingleCode(code, bound, 'sprint', keybinds, secondaryKeybinds) ||
+    matchesSingleCode(code, altBound, 'sprint', keybinds, secondaryKeybinds)
+  );
 }
 
 function isExplicitlyBoundElsewhere(
   code: string,
-  selfAction: KeyAction,
-  keybinds: KeybindMap
+  selfAction: KeyAction | null,
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
 ): boolean {
   for (const act of ALL_ACTIONS) {
-    if (act !== selfAction && keybinds[act] === code) return true;
+    if (act === selfAction) continue;
+    if (keybinds[act] === code || secondaryKeybinds?.[act] === code) return true;
   }
   return false;
 }
 
-export function matchesAction(code: string, action: KeyAction, keybinds: KeybindMap): boolean {
-  const bound = keybinds[action];
-  if (code === bound) return true;
+export function matchesAction(
+  code: string,
+  action: KeyAction,
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
+): boolean {
+  return (
+    matchesSingleCode(code, keybinds[action], action, keybinds, secondaryKeybinds) ||
+    matchesSingleCode(code, secondaryKeybinds?.[action], action, keybinds, secondaryKeybinds)
+  );
+}
+
+function isSingleCodeHeld(
+  keys: ReadonlySet<string>,
+  bound: string | undefined,
+  action: KeyAction,
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
+): boolean {
+  if (!bound) return false;
+  if (keys.has(bound)) return true;
   if (
     bound === 'ShiftLeft' &&
-    code === 'ShiftRight' &&
-    !isExplicitlyBoundElsewhere('ShiftRight', action, keybinds)
+    keys.has('ShiftRight') &&
+    !isExplicitlyBoundElsewhere('ShiftRight', action, keybinds, secondaryKeybinds)
   ) {
     return true;
   }
   if (
     bound === 'ControlLeft' &&
-    code === 'ControlRight' &&
-    !isExplicitlyBoundElsewhere('ControlRight', action, keybinds)
+    keys.has('ControlRight') &&
+    !isExplicitlyBoundElsewhere('ControlRight', action, keybinds, secondaryKeybinds)
   ) {
     return true;
   }
@@ -306,30 +592,22 @@ export function matchesAction(code: string, action: KeyAction, keybinds: Keybind
 export function isActionHeld(
   keys: ReadonlySet<string>,
   action: KeyAction,
-  keybinds: KeybindMap
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
 ): boolean {
-  const bound = keybinds[action];
-  if (keys.has(bound)) return true;
-  if (
-    bound === 'ShiftLeft' &&
-    keys.has('ShiftRight') &&
-    !isExplicitlyBoundElsewhere('ShiftRight', action, keybinds)
-  ) {
-    return true;
-  }
-  if (
-    bound === 'ControlLeft' &&
-    keys.has('ControlRight') &&
-    !isExplicitlyBoundElsewhere('ControlRight', action, keybinds)
-  ) {
-    return true;
-  }
-  return false;
+  return (
+    isSingleCodeHeld(keys, keybinds[action], action, keybinds, secondaryKeybinds) ||
+    isSingleCodeHeld(keys, secondaryKeybinds?.[action], action, keybinds, secondaryKeybinds)
+  );
 }
 
-export function isAnyBoundCode(code: string, keybinds: KeybindMap): boolean {
+export function isAnyBoundCode(
+  code: string,
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
+): boolean {
   for (const act of ALL_ACTIONS) {
-    if (matchesAction(code, act, keybinds)) return true;
+    if (matchesAction(code, act, keybinds, secondaryKeybinds)) return true;
   }
   return false;
 }
@@ -337,9 +615,10 @@ export function isAnyBoundCode(code: string, keybinds: KeybindMap): boolean {
 export function isArrowFallbackHeld(
   keys: ReadonlySet<string>,
   arrowCode: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight',
-  keybinds: KeybindMap
+  keybinds: KeybindMap,
+  secondaryKeybinds?: SecondaryKeybindMap
 ): boolean {
-  return keys.has(arrowCode) && !isAnyBoundCode(arrowCode, keybinds);
+  return keys.has(arrowCode) && !isAnyBoundCode(arrowCode, keybinds, secondaryKeybinds);
 }
 
 export function formatKeyCode(code: string): string {
@@ -348,12 +627,22 @@ export function formatKeyCode(code: string): string {
   if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
   if (code.startsWith('Numpad')) return `Num${code.slice(6)}`;
   switch (code) {
+    case 'MouseLeft':
+      return '鼠标左键';
+    case 'MouseRight':
+      return '鼠标右键';
     case 'MouseMiddle':
       return '中键';
     case 'MouseBack':
       return '侧键4';
     case 'MouseForward':
       return '侧键5';
+    case 'WheelUp':
+      return '滚轮上';
+    case 'WheelDown':
+      return '滚轮下';
+    case 'WheelAny':
+      return '滚轮上/下';
     case 'ShiftLeft':
       return 'Shift';
     case 'ShiftRight':

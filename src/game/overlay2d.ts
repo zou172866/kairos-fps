@@ -17,6 +17,7 @@ const FONT_FAMILY = "'Source Han Sans CN', sans-serif";
 
 function enemyMarkerColor(kind: EnemyKind): string {
   if (kind === 'goblin') return '#FFD700';
+  if (kind === 'reaper') return '#FF2D6F';
   if (kind === 'tesseract') return '#9B6BFF';
   if (kind === 'archon') return '#FF3B30';
   if (kind === 'boss') return '#FFB900';
@@ -541,6 +542,30 @@ export function renderOverlay2D(
     ctx.strokeRect(8, 8, cssW - 16, cssH - 16);
     ctx.restore();
   }
+  // V13.4 Jiahao Tactical Weapon Strobe crisp edge-only cool-white halo (zero center reticle clutter!)
+  if (state.jiahaoStrobeActive && state.jiahaoStrobePulse > 0.02) {
+    const sp = clamp(state.jiahaoStrobePulse, 0, 1);
+    ctx.save();
+    if (allowAmbientFx) {
+      const stGrad = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(cssW, cssH) * 0.44,
+        cx,
+        cy,
+        Math.max(cssW, cssH) * 0.74
+      );
+      stGrad.addColorStop(0, 'rgba(180, 248, 255, 0)');
+      stGrad.addColorStop(0.76, `rgba(125, 240, 255, ${0.08 * sp})`);
+      stGrad.addColorStop(1, `rgba(232, 252, 255, ${0.22 * sp})`);
+      ctx.fillStyle = stGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
+    ctx.strokeStyle = `rgba(180, 248, 255, ${0.46 * sp})`;
+    ctx.lineWidth = 3 * sp + 1;
+    ctx.strokeRect(3, 3, cssW - 6, cssH - 6);
+    ctx.restore();
+  }
   // V10 Global SUPERHOT Bullet Time Crystalline Crimson-Cyan Edge Frame (zero crosshair clutter!)
   if (state.bulletTimeMode && state.worldTimeScale < 0.45) {
     const btA = clamp((0.45 - state.worldTimeScale) / 0.39, 0, 1);
@@ -612,7 +637,7 @@ export function renderOverlay2D(
     if (onScreen) {
       const los = getEnemyLos(e.id, [e.x, e.y + e.headOffsetY, e.z]);
       const recentlyDamaged = e.hitFlash > 0.01 || e.shield < e.maxShield || e.armor < e.maxArmor || e.flesh < e.maxFlesh;
-      if (los && e.kind !== 'boss' && e.kind !== 'archon' && (dist <= 36 || (dist <= 52 && recentlyDamaged))) {
+      if (los && e.kind !== 'boss' && e.kind !== 'archon' && !(e.kind === 'reaper' && !e.isPhantomClone) && (dist <= 36 || (dist <= 52 && recentlyDamaged))) {
         const barW = clamp(54 - dist * 0.65, 28, 54);
         const x0 = proj.x - barW * 0.5;
         let yCur = proj.y;
@@ -669,6 +694,7 @@ export function renderOverlay2D(
         (lateWaveScan ||
           e.kind === 'boss' ||
           e.kind === 'archon' ||
+          e.kind === 'reaper' ||
           (e.kind === 'goblin' && (!isOpenVoidMap || dist <= 34 || recentlyDamaged || e.shield < e.maxShield || e.flesh < e.maxFlesh)) ||
           (dist <= 26 && (Boolean(e.eliteAffix) || e.kind === 'stalker' || e.kind === 'weaver' || e.kind === 'drone')))
       ) {
@@ -676,11 +702,11 @@ export function renderOverlay2D(
         const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
         const col = eliteMeta ? eliteMeta.hex : enemyMarkerColor(e.kind);
         const r =
-          e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || e.kind === 'goblin'
+          e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || e.kind === 'reaper' || e.kind === 'goblin'
             ? 6.5
             : 4.8;
         const baseAlpha =
-          e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || e.kind === 'goblin'
+          e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || e.kind === 'reaper' || e.kind === 'goblin'
             ? 0.88
             : 0.62;
         ctx.save();
@@ -701,7 +727,7 @@ export function renderOverlay2D(
         ctx.restore();
       }
     } else if (state.phase === 'playing') {
-      const isBoss = e.kind === 'boss' || e.kind === 'archon';
+      const isBoss = e.kind === 'boss' || e.kind === 'archon' || (e.kind === 'reaper' && !e.isPhantomClone);
       if (isBoss || dist <= 18 || lateWaveScan) {
         offscreenEnemyCands.push({
           e,
@@ -729,7 +755,7 @@ export function renderOverlay2D(
       const ay = cy + Math.sin(screenAngle) * ry;
       const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
       const col = eliteMeta ? eliteMeta.hex : enemyMarkerColor(e.kind);
-      const sz = e.kind === 'boss' || e.kind === 'archon' ? 9.5 : 7.2;
+      const sz = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'reaper' ? 9.5 : 7.2;
 
       ctx.save();
       ctx.globalAlpha = 0.82;
@@ -750,6 +776,64 @@ export function renderOverlay2D(
     }
   }
 
+  // 3a-bis. V13.4 Jiahao Strobe Blinded Enemy Overhead `☀ 致盲` Starburst Badge & Countdown Arc
+  if (state.phase === 'playing') {
+    for (const e of liveEnemies) {
+      const blindRem = e.blindTimer ?? 0;
+      if (blindRem <= 0.02) continue;
+      const anchorPos: [number, number, number] = [e.x, e.y + e.headOffsetY + e.headRadius + 0.34, e.z];
+      const proj = projectToScreen(viewProj, anchorPos, cssW, cssH);
+      if (!proj.visible || proj.depth <= 0.4) continue;
+      if (!getEnemyLos(e.id, [e.x, e.y + e.headOffsetY, e.z])) continue;
+
+      const isHeavyOrBoss = Boolean(
+        e.eliteAffix ||
+          e.kind === 'boss' ||
+          e.kind === 'archon' ||
+          e.kind === 'tesseract' ||
+          e.kind === 'reaper'
+      );
+      const pct = clamp(blindRem / (isHeavyOrBoss ? 1.0 : 2.2), 0, 1);
+      const pulse = 0.76 + 0.24 * Math.sin(state.elapsed * 22 + e.id);
+      const hasEliteTag = Boolean(e.eliteAffix);
+      const hasGoblinTag = e.kind === 'goblin';
+      const yLift = hasEliteTag && hasGoblinTag ? 38 : hasEliteTag || hasGoblinTag ? 28 : 18;
+      const bx = proj.x;
+      const by = proj.y - yLift;
+
+      ctx.save();
+      ctx.globalAlpha = 0.94 * reticleFade(bx, by, cx, cy);
+
+      // Compact circular countdown arc behind the starburst icon
+      const arcR = 9;
+      ctx.beginPath();
+      ctx.arc(bx - 22, by, arcR, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(10, 16, 26, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(140, 246, 255, 0.25)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(bx - 22, by, arcR, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * pct);
+      ctx.strokeStyle = `rgba(146, 248, 255, ${0.95 * pulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Comic bold `☀ 致盲` label strictly locked to Source Han Sans CN
+      setFont(`900 11px ${FONT_FAMILY}`);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = ink;
+      const tagText = `☀ 致盲 ${blindRem.toFixed(1)}s`;
+      ctx.strokeText(tagText, bx - 9, by);
+      ctx.fillStyle = '#B8FAFF';
+      ctx.fillText(tagText, bx - 9, by);
+      ctx.restore();
+    }
+  }
+
   // 3b. VEX Phase Hunt 2D Projected Comic `◎ LOCK` Diamond/Bracket Boxes on Visible Enemy Heads
   if (state.timeWarpAlpha > 0.02) {
     const tw = clamp(state.timeWarpAlpha, 0, 1);
@@ -763,7 +847,9 @@ export function renderOverlay2D(
               ? Math.sin(state.elapsed * 3.8 + e.bobPhase) * 0.14
               : e.kind === 'archon'
                 ? Math.sin(state.elapsed * 2.6 + e.bobPhase) * 0.22
-                : 0;
+                : e.kind === 'reaper'
+                  ? Math.sin(state.elapsed * 4.2 + e.bobPhase) * 0.10
+                  : 0;
       const headPos: [number, number, number] = [e.x, e.y + e.headOffsetY + bob, e.z];
       const proj = projectToScreen(viewProj, headPos, cssW, cssH);
       if (!proj.visible || proj.depth <= 0.35) continue;
@@ -1192,6 +1278,65 @@ export function renderOverlay2D(
         priority: prio,
         accent,
         ptrTxt: `${shortIcon} ${Math.round(dist)}m`,
+      });
+    }
+  }
+
+  // 3d-portal. Active Vault / Campaign Next-Stage Portal 3D Waypoint + Off-Screen Priority Pointer
+  if (state.vaultPortal && state.vaultPortal.active) {
+    const vp = state.vaultPortal;
+    const dist = Math.hypot(vp.x - state.eyePos[0], vp.y - state.eyePos[1], vp.z - state.eyePos[2]);
+    const accent = vp.accentHex ?? '#00E5FF';
+    const shortTag = vp.shortLabel ?? '传送大门';
+    const topY = vp.y + 5.2;
+    const proj = projectToScreen(viewProj, [vp.x, topY, vp.z], cssW, cssH);
+    const inFront = proj.depth > 0.35;
+    const onScreen =
+      inFront && proj.x >= 44 && proj.x <= cssW - 44 && proj.y >= 64 && proj.y <= cssH - 96;
+
+    if (onScreen) {
+      const rFade = reticleFade(proj.x, proj.y, cx, cy);
+      const r = 11;
+      setFont(`900 10px ${FONT_FAMILY}`);
+      ctx.save();
+      ctx.globalAlpha = 0.96 * rFade;
+
+      ctx.beginPath();
+      ctx.moveTo(proj.x, proj.y - r);
+      ctx.lineTo(proj.x + r, proj.y);
+      ctx.lineTo(proj.x, proj.y + r);
+      ctx.lineTo(proj.x - r, proj.y);
+      ctx.closePath();
+      ctx.fillStyle = isLight ? 'rgba(18, 22, 30, 0.88)' : 'rgba(10, 14, 22, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = accent;
+      ctx.fillText('🌀', proj.x, proj.y + 0.5);
+
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = ink;
+      const portalTxt = `${shortTag} ${Math.round(dist)}m`;
+      ctx.strokeText(portalTxt, proj.x, proj.y - r - 3.5);
+      ctx.fillStyle = accent;
+      ctx.fillText(portalTxt, proj.x, proj.y - r - 3.5);
+      ctx.restore();
+    } else if (state.phase === 'playing') {
+      considerOffscreenObj({
+        x: vp.x,
+        z: vp.z,
+        dist,
+        priority: 0,
+        accent,
+        ptrTxt: `🌀 ${shortTag} ${Math.round(dist)}m`,
       });
     }
   }
@@ -2661,12 +2806,19 @@ function renderRadar(
 
   // Active Vault Portal / Vault Beacon / Vault Shrine / Rift Pylons (clean compact markers)
   if (state.vaultPortal && state.vaultPortal.active) {
-    const [vx, vy] = toRadar(state.vaultPortal.x, state.vaultPortal.z);
-    ctx.strokeStyle = '#00E5FF';
-    ctx.lineWidth = 1.8;
+    const vp = state.vaultPortal;
+    const [vx, vy] = toRadar(vp.x, vp.z);
+    const vpCol = vp.accentHex ?? '#00E5FF';
+    const pulseR = (4.8 + Math.sin(vp.pulse) * 1.1) * uiScale;
+    ctx.strokeStyle = vpCol;
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.arc(vx, vy, 4.8 * uiScale, 0, Math.PI * 2);
+    ctx.arc(vx, vy, pulseR, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.fillStyle = vpCol;
+    ctx.beginPath();
+    ctx.arc(vx, vy, 2.4 * uiScale, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   if (state.vaultBeacon && state.vaultBeacon.active) {
@@ -2720,7 +2872,7 @@ function renderRadar(
     if (e.dead) continue;
     const [ex, ey] = toRadar(e.x, e.z);
     const eliteMeta = e.eliteAffix ? ELITE_AFFIX_META[e.eliteAffix] : null;
-    const isBoss = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract';
+    const isBoss = e.kind === 'boss' || e.kind === 'archon' || e.kind === 'tesseract' || (e.kind === 'reaper' && !e.isPhantomClone);
     ctx.fillStyle = eliteMeta ? eliteMeta.hex : enemyMarkerColor(e.kind);
     const dotR = (isBoss ? 4.9 : eliteMeta || e.kind === 'goblin' ? 3.7 : 2.8) * Math.min(1.3, uiScale);
     ctx.beginPath();

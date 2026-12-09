@@ -105,15 +105,17 @@ export const KNIFE_SKIN_MAP: Record<KnifeSkinId, KnifeSkinMeta> = {
 /**
  * 枪 → 刀「快拔」时序（纯表现，不改任何战斗数值）。
  * duration：整段拔刀动画秒数；lockSec：刀身到位并「咬合」的时刻（音画同帧强调点）。
- * 快拔全程刀不离手，lockSec 之后只剩阻尼回弹，回到 idle 时 C1 连续。
+ * V13.4 全 6 刀统一低抛 MEC 质心旋转，lockSec 落掌咬合后只剩阻尼回弹，回到 idle 时 C1 连续。
  */
-export const KNIFE_SNAP_DRAW: Record<KnifeSkinId, { readonly duration: number; readonly lockSec: number }> = {
-  butterfly: { duration: 0.42, lockSec: 0.15 },
-  karambit: { duration: 0.4, lockSec: 0.15 },
-  katana: { duration: 0.4, lockSec: 0.15 },
-  phase: { duration: 0.42, lockSec: 0.15 },
-  kunai: { duration: 0.38, lockSec: 0.15 },
-  scythe: { duration: 0.46, lockSec: 0.18 },
+export const KNIFE_SNAP_DRAW: Record<KnifeSkinId, { readonly duration: number; readonly lockSec: number; readonly spins: number }> = {
+  // 全程 4 整圈（必须是整数，p=1 角度等价归零）：0.13s 内旋转切出（~0.42 圈），入画后宽刀面正对镜头利落续转 ~3.55 圈（≥3 圈）再咬合
+  // 宽刀面正对 + 零残影 + 100% 原生清晰度下，300Hz 每圈仍有 90~129 帧（≤4°/帧），爽快不拖沓；仍支持 0ms 随时出刀打断
+  butterfly: { duration: 1.8, lockSec: 1.58, spins: 4 },
+  karambit: { duration: 1.76, lockSec: 1.54, spins: 4 },
+  katana: { duration: 1.88, lockSec: 1.66, spins: 4 },
+  phase: { duration: 1.84, lockSec: 1.62, spins: 4 },
+  kunai: { duration: 1.72, lockSec: 1.5, spins: 4 },
+  scythe: { duration: 1.96, lockSec: 1.72, spins: 4 },
 };
 
 const OBSIDIAN: Vec3 = [0.1, 0.12, 0.17];

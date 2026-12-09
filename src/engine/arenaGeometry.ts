@@ -36,21 +36,24 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
   const isTower = arenaId === 'vertical-tower';
   const isDelve = arenaId === 'extraction-delve';
   const isHorde = arenaId === 'horde-bonk';
+  const isViaduct = arenaId === 'neon-viaduct';
+  const isReactor = arenaId === 'orbital-reactor';
+  const isThrone = arenaId === 'vault-throne';
   const cfg = getArenaConfig(arenaId);
   const arch = new MeshBuilder();
   const props = new MeshBuilder();
 
-  const floorBase: Vec3 = isCitadel
+  const floorBase: Vec3 = isCitadel || isThrone
     ? light
       ? [0.9, 0.85, 0.84]
-      : [0.11, 0.09, 0.13]
+      : [0.10, 0.08, 0.13]
     : light
       ? [0.84, 0.87, 0.92]
       : [0.14, 0.17, 0.24];
-  const laneCol: Vec3 = isCitadel
+  const laneCol: Vec3 = isCitadel || isThrone
     ? light
       ? [0.83, 0.75, 0.75]
-      : [0.18, 0.11, 0.15]
+      : [0.18, 0.10, 0.16]
     : light
       ? [0.78, 0.82, 0.88]
       : [0.18, 0.22, 0.31];
@@ -199,7 +202,13 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
   const envBrass: Vec3 = light ? ENV_BRASS_LIGHT : ENV_BRASS;
   const envMistyCyan: Vec3 = light ? ENV_MISTY_CYAN_LIGHT : ENV_MISTY_CYAN;
   const envCrimson: Vec3 = light ? ENV_CRIMSON_LIGHT : ENV_CRIMSON;
-  const echoGlow: Vec3 = isCitadel
+  const echoGlow: Vec3 = isThrone
+    ? NEON_MAGENTA
+    : isViaduct
+      ? NEON_VIOLET
+      : isReactor
+        ? envMistyCyan
+        : isCitadel
     ? envCrimson
     : isTower
       ? NEON_ORANGE
@@ -224,7 +233,13 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
                         : arenaId === 'speedrun-5'
                           ? envCrimson
                           : envMistyCyan;
-  const trimGold: Vec3 = isCitadel
+  const trimGold: Vec3 = isThrone
+    ? envBrass
+    : isViaduct
+      ? NEON_MAGENTA
+      : isReactor
+        ? envBrass
+        : isCitadel
     ? envBrass
     : isOrbitalTrain
       ? NEON_MAGENTA
@@ -273,10 +288,45 @@ export function buildArenaMeshes(theme: ThemeMode, arenaId: ArenaId = 'plaza'): 
       props.addHoop(5.2, 0.11, 28, 'xz', echoGlow, { pos: [0, 7.6, 0], emissive: 1.0 });
       props.addHoop(3.6, 0.09, 24, 'xz', trimGold, { pos: [0, 9.2, 0], rot: [0.16, 0, -0.14], emissive: 1.0 });
       props.addHoop(2.1, 0.08, 20, 'xz', echoGlow, { pos: [0, 10.6, 0], rot: [-0.14, 0, 0.18], emissive: 1.0 });
+    } else if (isThrone) {
+      // V14 Vault Throne: Imperial Obsidian-Gold Sovereign Dais Rings + Overhead Crown Halo + 4 Pillar Beacons
+      arch.addHoop(6.2, 0.10, 28, 'xz', trimGold, { pos: [0, cfg.daisY + 0.06, 0], emissive: 1.0 });
+      arch.addHoop(3.9, 0.08, 24, 'xz', echoGlow, { pos: [0, cfg.daisY + 0.06, 0], emissive: 1.0 });
+      arch.addHoop(2.0, 0.065, 20, 'xz', trimGold, { pos: [0, cfg.daisY + 0.06, 0], emissive: 1.0 });
+      props.addHoop(7.8, 0.14, 32, 'xz', trimGold, { pos: [0, 11.2, 0], emissive: 1.0 });
+      props.addHoop(5.4, 0.11, 28, 'xz', echoGlow, { pos: [0, 12.6, 0], rot: [0.14, 0, -0.16], emissive: 1.0 });
+      props.addHoop(3.2, 0.09, 22, 'xz', trimGold, { pos: [0, 13.9, 0], rot: [-0.15, 0, 0.15], emissive: 1.0 });
+      for (const sx of [-1, 1] as const) {
+        for (const sz of [-1, 1] as const) {
+          props.addOctahedron(0.75, echoGlow, { pos: [sx * 14.0, 8.65, sz * 14.0], emissive: 1.0 });
+          props.addHoop(1.25, 0.06, 16, 'xz', trimGold, { pos: [sx * 14.0, 8.65, sz * 14.0], emissive: 0.95 });
+        }
+      }
     } else {
       arch.addHoop(3.8, 0.07, 24, 'xz', echoGlow, { pos: [0, cfg.daisY + 0.04, 0], emissive: 1.0 });
       arch.addHoop(2.1, 0.055, 20, 'xz', trimGold, { pos: [0, cfg.daisY + 0.04, 0], emissive: 0.95 });
     }
+  } else if (isViaduct) {
+    // V14 Neon Viaduct: Overhead cyber-bridge light arches + North Apex Portal Halo
+    for (const [az, ay, hw] of [
+      [11.5, 3.0, 12.2],
+      [-17.5, 3.0, 12.2],
+      [-37.0, 6.0, 14.8],
+    ] as const) {
+      props.addBox(0.55, 6.2, 0.55, HAZARD_DARK, { pos: [-hw, ay + 3.1, az] });
+      props.addBox(0.55, 6.2, 0.55, HAZARD_DARK, { pos: [hw, ay + 3.1, az] });
+      props.addBox(hw * 2 + 0.6, 0.45, 0.55, echoGlow, { pos: [0, ay + 6.2, az], emissive: 1.0 });
+      props.addBox(hw * 2 - 1.2, 0.16, 0.72, trimGold, { pos: [0, ay + 5.8, az], emissive: 0.95 });
+    }
+    arch.addHoop(4.2, 0.085, 24, 'xz', echoGlow, { pos: [0, 6.06, -52.0], emissive: 1.0 });
+    arch.addHoop(2.4, 0.065, 20, 'xz', trimGold, { pos: [0, 6.06, -52.0], emissive: 1.0 });
+  } else if (isReactor) {
+    // V14 Orbital Reactor: Central Star-Core Dais Rings + Towering Suspended Gyroscopic Star-Core Rings
+    arch.addHoop(4.8, 0.09, 26, 'xz', echoGlow, { pos: [0, cfg.daisY + 0.06, 0], emissive: 1.0 });
+    arch.addHoop(2.6, 0.07, 20, 'xz', trimGold, { pos: [0, cfg.daisY + 0.06, 0], emissive: 1.0 });
+    props.addHoop(8.4, 0.13, 32, 'xz', echoGlow, { pos: [0, 12.5, 0], rot: [0.22, 0, 0.12], emissive: 1.0 });
+    props.addHoop(6.2, 0.11, 28, 'xz', trimGold, { pos: [0, 14.2, 0], rot: [-0.24, 0, -0.18], emissive: 1.0 });
+    props.addOctahedron(1.45, echoGlow, { pos: [0, 14.0, 0], emissive: 1.0 });
   } else if (isSky) {
     // Sky Archipelago central boss summon summit dais rings at [0, 4.5, 0]
     arch.addHoop(3.85, 0.075, 24, 'xz', echoGlow, { pos: [0, cfg.daisY + 0.05, 0], emissive: 1.0 });

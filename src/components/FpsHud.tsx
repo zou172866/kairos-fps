@@ -33,6 +33,7 @@ interface FpsHudProps {
   onInteractTerminal: () => void;
   onToggleJiahaoAutoDragonStep?: () => void;
   onTriggerJiahaoEmote?: (kind: Exclude<JiahaoEmoteKind, 'none'>) => void;
+  onTriggerJiahaoStrobe?: () => void;
   onRequestLock: () => void;
   onPause: () => void;
 }
@@ -53,6 +54,7 @@ export const FpsHud = memo(function FpsHud({
   onInteractTerminal,
   onToggleJiahaoAutoDragonStep: _onToggleJiahaoAutoDragonStep,
   onTriggerJiahaoEmote,
+  onTriggerJiahaoStrobe,
   onRequestLock,
   onPause,
 }: FpsHudProps) {
@@ -86,6 +88,7 @@ export const FpsHud = memo(function FpsHud({
   const kTac = formatKeyCode(kb.tacticalStance);
   const kLaser = formatKeyCode(kb.toggleLaser);
   const kJiahaoJet = formatKeyCode(hud.controlPrefs.jiahaoJetKey);
+  const kJiahaoStrobe = formatKeyCode(hud.controlPrefs.jiahaoStrobeKey);
   const jiahaoJetUsesInteract = hud.controlPrefs.jiahaoJetKey === kb.interact;
   const slotLabels = [
     formatKeyCode(kb.slot1),
@@ -401,6 +404,44 @@ export const FpsHud = memo(function FpsHud({
 
                   <button
                     type="button"
+                    className={`ability-pill ability-skill-btn jiahao-strobe-btn ${
+                      hud.jiahaoStrobeActive
+                        ? 'is-strobe-active'
+                        : hud.jiahaoStrobeReadyPct >= 100
+                          ? 'is-strobe-ready'
+                          : ''
+                    }`}
+                    style={{ '--skill-color': '#7DF4FF' } as CSSProperties}
+                    onClick={onTriggerJiahaoStrobe}
+                    title={`[${kJiahaoStrobe}] AWM 枪挂战术爆闪（1.2s 频闪致盲 +20% 易伤 · CD 6s · 击杀重置）`}
+                  >
+                    <div className="ability-head">
+                      <span
+                        className={`jiahao-ability-title ${
+                          hud.jiahaoStrobeActive ? 'is-strobe-live' : ''
+                        }`}
+                      >
+                        {hud.jiahaoStrobeActive ? '☀ 频闪!' : `${kJiahaoStrobe} 爆闪`}
+                      </span>
+                    </div>
+                    <div className="bl-track">
+                      <div
+                        className={`bl-fill ${
+                          hud.jiahaoStrobeActive ? 'is-jiahao-strobe-live' : 'is-jiahao-strobe'
+                        }`}
+                        style={{
+                          width: `${
+                            hud.jiahaoStrobeActive
+                              ? Math.max(0, Math.min(100, (hud.jiahaoStrobeDurationLeft / 1.2) * 100))
+                              : hud.jiahaoStrobeReadyPct
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
                     className={`ability-pill ability-skill-btn jiahao-c4-btn ${
                       hasActiveC4 ? 'is-c4-detonate' : c4Ready ? 'is-c4-ready' : ''
                     }`}
@@ -642,17 +683,18 @@ export const FpsHud = memo(function FpsHud({
             <div className="wave-strip bl-tabular">
               {hud.campaignActive && (
                 <span
-                  className="bl-tag is-armor"
+                  className={`bl-tag ${hud.campaignTimerFrozen ? 'is-shield' : 'is-armor'}`}
                   style={{ fontSize: 10.5, padding: '1px 6px' }}
-                  title={`完整战役第 ${hud.campaignStageIndex + 1}/${hud.campaignTotalStages} 关 · ${hud.campaignCurrentStageName}`}
+                  title={`完整战役第 ${hud.campaignStageIndex + 1}/${hud.campaignTotalStages} 关 · ${hud.campaignCurrentStageName}${hud.campaignTimerFrozen ? ' · 清关整备中（计时已冻结）' : ''}`}
                 >
                   🏆 {hud.campaignStageIndex + 1}/{hud.campaignTotalStages} · {formatDurationClock(hud.campaignElapsedSec)}
+                  {hud.campaignTimerFrozen ? ' ⏸' : ''}
                 </span>
               )}
               <span
                 className={`bl-tag ${
-                  hud.gameMode === 'train-heist' || hud.gameMode === 'vertical-tower'
-                    ? hud.trainEscapeActive || hud.gameMode === 'vertical-tower'
+                  hud.gameMode === 'train-heist' || hud.gameMode === 'vertical-tower' || hud.gameMode === 'campaign-finale'
+                    ? hud.trainEscapeActive || hud.gameMode === 'vertical-tower' || hud.arenaId === 'vault-throne'
                       ? 'is-flesh'
                       : 'is-armor'
                     : hud.gameMode === 'extraction-delve'
@@ -681,9 +723,15 @@ export const FpsHud = memo(function FpsHud({
                           ? `🔐 深潜 D${hud.delveDepth}/${hud.delveMaxDepth}`
                           : hud.gameMode === 'horde-bonk'
                             ? `⚔ 割草 Lv.${hud.hordeLevel}`
-                            : isCitadel
-                              ? `第二幕 W${String(hud.wave).padStart(2, '0')}`
-                              : `W${String(hud.wave).padStart(2, '0')}`}
+                            : hud.gameMode === 'campaign-finale'
+                              ? hud.arenaId === 'neon-viaduct'
+                                ? '⚡ 终章 I · 断桥'
+                                : hud.arenaId === 'orbital-reactor'
+                                  ? '☢ 终章 II · 星核'
+                                  : '👑 终章 III · 王座'
+                              : isCitadel
+                                ? `第二幕 W${String(hud.wave).padStart(2, '0')}`
+                                : `W${String(hud.wave).padStart(2, '0')}`}
               </span>
 
               <span className="bl-skew-badge" style={{ padding: '1px 9px', fontSize: 11.5 }}>
@@ -693,21 +741,29 @@ export const FpsHud = memo(function FpsHud({
                       ? `${hud.speedrunRushElapsedSec.toFixed(2)}s`
                       : `${hud.speedrunTimerSec.toFixed(2)}s`
                     : hud.gameMode === 'sky-islands'
-                      ? hud.skyBossSpawned
-                        ? '⚠ 天空巨像'
-                        : `💎 核心 ${hud.skyCoresBroken}/${hud.skyCoresTotal}`
+                      ? hud.vaultPortalActive
+                        ? '🚪 走入大门'
+                        : hud.skyBossSpawned
+                          ? '⚠ 天空巨像'
+                          : `💎 核心 ${hud.skyCoresBroken}/${hud.skyCoresTotal}`
                       : hud.gameMode === 'train-heist'
                         ? hud.trainEscapeActive
-                          ? `🚨 逃生 ${Math.max(0, hud.trainEscapeTimer).toFixed(1)}s`
+                          ? hud.campaignActive
+                            ? `🚪 冲门 ${Math.max(0, hud.trainEscapeTimer).toFixed(1)}s`
+                            : `🚨 逃生 ${Math.max(0, hud.trainEscapeTimer).toFixed(1)}s`
                           : hud.trainEngineDestroyed
-                            ? '🚁 冲向撤离舱'
+                            ? hud.campaignActive
+                              ? '🚪 冲入传送门'
+                              : '🚁 冲向撤离舱'
                             : !hud.trainVaultUnlocked
                               ? `🔐 Car3 金库 ${Math.round(hud.beaconProgress)}%`
                               : hud.trainEnginesTotal > 1
                                 ? `🔥 炉心 ${hud.trainEnginesBroken}/${hud.trainEnginesTotal}`
                                 : '🔥 炸毁车头核'
                         : hud.gameMode === 'vertical-tower'
-                          ? `⬆ ${Math.round(hud.towerPlayerHeightM)}/${Math.round(hud.towerTargetHeightM)}m`
+                          ? hud.vaultPortalActive
+                            ? '🚪 走入大门'
+                            : `⬆ ${Math.round(hud.towerPlayerHeightM)}/${Math.round(hud.towerTargetHeightM)}m`
                           : hud.gameMode === 'extraction-delve'
                             ? hud.delveExtractActive
                               ? `🚁 撤离守点 ${Math.max(0, hud.delveExtractTimer).toFixed(1)}s`
@@ -716,7 +772,23 @@ export const FpsHud = memo(function FpsHud({
                                 : `余 ${hud.enemiesRemaining} 敌`
                             : hud.gameMode === 'horde-bonk'
                               ? `⏱ ${formatDurationClock(Math.max(0, hud.hordeTimeLeft))}`
-                              : `余 ${hud.enemiesRemaining} 敌`}
+                              : hud.gameMode === 'campaign-finale'
+                                ? hud.vaultPortalActive
+                                  ? hud.arenaId === 'vault-throne'
+                                    ? '👑 跨入凯旋金门'
+                                    : '🚪 走入大门'
+                                  : hud.arenaId === 'neon-viaduct'
+                                    ? hud.pylonsAlive > 0
+                                      ? `⚡ 晶塔 ${hud.pylonsTotal - hud.pylonsAlive}/${hud.pylonsTotal} · 余 ${hud.enemiesRemaining} 敌`
+                                      : `余 ${hud.enemiesRemaining} 敌`
+                                    : hud.arenaId === 'orbital-reactor'
+                                      ? hud.skyBossSpawned
+                                        ? '⚠ 星核执政官'
+                                        : `☢ 星核 ${hud.skyCoresBroken}/${hud.skyCoresTotal}`
+                                      : '☠ 零号收割者'
+                                : hud.vaultPortalActive
+                                  ? '🚪 走入大门'
+                                  : `余 ${hud.enemiesRemaining} 敌`}
                 </span>
               </span>
 
@@ -852,7 +924,10 @@ export const FpsHud = memo(function FpsHud({
 
                 {hud.vaultPortalActive && (
                   <div className="portal-alert-pill" role="status">
-                    <span>✦ 秘藏传送门已开启</span>
+                    <span>
+                      ✦ {hud.vaultPortalLabel ?? '秘藏传送门已开启'}
+                      {hud.campaignTimerFrozen ? ' · 计时已冻结' : ''}
+                    </span>
                   </div>
                 )}
 
@@ -900,16 +975,27 @@ export const FpsHud = memo(function FpsHud({
                   <span
                     style={{
                       color:
-                        hud.boss.kind === 'archon'
-                          ? 'var(--bl-flesh)'
-                          : hud.boss.kind === 'tesseract'
-                            ? '#B388FF'
-                            : 'var(--bl-accent)',
+                        hud.boss.kind === 'reaper'
+                          ? '#FF2D6F'
+                          : hud.boss.kind === 'archon'
+                            ? 'var(--bl-flesh)'
+                            : hud.boss.kind === 'tesseract'
+                              ? '#B388FF'
+                              : 'var(--bl-accent)',
                     }}
                   >
                     ☠ {hud.boss.name}
                   </span>
-                  {hud.boss.kind === 'tesseract' ? (
+                  {hud.boss.kind === 'reaper' ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {hud.boss.overdrive && (
+                        <span className="boss-overdrive-badge">☠ 二阶段 · 幻影双分身!</span>
+                      )}
+                      <span className="bl-tabular" style={{ color: 'var(--bl-text-sec)', fontSize: 11 }}>
+                        近战刀弹反月牙波 · 冲刺挣脱黑洞奇点
+                      </span>
+                    </div>
+                  ) : hud.boss.kind === 'tesseract' ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       {hud.boss.overdrive && (
                         <span className="boss-overdrive-badge">💥 裸核暴走 ×2.5!</span>
@@ -1350,11 +1436,24 @@ export const FpsHud = memo(function FpsHud({
                         : `[${kTac}] 战术据枪`}
                   </span>
                   <span
-                    className={`ammo-tac-pill ${hud.laserEnabled || hud.tacticalStanceActive ? 'is-laser-on' : 'is-laser-off'}`}
+                    className={`ammo-tac-pill ${
+                      hud.flashlightEnabled && hud.laserEnabled
+                        ? 'is-laser-on'
+                        : hud.flashlightEnabled
+                          ? 'is-flash-on'
+                          : hud.laserEnabled
+                            ? 'is-laser-on'
+                            : 'is-laser-off'
+                    }`}
+                    title={`短按 [${kLaser}] 总控开关 · 长按 [${kLaser}] 单独开关手电与镭射`}
                   >
-                    {hud.laserEnabled || hud.tacticalStanceActive
-                      ? `⚡ [${kLaser}] 镭射`
-                      : `○ [${kLaser}] 镭射关`}
+                    {hud.flashlightEnabled && hud.laserEnabled
+                      ? `🔦⚡ [${kLaser}] 手电+镭射`
+                      : hud.flashlightEnabled
+                        ? `🔦 [${kLaser}] 手电`
+                        : hud.laserEnabled
+                          ? `⚡ [${kLaser}] 镭射`
+                          : `○ [${kLaser}] 设备关`}
                   </span>
                 </div>
               )}
@@ -1362,6 +1461,59 @@ export const FpsHud = memo(function FpsHud({
           </div>
         </div>
       </div>
+
+      {hud.tacWheelOpen && (
+        <div className="tac-wheel-backdrop" aria-label="战术设备选择轮盘">
+          <div className="tac-wheel-shell bl-tabular">
+            <div className="tac-wheel-hint">
+              划选松开 [{kLaser}] · 或按 <strong>1</strong> / <strong>2</strong> / <strong>3</strong> 单切
+            </div>
+            <div className="tac-wheel-arena">
+              <div
+                className={`tac-wheel-card is-left ${hud.flashlightEnabled ? 'is-on' : 'is-off'} ${
+                  hud.tacWheelHover === 'flashlight' ? 'is-hover' : ''
+                }`}
+              >
+                <span className="tac-wheel-key">1</span>
+                <span className="tac-wheel-title">🔦 战术手电</span>
+                <span className="tac-wheel-state">{hud.flashlightEnabled ? '已开启' : '已关闭'}</span>
+              </div>
+
+              <div className="tac-wheel-hub">
+                <div className="tac-wheel-cross" />
+                <div
+                  className="tac-wheel-dot"
+                  style={{
+                    transform: `translate(${Math.round(hud.tacWheelCursorX * 26)}px, ${Math.round(
+                      hud.tacWheelCursorY * 26
+                    )}px)`,
+                  }}
+                />
+              </div>
+
+              <div
+                className={`tac-wheel-card is-right ${hud.laserEnabled ? 'is-on' : 'is-off'} ${
+                  hud.tacWheelHover === 'laser' ? 'is-hover' : ''
+                }`}
+              >
+                <span className="tac-wheel-key">2</span>
+                <span className="tac-wheel-title">⚡ PEQ 镭射</span>
+                <span className="tac-wheel-state">{hud.laserEnabled ? '已开启' : '已关闭'}</span>
+              </div>
+            </div>
+            <div
+              className={`tac-wheel-bottom ${hud.flashlightEnabled || hud.laserEnabled ? 'is-on' : 'is-off'} ${
+                hud.tacWheelHover === 'all' ? 'is-hover' : ''
+              }`}
+            >
+              <span className="tac-wheel-key">3</span>
+              <span>
+                {hud.flashlightEnabled || hud.laserEnabled ? '◎ 全部关闭战术设备' : '◎ 一键全部开启'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 });

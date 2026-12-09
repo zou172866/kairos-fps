@@ -1,4 +1,5 @@
 import type { MusicTrackId, MusicTrackMeta } from './types';
+import { ALBUM_TRACK_METAS, ALBUM_TRACK_SCORES } from './musicAlbumTracks';
 
 export type KickStyle =
   | 'soft-pulse'
@@ -8,7 +9,10 @@ export type KickStyle =
   | 'dnb-punch'
   | 'acid-techno'
   | 'trance-punch'
-  | 'war-double';
+  | 'war-double'
+  | 'lofi-warm'
+  | 'cinema-taiko'
+  | 'dreamwave-punch';
 
 export type SnareStyle =
   | 'brush-rim'
@@ -18,7 +22,11 @@ export type SnareStyle =
   | 'dnb-snap'
   | 'foundry-anvil'
   | 'hyper-clap'
-  | 'war-snare';
+  | 'war-snare'
+  | 'lofi-rim'
+  | 'cinema-tom'
+  | 'dreamwave-gate'
+  | 'guzheng-rim';
 
 export type HatStyle =
   | 'shaker'
@@ -28,7 +36,10 @@ export type HatStyle =
   | 'rail-clack'
   | 'industrial-hat'
   | 'rapid-trance'
-  | 'cymbal-ride';
+  | 'cymbal-ride'
+  | 'vinyl-brush'
+  | 'silk-shaker'
+  | 'cyber-tick';
 
 export type BassStyle =
   | 'warm-sub'
@@ -38,7 +49,12 @@ export type BassStyle =
   | 'western-twang'
   | 'acid-303'
   | 'trance-offbeat'
-  | 'boss-ostinato';
+  | 'boss-ostinato'
+  | 'jazz-upright'
+  | 'cinema-cello'
+  | 'dreamwave-oct'
+  | 'eastern-sub'
+  | 'orchestral-sub';
 
 export type PadStyle =
   | 'lush-warm'
@@ -48,7 +64,12 @@ export type PadStyle =
   | 'western-tremolo'
   | 'reactor-pad'
   | 'trance-supersaw'
-  | 'boss-brass';
+  | 'boss-brass'
+  | 'rhodes-warm'
+  | 'cinema-strings'
+  | 'dreamwave-juno'
+  | 'ink-pad'
+  | 'epic-orchestra';
 
 export type ArpStyle =
   | 'harp-bell'
@@ -58,7 +79,12 @@ export type ArpStyle =
   | 'western-pluck'
   | 'acid-blip'
   | 'arcade-arp'
-  | 'war-ostinato';
+  | 'war-ostinato'
+  | 'rhodes-keys'
+  | 'felt-piano'
+  | 'dreamwave-arp'
+  | 'guzheng-pluck'
+  | 'staccato-strings';
 
 export type LeadStyle =
   | 'warm-flute'
@@ -68,7 +94,80 @@ export type LeadStyle =
   | 'outlaw-guitar'
   | 'reactor-lead'
   | 'chip-hyper'
-  | 'boss-choir-brass';
+  | 'boss-choir-brass'
+  | 'noir-flute'
+  | 'felt-melody'
+  | 'dreamwave-lead'
+  | 'dizi-flute'
+  | 'epic-horn';
+
+export type CounterStyle =
+  | 'soft-strings'
+  | 'bell-chime'
+  | 'guzheng-harm'
+  | 'cello-counter'
+  | 'synth-counter';
+
+export type DrumVariant = 'off' | 'minimal' | 'half' | 'groove' | 'full' | 'build';
+
+export type AmbienceKind = 'rain-vinyl' | 'starlight-air' | 'bamboo-wind';
+
+export type MelodyNoteTuple = readonly [number, number] | readonly [number, number, number];
+
+export interface TrackSectionDef {
+  readonly id: string;
+  readonly label: string;
+  readonly barRoots: readonly [number, number, number, number, number, number, number, number];
+  readonly barChords: readonly [
+    readonly number[],
+    readonly number[],
+    readonly number[],
+    readonly number[],
+    readonly number[],
+    readonly number[],
+    readonly number[],
+    readonly number[],
+  ];
+  readonly barArps: readonly [
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+  ];
+  readonly leadNotes?: Readonly<Record<number, MelodyNoteTuple>>;
+  readonly counterNotes?: Readonly<Record<number, MelodyNoteTuple>>;
+  readonly arpPattern?: readonly number[];
+  readonly bassSteps?: readonly (BassStep | null)[];
+  readonly drumVariant: DrumVariant;
+  readonly kickScale: number;
+  readonly snareScale: number;
+  readonly hatScale: number;
+  readonly bassScale: number;
+  readonly padScale: number;
+  readonly arpScale: number;
+  readonly leadScale: number;
+  readonly counterScale: number;
+  readonly filterOpen?: number;
+  readonly crashOnStart?: boolean;
+  readonly riserOnEnd?: boolean;
+  readonly taikoAccent?: boolean;
+  readonly delaySend?: number;
+}
+
+export interface TrackArrangement {
+  readonly sections: Readonly<Record<string, TrackSectionDef>>;
+  readonly sequence: readonly string[];
+  readonly counterStyle: CounterStyle;
+  readonly counterBaseGain: number;
+  readonly delaySteps?: number;
+  readonly delayFeedback?: number;
+  readonly ambienceKind?: AmbienceKind;
+  readonly ambienceGain?: number;
+}
 
 export interface BassStep {
   readonly semi: number;
@@ -177,8 +276,8 @@ export interface ArpPreset {
 
 export interface LeadPreset {
   readonly style: LeadStyle;
-  /** 8-bar (128-step) melodic hook: step128 -> [midi, durationSteps] */
-  readonly notes: Readonly<Record<number, readonly [number, number]>>;
+  /** 8-bar (128-step) melodic hook: step128 -> [midi, durationSteps, velocityScale?] */
+  readonly notes: Readonly<Record<number, MelodyNoteTuple>>;
   readonly baseGain: number;
   readonly filterStartHz: number;
   readonly filterEndHz: number;
@@ -216,6 +315,8 @@ export interface MusicTrackScore {
   readonly pad: PadPreset;
   readonly arp: ArpPreset;
   readonly lead: LeadPreset;
+  /** Optional multi-section full-length (56..80 bar) arrangement for V14 album tracks */
+  readonly arrangement?: TrackArrangement;
 }
 
 /** Convert MIDI note number (A4 = 69 -> 440 Hz) to frequency in Hz */
@@ -312,6 +413,7 @@ const BOSS_OVERLORD_META: MusicTrackMeta = {
 };
 
 export const MUSIC_TRACK_LIST: readonly MusicTrackMeta[] = [
+  ...ALBUM_TRACK_METAS,
   LOBBY_HORIZON_META,
   PLAZA_SYNTHWAVE_META,
   CITADEL_INDUSTRIAL_META,
@@ -331,6 +433,11 @@ export const MUSIC_TRACK_MAP: Record<MusicTrackId, MusicTrackMeta> = {
   'foundry-overdrive': FOUNDRY_OVERDRIVE_META,
   'speedrun-hyper': SPEEDRUN_HYPER_META,
   'boss-overlord': BOSS_OVERLORD_META,
+  'delve-noir': ALBUM_TRACK_SCORES['delve-noir'].meta,
+  'tower-ascension': ALBUM_TRACK_SCORES['tower-ascension'].meta,
+  'orbital-drift': ALBUM_TRACK_SCORES['orbital-drift'].meta,
+  'jade-blade': ALBUM_TRACK_SCORES['jade-blade'].meta,
+  'kairos-finale': ALBUM_TRACK_SCORES['kairos-finale'].meta,
 };
 
 export function getMusicTrackMeta(id: MusicTrackId): MusicTrackMeta {
@@ -1550,6 +1657,7 @@ export const MUSIC_TRACK_SCORES: Record<MusicTrackId, MusicTrackScore> = {
       echoMix: 0,
     },
   },
+  ...ALBUM_TRACK_SCORES,
 };
 
 export function getMusicTrackScore(id: MusicTrackId): MusicTrackScore {

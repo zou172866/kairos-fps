@@ -17,6 +17,24 @@ export interface TransformOpts {
   emissive?: number;
 }
 
+export interface LoftedBladeSection {
+  p: Vec3;
+  /** Lateral half-thickness at primary bevel shoulder (±X) */
+  rx: number;
+  /** Distance from spine p toward leading cutting edge (-U) */
+  rzFront: number;
+  /** Distance from spine p toward trailing dorsal spine (+U) */
+  rzBack: number;
+  /** Optional dorsal ridge half-thickness for 6-point hexagonal Shinogi/Bowie cross-section */
+  shoulderRx?: number;
+  /** Color for broad bevel & front edge (interpolated smoothly along loft) */
+  color: Vec3;
+  /** Optional dorsal spine / back bevel color (defaults to color) */
+  backColor?: Vec3;
+  /** Optional leading edge vertex highlight tint (defaults to color) */
+  edgeColor?: Vec3;
+}
+
 function rotatePoint(p: Vec3, rot?: Vec3): Vec3 {
   if (!rot) return p;
   let [x, y, z] = p;
@@ -552,6 +570,215 @@ export class MeshBuilder {
   }
 
   /**
+   * Closed 12-edge chamfered metallic prism oriented along Y (crisp beveled hilts, bolsters & guards).
+   * Strictly right-handed outward winding (computeSignedVolume > 0).
+   */
+  addBeveledBox(
+    sx: number,
+    sy: number,
+    sz: number,
+    bevel: number,
+    color: Vec3,
+    opts?: TransformOpts
+  ): void {
+    const hx = sx * 0.5;
+    const hy = sy * 0.5;
+    const hz = sz * 0.5;
+    const b = Math.min(bevel, hx * 0.42, hy * 0.42, hz * 0.42);
+    if (b <= 1e-5) {
+      this.addBox(sx, sy, sz, color, opts);
+      return;
+    }
+    const em = opts?.emissive ?? 0;
+    const makeRing = (y: number, inset: number): Vec3[] => {
+      const ix = Math.max(1e-4, hx - inset);
+      const iz = Math.max(1e-4, hz - inset);
+      const ib = Math.min(b, ix * 0.48, iz * 0.48);
+      const pts: Array<[number, number]> = [
+        [ix - ib, iz],
+        [ix, iz - ib],
+        [ix, -(iz - ib)],
+        [ix - ib, -iz],
+        [-(ix - ib), -iz],
+        [-ix, -(iz - ib)],
+        [-ix, iz - ib],
+        [-(ix - ib), iz],
+      ];
+      return pts.map(([x, z]) => applyTransform([x, y, z], opts));
+    };
+
+    const r0 = makeRing(-hy, b);
+    const r1 = makeRing(-hy + b, 0);
+    const r2 = makeRing(hy - b, 0);
+    const r3 = makeRing(hy, b);
+    const rings = [r0, r1, r2, r3];
+
+    for (let s = 0; s < 3; s++) {
+      const lo = rings[s];
+      const hi = rings[s + 1];
+      for (let i = 0; i < 8; i++) {
+        const next = (i + 1) % 8;
+        this.addQuad(lo[i], lo[next], hi[next], hi[i], color, em);
+      }
+    }
+
+    const cTop = applyTransform([0, hy, 0], opts);
+    const cBot = applyTransform([0, -hy, 0], opts);
+    for (let i = 0; i < 8; i++) {
+      const next = (i + 1) % 8;
+      this.addTriangle(cTop, r3[i], r3[next], color, em);
+      this.addTriangle(cBot, r0[next], r0[i], color, em);
+    }
+  }
+
+  /**
+   * Continuous watertight multi-station lofted blade along a smooth spine curve.
+   * Uses a continuous right-handed orthonormal frame (R, T, U) with det = +1 so YZ-plane curved blades
+   * (karambit, katana, scythe, butterfly, kunai, phase) sweep seamlessly with zero polygon kinks,
+   * zero cross-blade seam creases, smooth per-vertex metallic gradients, and strictly positive volume.
+   */
+  addLoftedBlade(
+    sections: readonly LoftedBladeSection[],
+    opts?: { hexagonal?: boolean; emissive?: number }
+  ): void {
+    const count = sections.length;
+    if (count < 2) return;
+    const hex = opts?.hexagonal ?? true;
+    const em = opts?.emissive ?? 0;
+
+    const rings: Vec3[][] = [];
+    const ringColors: Vec3[][] = [];
+
+    for (let k = 0; k < count; k++) {
+      const prev = sections[Math.max(0, k - 1)].p;
+      const next = sections[Math.min(count - 1, k + 1)].p;
+      let tx = next[0] - prev[0];
+      let ty = next[1] - prev[1];
+      let tz = next[2] - prev[2];
+      const tLen = Math.hypot(tx, ty, tz);
+      if (tLen < 1e-6) {
+        tx = 0;
+        ty = 1;
+        tz = 0;
+      } else {
+        tx /= tLen;
+        ty /= tLen;
+        tz /= tLen;
+      }
+
+      let refX = 1;
+      let refY = 0;
+      let refZ = 0;
+      if (Math.abs(tx) > 0.92) {
+        refX = 0;
+        refY = 0;
+        refZ = 1;
+      }
+      // U = normalize(ref x T), R = T x U => exact right-handed basis (R x T = U, det = +1)
+      let ux = refY * tz - refZ * ty;
+      let uy = refZ * tx - refX * tz;
+      let uz = refX * ty - refY * tx;
+      const uLen = Math.hypot(ux, uy, uz) || 1;
+      ux /= uLen;
+      uy /= uLen;
+      uz /= uLen;
+
+      const rxAxis = ty * uz - tz * uy;
+      const ryAxis = tz * ux - tx * uz;
+      const rzAxis = tx * uy - ty * ux;
+
+      const sec = sections[k];
+      const c = sec.p;
+      const rx = Math.max(0.0022, sec.rx);
+      const rf = Math.max(0.0028, sec.rzFront);
+      const rb = Math.max(0.0028, sec.rzBack);
+      const mainCol = sec.color;
+      const backCol = sec.backColor ?? mainCol;
+      const edgeCol = sec.edgeColor ?? mainCol;
+
+      const pt = (rOff: number, uOff: number): Vec3 => [
+        c[0] + rxAxis * rOff + ux * uOff,
+        c[1] + ryAxis * rOff + uy * uOff,
+        c[2] + rzAxis * rOff + uz * uOff,
+      ];
+
+      if (hex) {
+        const sRx = Math.max(0.002, sec.shoulderRx ?? rx * 0.86);
+        rings.push([
+          pt(0, -rf),
+          pt(-rx, -rf * 0.24),
+          pt(-sRx, rb * 0.56),
+          pt(0, rb),
+          pt(sRx, rb * 0.56),
+          pt(rx, -rf * 0.24),
+        ]);
+        ringColors.push([edgeCol, mainCol, backCol, backCol, backCol, mainCol]);
+      } else {
+        rings.push([pt(0, -rf), pt(-rx, 0), pt(0, rb), pt(rx, 0)]);
+        ringColors.push([edgeCol, mainCol, backCol, mainCol]);
+      }
+    }
+
+    const n = rings[0].length;
+    for (let k = 0; k < count - 1; k++) {
+      const bot = rings[k];
+      const top = rings[k + 1];
+      const cBot = ringColors[k];
+      const cTop = ringColors[k + 1];
+      for (let i = 0; i < n; i++) {
+        const next = (i + 1) % n;
+        this.addQuadVertexColors(
+          bot[i],
+          bot[next],
+          top[next],
+          top[i],
+          cBot[i],
+          cBot[next],
+          cTop[next],
+          cTop[i],
+          em
+        );
+      }
+    }
+
+    // Watertight end caps (outward normals along -T0 and +Tlast)
+    const first = rings[0];
+    const firstCols = ringColors[0];
+    const startCenter = sections[0].p;
+    const startCol = sections[0].color;
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      this.addTriangleVertexColors(
+        startCenter,
+        first[next],
+        first[i],
+        startCol,
+        firstCols[next],
+        firstCols[i],
+        em
+      );
+    }
+
+    const lastIdx = count - 1;
+    const last = rings[lastIdx];
+    const lastCols = ringColors[lastIdx];
+    const endCenter = sections[lastIdx].p;
+    const endCol = sections[lastIdx].color;
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      this.addTriangleVertexColors(
+        endCenter,
+        last[i],
+        last[next],
+        endCol,
+        lastCols[i],
+        lastCols[next],
+        em
+      );
+    }
+  }
+
+  /**
    * Segmented polygonal torus hoop in YZ or XZ plane.
    */
   addHoop(
@@ -560,10 +787,10 @@ export class MeshBuilder {
     radialSegs: number,
     plane: 'yz' | 'xz',
     color: Vec3,
-    opts?: TransformOpts
+    opts?: TransformOpts & { tubeSegs?: number }
   ): void {
     const em = opts?.emissive ?? 0;
-    const tubeSegs = 6;
+    const tubeSegs = Math.max(4, Math.round(opts?.tubeSegs ?? 6));
     const rings: Vec3[][] = [];
 
     for (let i = 0; i < radialSegs; i++) {

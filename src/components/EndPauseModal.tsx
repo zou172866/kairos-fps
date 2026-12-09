@@ -9,7 +9,9 @@ import {
   STYLE_RANK_META,
 } from '../game/lootGenerator';
 import type {
+  AimPrefs,
   ArenaId,
+  AspectRatioMode,
   CrosshairPrefs,
   FpsLimitOption,
   GraphicsPresetId,
@@ -17,6 +19,7 @@ import type {
   HudSnapshot,
   JiahaoMissPenaltyMode,
   KeyAction,
+  KeybindSlot,
   KnifeSkinId,
   LineworkMode,
   MusicSelectionId,
@@ -26,6 +29,7 @@ import type {
   ThemeMode,
 } from '../game/types';
 import { SettingsTabs } from './SettingsTabs';
+import { SaveSlotsPanel } from './SaveSlotsPanel';
 
 interface EndPauseModalProps {
   hud: HudSnapshot;
@@ -37,6 +41,7 @@ interface EndPauseModalProps {
   onCycleTouchMode: () => void;
   graphicsPreset: GraphicsPresetId;
   resolutionScale: ResolutionScaleOption;
+  aspectRatioMode: AspectRatioMode;
   msaaOn: boolean;
   impactFrameOn: boolean;
   jiahaoVoicesOn: boolean;
@@ -47,6 +52,7 @@ interface EndPauseModalProps {
   showFps: boolean;
   onChangeGraphicsPreset: (preset: GraphicsPresetId) => void;
   onChangeResolutionScale: (scale: ResolutionScaleOption) => void;
+  onChangeAspectRatioMode: (mode: AspectRatioMode) => void;
   onToggleMsaa: () => void;
   onToggleImpactFrame: () => void;
   onToggleJiahaoVoices: () => void;
@@ -62,16 +68,22 @@ interface EndPauseModalProps {
   onToggleRhythmMode: (enabled: boolean) => void;
   onToggleBulletTime: (enabled: boolean) => void;
   onToggleRecoilJump?: (enabled: boolean) => void;
-  onRebindKey: (action: KeyAction, code: string) => void;
-  onRebindJiahaoJetKey: (code: string) => void;
+  onRebindKey: (action: KeyAction, code: string, slot?: KeybindSlot) => void;
+  onRebindJiahaoJetKey: (code: string, slot?: KeybindSlot) => void;
+  onRebindJiahaoStrobeKey: (code: string, slot?: KeybindSlot) => void;
   onToggleMovementMode: (kind: 'sprint' | 'crouch', enabled: boolean) => void;
   onChangeTacticalStanceMode: (mode: TacticalStanceMode) => void;
   onToggleTacticalStanceTrigger: (toggle: boolean) => void;
   onToggleLaserDefault: (enabled: boolean) => void;
+  onToggleFlashlightDefault?: (enabled: boolean) => void;
+  onChangeFlashlightTuning?: (power: number, coneScale: number, range: number) => void;
+  onToggleStrobeEyeCare?: (enabled: boolean) => void;
   onResetKeybinds: () => void;
   onChangeCrosshairPrefs: (prefs: CrosshairPrefs) => void;
   onResetCrosshairPrefs: () => void;
   onChangeSensitivity: (val: number) => void;
+  onChangeAimPrefs: (patch: Partial<AimPrefs>) => void;
+  onResetAimPrefs: () => void;
   onChangeMasterVolume: (val: number) => void;
   onChangeMusicVolume: (val: number) => void;
   onChangeMusicSelection: (sel: MusicSelectionId) => void;
@@ -86,6 +98,8 @@ interface EndPauseModalProps {
   onRetryCampaignStage: () => void;
   onRestartCampaignFromStart: () => void;
   onBackTitle: () => void;
+  onSaveSlot: (slotIndex: number) => boolean;
+  onLoadSlot: (slotIndex: number) => boolean;
   onToggleTheme: () => void;
   onToggleLinework: () => void;
   onToggleScan: () => void;
@@ -135,6 +149,7 @@ export function EndPauseModal({
   onCycleTouchMode,
   graphicsPreset,
   resolutionScale,
+  aspectRatioMode,
   msaaOn,
   impactFrameOn,
   jiahaoVoicesOn,
@@ -145,6 +160,7 @@ export function EndPauseModal({
   showFps,
   onChangeGraphicsPreset,
   onChangeResolutionScale,
+  onChangeAspectRatioMode,
   onToggleMsaa,
   onToggleImpactFrame,
   onToggleJiahaoVoices,
@@ -162,14 +178,20 @@ export function EndPauseModal({
   onToggleRecoilJump,
   onRebindKey,
   onRebindJiahaoJetKey,
+  onRebindJiahaoStrobeKey,
   onToggleMovementMode,
   onChangeTacticalStanceMode,
   onToggleTacticalStanceTrigger,
   onToggleLaserDefault,
+  onToggleFlashlightDefault,
+  onChangeFlashlightTuning,
+  onToggleStrobeEyeCare,
   onResetKeybinds,
   onChangeCrosshairPrefs,
   onResetCrosshairPrefs,
   onChangeSensitivity,
+  onChangeAimPrefs,
+  onResetAimPrefs,
   onChangeMasterVolume,
   onChangeMusicVolume,
   onChangeMusicSelection,
@@ -184,6 +206,8 @@ export function EndPauseModal({
   onRetryCampaignStage,
   onRestartCampaignFromStart,
   onBackTitle,
+  onSaveSlot,
+  onLoadSlot,
   onToggleTheme,
   onToggleLinework,
   onToggleScan,
@@ -482,7 +506,7 @@ export function EndPauseModal({
                       className="bl-btn is-primary"
                       onClick={onRestartCampaignFromStart}
                     >
-                      <span>🏆 再闯一轮 11 关完整战役</span>
+                      <span>🏆 再闯一轮 15 关完整战役</span>
                     </button>
                   ) : isSpeedrunVictory ? (
                     <>
@@ -774,6 +798,8 @@ export function EndPauseModal({
                 controlPrefs={hud.controlPrefs}
                 crosshairPrefs={hud.crosshairPrefs}
                 sensitivity={hud.sensitivity}
+                aimPrefs={hud.aimPrefs}
+                aspectRatioMode={aspectRatioMode}
                 masterVolume={hud.masterVolume}
                 musicVolume={hud.musicVolume}
                 musicSelection={hud.musicSelection}
@@ -801,6 +827,9 @@ export function EndPauseModal({
                 recoilJumpEnabled={hud.recoilJumpEnabled}
                 leaderboard={hud.leaderboard}
                 onChangeSensitivity={onChangeSensitivity}
+                onChangeAimPrefs={onChangeAimPrefs}
+                onResetAimPrefs={onResetAimPrefs}
+                onChangeAspectRatioMode={onChangeAspectRatioMode}
                 onChangeMasterVolume={onChangeMasterVolume}
                 onChangeMusicVolume={onChangeMusicVolume}
                 onChangeMusicSelection={onChangeMusicSelection}
@@ -827,15 +856,20 @@ export function EndPauseModal({
                 onToggleRecoilJump={onToggleRecoilJump}
                 onRebindKey={onRebindKey}
                 onRebindJiahaoJetKey={onRebindJiahaoJetKey}
+                onRebindJiahaoStrobeKey={onRebindJiahaoStrobeKey}
                 onToggleMovementMode={onToggleMovementMode}
                 onChangeTacticalStanceMode={onChangeTacticalStanceMode}
                 onToggleTacticalStanceTrigger={onToggleTacticalStanceTrigger}
                 onToggleLaserDefault={onToggleLaserDefault}
+                onToggleFlashlightDefault={onToggleFlashlightDefault}
+                onChangeFlashlightTuning={onChangeFlashlightTuning}
+                onToggleStrobeEyeCare={onToggleStrobeEyeCare}
                 onResetKeybinds={onResetKeybinds}
                 onChangeCrosshairPrefs={onChangeCrosshairPrefs}
                 onResetCrosshairPrefs={onResetCrosshairPrefs}
                 onWideChange={setSettingsWide}
               />
+              <SaveSlotsPanel mode="pause" onSaveSlot={onSaveSlot} onLoadSlot={onLoadSlot} />
             </div>
 
             <footer className="settings-sticky-footer">

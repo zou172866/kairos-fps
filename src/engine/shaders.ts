@@ -300,6 +300,12 @@ uniform vec2 uHatchOffset;
 uniform vec3 uGradeTint;
 uniform float uImpactFrame;
 uniform float uImpactBlack;
+uniform vec2 uVmSpin;
+// V13.5 Real-time weapon tactical flashlight & strobe dynamic GPU spotlight
+uniform vec3 uSpotOrigin;
+uniform vec3 uSpotDir;
+uniform vec4 uSpotParams;
+uniform vec3 uSpotColor;
 
 out vec4 fragColor;
 
@@ -338,15 +344,22 @@ void main() {
   float fillDot = dot(N, normalize(vec3(-0.65, 0.38, -0.55)));
 
   // 3-band Gearbox cel-shading quantization (+ ViewModel dark-floor separation lift)
+  // ViewModel: same 0.62/0.82/1.08 levels, but band edges soften by the CPU-fed per-frame spin step
+  // (uVmSpin.y) so oblique bevel/guard facets cross thresholds over several frames instead of strobing.
+  float darkB = mix(0.48, 0.62, uLightMode);
   float celBand;
-  if (ndl > 0.44) {
+  if (uViewmodel > 0.5) {
+    float bandK = max(uVmSpin.y, 0.001);
+    float bMid = smoothstep(0.02 - bandK, 0.02 + bandK, ndl);
+    float bHi = smoothstep(0.44 - bandK, 0.44 + bandK, ndl);
+    celBand = mix(mix(max(darkB, 0.62), 0.82, bMid), 1.08, bHi);
+  } else if (ndl > 0.44) {
     celBand = 1.08;
   } else if (ndl > 0.02) {
     celBand = 0.82;
   } else {
-    celBand = mix(0.48, 0.62, uLightMode);
+    celBand = darkB;
   }
-  celBand = max(celBand, uViewmodel * 0.62);
 
   vec3 baseCol = vColor * celBand;
   baseCol += vColor * max(fillDot, 0.0) * 0.11;
@@ -357,9 +370,8 @@ void main() {
   // Stepped metallic bevel specular chip
   vec3 H = normalize(L + V);
   float spec = pow(max(dot(N, H), 0.0), 32.0);
-  if (spec > 0.42) {
-    baseCol += vec3(0.22, 0.24, 0.28);
-  }
+  float specK = max(uVmSpin.y * 0.5 * uViewmodel, 0.001);
+  baseCol += vec3(0.22, 0.24, 0.28) * smoothstep(0.42 - specK, 0.42 + specK, spec);
 
   // Anti-aliased procedural 4m major + near-field 1m minor floor grid (arena architecture only)
   if (uIsFloor > 0.5) {
@@ -377,11 +389,44 @@ void main() {
     baseCol = mix(baseCol, uInkColor, gridMix);
   }
 
-  // Subtle single-direction -45deg Gearbox ink shading in deep shadow crevices (camera-offset stabilized)
+  // V13.5 Dynamic GPU tactical flashlight / strobe spotlight illumination (world geometry only)
+  float spotBeam = 0.0;
+  float spotSpec = 0.0;
+  if (uViewmodel < 0.5 && uSpotParams.x > 0.001) {
+    vec3 toFrag = vWorldPos - uSpotOrigin;
+    float sDist = length(toFrag);
+    if (sDist < uSpotParams.y) {
+      vec3 sDir = toFrag / max(sDist, 0.0001);
+      float cosAng = dot(sDir, normalize(uSpotDir));
+      float outerCone = smoothstep(uSpotParams.z, uSpotParams.w, cosAng);
+      if (outerCone > 0.001) {
+        float hotEdge0 = mix(uSpotParams.z, uSpotParams.w, 0.52);
+        float hotEdge1 = min(0.9994, uSpotParams.w + 0.042);
+        float hotT = clamp((cosAng - hotEdge0) / max(0.0001, hotEdge1 - hotEdge0), 0.0, 1.0);
+        float hotCone = hotT * hotT * (3.0 - 2.0 * hotT);
+        float dNorm = clamp(sDist / max(uSpotParams.y, 1.0), 0.0, 1.0);
+        float att = (1.0 - dNorm) * (1.0 - dNorm) / (1.0 + 0.028 * sDist);
+        float facing = max(dot(N, -sDir), 0.24);
+        spotBeam = (outerCone * 0.6 + hotCone * 0.72) * att * facing * uSpotParams.x;
+        vec3 sH = normalize(-sDir + V);
+        spotSpec = smoothstep(0.32, 0.52, pow(max(dot(N, sH), 0.0), 24.0)) * spotBeam;
+      }
+    }
+  }
+
+  // Subtle single-direction -45deg Gearbox ink shading in deep shadow crevices (lifted inside flashlight cone)
   vec2 sc = gl_FragCoord.xy + uHatchOffset;
   float hatch = step(10.8, mod(sc.x + sc.y, 12.0));
-  float deepShadow = 1.0 - smoothstep(-0.38, -0.10, ndl);
-  baseCol = mix(baseCol, uInkColor, hatch * deepShadow * 0.24 * uLineworkStrength);
+  float deepShadow = (1.0 - smoothstep(-0.38, -0.10, ndl)) * (1.0 - clamp(spotBeam * 1.5, 0.0, 0.92));
+  float hatchGate = 1.0 - uViewmodel * clamp(uVmSpin.x, 0.0, 1.0);
+  baseCol = mix(baseCol, uInkColor, hatch * deepShadow * 0.24 * uLineworkStrength * hatchGate);
+
+  // Apply dynamic flashlight diffuse lift + crisp hotspot specular
+  if (spotBeam > 0.001) {
+    float spotThemeGain = mix(1.08, 0.42, uLightMode);
+    baseCol += (vColor * 0.88 + vec3(0.2)) * uSpotColor * spotBeam * spotThemeGain;
+    baseCol += uSpotColor * spotSpec * mix(0.34, 0.16, uLightMode);
+  }
 
   // Stepped Fresnel rim light (damped on flat floor planes to avoid grazing-angle neon glare)
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
@@ -392,15 +437,16 @@ void main() {
   // Hit flash / muzzle illumination
   baseCol = mix(baseCol, vec3(1.0, 0.96, 0.86), clamp(uFlashAmount, 0.0, 0.85));
 
-  // Atmospheric distance fog
-  baseCol = mix(baseCol, uFogColor, fogF);
+  // Atmospheric distance fog (flashlight cuts cleanly through near dark haze)
+  float effFogF = fogF * (1.0 - clamp(spotBeam * 0.55, 0.0, 0.55));
+  baseCol = mix(baseCol, uFogColor, effFogF);
 
   // Per-mode subtle comic color grading (always 1.0 on ViewModel)
   baseCol *= uGradeTint;
 
   // Light-theme architectural highlight ceiling (prevents bright walls blowing out to chalky lavender)
   if (uLightMode > 0.5 && uViewmodel < 0.5) {
-    baseCol = min(baseCol, vec3(0.86));
+    baseCol = min(baseCol, vec3(0.86 + clamp(spotBeam * 0.14, 0.0, 0.12)));
   }
 
   // Kill Impact Frame (<= 16ms): world flashes paper-white #F2EEE6, victim snaps silhouette-black; ViewModel excluded
@@ -749,6 +795,35 @@ void main() {
 }
 `;
 
+/**
+ * V13.3 P1 resolution decoupling: full-screen triangle (gl_VertexID, zero attributes) that bilinearly upsamples
+ * the low-res world colour texture onto the native-resolution default framebuffer before the ViewModel pass.
+ */
+export const UPSCALE_VERT = `#version 300 es
+precision highp float;
+
+out vec2 vUv;
+
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+
+export const UPSCALE_FRAG = `#version 300 es
+precision mediump float;
+
+in vec2 vUv;
+uniform sampler2D uWorldTex;
+
+out vec4 fragColor;
+
+void main() {
+  fragColor = vec4(texture(uWorldTex, vUv).rgb, 1.0);
+}
+`;
+
 /** Exported shader list for automated static smoothstep(lo < hi) audit */
 export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SKY_VERT', source: SKY_VERT },
@@ -771,4 +846,6 @@ export const ALL_SHADERS: ReadonlyArray<{ name: string; source: string }> = [
   { name: 'SMEAR_FRAG', source: SMEAR_FRAG },
   { name: 'LAVA_VERT', source: LAVA_VERT },
   { name: 'LAVA_FRAG', source: LAVA_FRAG },
+  { name: 'UPSCALE_VERT', source: UPSCALE_VERT },
+  { name: 'UPSCALE_FRAG', source: UPSCALE_FRAG },
 ];

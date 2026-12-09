@@ -9,6 +9,7 @@ set "SCRIPT_DIR=%~dp0"
 set "PROFILE_DIR=%LOCALAPPDATA%\KairosFPS-300Hz-Profile"
 set "DRY_RUN=0"
 set "UNCAPPED=0"
+set "USE_APP_WINDOW=0"
 set "RAW_ARG=%~1"
 if /i "%~1"=="--dry-run" (
   set "DRY_RUN=1"
@@ -16,6 +17,10 @@ if /i "%~1"=="--dry-run" (
 )
 if /i "%~1"=="--uncapped" (
   set "UNCAPPED=1"
+  set "RAW_ARG=%~2"
+)
+if /i "%~1"=="--app" (
+  set "USE_APP_WINDOW=1"
   set "RAW_ARG=%~2"
 )
 
@@ -55,14 +60,29 @@ if not defined BROWSER if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\
 if not defined BROWSER if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" set "BROWSER=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if not defined BROWSER if exist "%LocalAppData%\Microsoft\Edge\Application\msedge.exe" set "BROWSER=%LocalAppData%\Microsoft\Edge\Application\msedge.exe"
 
+if "%USE_APP_WINDOW%"=="0" if "%UNCAPPED%"=="0" (
+  start "" "%TARGET_URL%"
+  exit /b 0
+)
+
 if not defined BROWSER (
   for /f "delims=" %%W in ('where chrome.exe 2^>nul') do if not defined BROWSER set "BROWSER=%%W"
 )
+if "%USE_APP_WINDOW%"=="0" if "%UNCAPPED%"=="0" (
+  start "" "%TARGET_URL%"
+  exit /b 0
+)
+
 if not defined BROWSER (
   for /f "delims=" %%W in ('where msedge.exe 2^>nul') do if not defined BROWSER set "BROWSER=%%W"
 )
 
 if "%DRY_RUN%"=="1" goto :dry_run_out
+
+if "%USE_APP_WINDOW%"=="0" if "%UNCAPPED%"=="0" (
+  start "" "%TARGET_URL%"
+  exit /b 0
+)
 
 if not defined BROWSER (
   echo [KAIROS FPS] No Chrome or Microsoft Edge found. Opening default browser...

@@ -21,6 +21,10 @@ export interface WeaponMeshBundle {
   laserEmitterLocalPos: Vec3;
   /** Local-space tip of the short gun-attached laser stub (parallel to +X barrel) */
   laserEndLocalPos: Vec3;
+  /** V13.5 Local-space emitter aperture for the rail/under-barrel tactical weapon flashlight (all weapons) */
+  flashlightEmitterLocalPos: Vec3;
+  /** Optional local-space emitter aperture for Jiahao's tactical strobe flashlight */
+  strobeEmitterLocalPos?: Vec3;
   /** Exact local-space Y centerline of the weapon's optic/iron sight picture */
   opticSightY: number;
   /** ADS viewmodel translation [tx, ty, tz] aligning opticSightY directly to screen center (0, 0) */
@@ -42,6 +46,8 @@ const AWM_BOLT_STEEL: Vec3 = [0.64, 0.69, 0.75];
 const AWM_BRASS: Vec3 = [0.78, 0.62, 0.26];
 const AWM_LENS_EMERALD: Vec3 = [0.15, 0.9, 0.65];
 const TACTICAL_LASER_GREEN: Vec3 = [0.13, 1.0, 0.54];
+const STROBE_LENS_ICE: Vec3 = [0.84, 0.96, 1.0];
+const STROBE_LED_CYAN: Vec3 = [0.22, 0.92, 1.0];
 
 /**
  * Modular PEQ-15 / DBAL rail-mounted tactical laser module (closed positive-volume primitives).
@@ -73,6 +79,66 @@ function addPeqLaserModule(
     emissive: 1.0,
   });
   return [x + 0.21, y, z];
+}
+
+/**
+ * V13.4 Jiahao-exclusive rail-mounted tactical strobe weapon light on the AWM +Z (right) forend rail,
+ * symmetric with the -Z PEQ-15 laser module. All primitives are closed positive-volume meshes.
+ * Returns the exact local-space reflector aperture along +X for the 3D strobe beam & glare flare.
+ */
+function addTacticalStrobeModule(
+  mb: MeshBuilder,
+  x: number,
+  y: number,
+  z: number,
+  housingCol: Vec3 = DARK_STEEL
+): Vec3 {
+  // Low-profile offset Picatinny clamp attaching cleanly to the +Z right forend rail
+  mb.addBox(0.22, 0.062, 0.052, GUNMETAL, { pos: [x - 0.02, y - 0.01, z - 0.038] });
+  // Main anodized cylindrical flashlight battery tube
+  mb.addCylinder(0.042, 0.042, 0.34, 10, 'x', housingCol, { pos: [x - 0.01, y, z] });
+  // Three machined heat-sink cooling collar fins near the lamp head
+  for (let i = 0; i < 3; i++) {
+    mb.addCylinder(0.052, 0.052, 0.024, 10, 'x', GUNMETAL, { pos: [x + 0.07 + i * 0.038, y, z] });
+  }
+  // Rear knurled tail-cap + shooter-facing cool-cyan ready LED (-X face)
+  mb.addCylinder(0.044, 0.038, 0.052, 10, 'x', GUNMETAL, { pos: [x - 0.195, y, z] });
+  mb.addBox(0.018, 0.022, 0.022, STROBE_LED_CYAN, { pos: [x - 0.222, y + 0.012, z], emissive: 0.96 });
+  // Flared tactical strike-bezel reflector cup + crenellated metallic crown (+X face)
+  mb.addCylinder(0.058, 0.046, 0.088, 12, 'x', housingCol, { pos: [x + 0.178, y, z] });
+  mb.addCylinder(0.062, 0.06, 0.024, 12, 'x', AWM_BOLT_STEEL, { pos: [x + 0.222, y, z] });
+  // High-intensity cool-white strobe emitter lens recessed at lamp aperture
+  mb.addCylinder(0.046, 0.046, 0.016, 10, 'x', STROBE_LENS_ICE, {
+    pos: [x + 0.232, y, z],
+    emissive: 1.0,
+  });
+  return [x + 0.242, y, z];
+}
+
+/**
+ * V13.5 Compact SureFire-style under-barrel pistol tactical weapon light (closed positive-volume primitives).
+ * Mounts cleanly beneath the sidearm dust-cover rail along +X without occluding the laser emitter.
+ */
+function addPistolWeaponLightModule(
+  mb: MeshBuilder,
+  x: number,
+  y: number,
+  z: number,
+  housingCol: Vec3 = DARK_STEEL
+): Vec3 {
+  // Rail clamp saddle + twin rear rocker switches
+  mb.addBox(0.24, 0.042, 0.095, GUNMETAL, { pos: [x - 0.02, y + 0.032, z] });
+  mb.addBox(0.036, 0.032, 0.128, RUBBER_GRIP, { pos: [x - 0.145, y + 0.008, z] });
+  // Compact anodized battery housing + twin side ribs
+  mb.addChamferBeamX(0.26, 0.072, 0.086, 0.014, housingCol, { pos: [x, y, z] });
+  mb.addBox(0.018, 0.018, 0.02, STROBE_LED_CYAN, { pos: [x - 0.132, y + 0.008, z - 0.026], emissive: 0.92 });
+  // Circular flared reflector bezel + glowing cool-white LED lens (+X face)
+  mb.addCylinder(0.044, 0.038, 0.078, 10, 'x', GUNMETAL, { pos: [x + 0.155, y, z] });
+  mb.addCylinder(0.034, 0.034, 0.014, 10, 'x', STROBE_LENS_ICE, {
+    pos: [x + 0.194, y, z],
+    emissive: 1.0,
+  });
+  return [x + 0.205, y, z];
 }
 
 // V12.2 Tactical C4 charge palette
@@ -255,12 +321,15 @@ function buildSidearmMesh(
   mb.addBox(isMaliwan ? 0.15 : 0.24, 0.038, 0.042, sideCrestCol, { pos: [-0.14, 0.02, 0.125], emissive: 0.9 });
 
   const laserEmitterLocalPos: Vec3 = [1.195, -0.045, 0];
+  const flashlightEmitterLocalPos = addPistolWeaponLightModule(mb, 0.92, -0.115, 0, DARK_STEEL);
   return {
     mesh: mb.build(),
     muzzleLocalPos: [1.46, 0.115, 0],
     ejectLocalPos: [0.18, 0.145, 0.15],
     laserEmitterLocalPos,
     laserEndLocalPos: [1.56, -0.045, 0],
+    flashlightEmitterLocalPos,
+    strobeEmitterLocalPos: flashlightEmitterLocalPos,
     opticSightY,
     adsOffset: [0.0, -opticSightY * WEAPON_VM_SCALE_SIDEARM, adsTargetZ],
   };
@@ -421,8 +490,9 @@ function buildAwmMesh(_weapon: WeaponItem): WeaponMeshBundle {
   mb.addCylinder(0.042, 0.038, 0.076, 10, 'z', GUNMETAL, { pos: [0.1, 0.415, -0.096] });
   mb.addBox(0.022, 0.022, 0.014, AWM_LENS_EMERALD, { pos: [0.1, 0.415, -0.138], emissive: 0.9 });
 
-  // 6. V12.3 DELTA-FORCE STYLE LEFT-RAIL PEQ-15 TACTICAL LASER MODULE (clear of left-hand grip!)
+  // 6. V12.3 DELTA-FORCE STYLE LEFT-RAIL PEQ-15 TACTICAL LASER MODULE + V13.4 RIGHT-RAIL STROBE FLASHLIGHT
   const laserEmitterLocalPos = addPeqLaserModule(mb, 1.24, 0.035, -0.152, AWM_CHEEK_PAD);
+  const strobeEmitterLocalPos = addTacticalStrobeModule(mb, 1.22, 0.028, 0.152, AWM_CHEEK_PAD);
   const opticSightY = 0.415;
 
   return {
@@ -431,6 +501,8 @@ function buildAwmMesh(_weapon: WeaponItem): WeaponMeshBundle {
     ejectLocalPos: [0.2, 0.135, 0.16],
     laserEmitterLocalPos,
     laserEndLocalPos: [2.62, laserEmitterLocalPos[1], laserEmitterLocalPos[2]],
+    flashlightEmitterLocalPos: strobeEmitterLocalPos,
+    strobeEmitterLocalPos,
     opticSightY,
     adsOffset: [0.0, -opticSightY * WEAPON_VM_SCALE_RIFLE, -0.24],
   };
@@ -737,6 +809,8 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     weapon.barrel === 'scatter' ? -0.195 : weapon.barrel === 'twin' ? -0.188 : weapon.barrel === 'seeker' ? -0.182 : -0.172;
   const laserEmitterLocalPos = addPeqLaserModule(mb, peqX, peqY, peqZ, DARK_STEEL);
   const laserEndX = Math.min(muzzleX + 0.05, laserEmitterLocalPos[0] + 0.92);
+  // V13.5 Symmetric right-rail (+Z) tactical weapon flashlight mounted across all primary archetypes
+  const flashlightEmitterLocalPos = addTacticalStrobeModule(mb, peqX - 0.02, peqY - 0.015, -peqZ, DARK_STEEL);
 
   return {
     mesh: mb.build(),
@@ -744,6 +818,8 @@ export function buildWeaponMesh(weapon: WeaponItem): WeaponMeshBundle {
     ejectLocalPos: [0.28, 0.14, 0.18],
     laserEmitterLocalPos,
     laserEndLocalPos: [laserEndX, laserEmitterLocalPos[1], laserEmitterLocalPos[2]],
+    flashlightEmitterLocalPos,
+    strobeEmitterLocalPos: flashlightEmitterLocalPos,
     opticSightY,
     adsOffset: [0.0, -opticSightY * WEAPON_VM_SCALE_RIFLE, adsTargetZ],
   };

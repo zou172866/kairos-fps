@@ -1022,3 +1022,200 @@ export function buildJiahaoGuideLeftHandMesh(): BuiltMesh {
 
   return mb.build({ creaseMinDot: 0.56 });
 }
+
+/**
+ * V13.5 Hunter Jiahao Left-Hand Tactical C4 Sidearm Toss Hand Mesh
+ * in viewmodel-aligned local space (+X right, +Y up, -Z forward).
+ * Slightly cupped palm faces up-right (+Y/+X) to cradle the sticky C4 charge during the 85ms wind-up
+ * and flick cleanly across into an athletic open-palm sidearm release follow-through.
+ * Extended sleeve reaches far down-left-back so it never clips or floats on 21:9 ultrawide.
+ */
+export function buildJiahaoC4ThrowLeftHandMesh(): BuiltMesh {
+  const mb = new MeshBuilder();
+
+  // 1. Extended left tactical forearm & sleeve exiting cleanly out bottom-left (+Z / -X / -Y)
+  mb.addTaperedLimb([-0.055, -0.055, 0.17], [-0.26, -0.24, 0.56], 0.074, 0.064, 0.094, 0.084, CUFF_SLATE, {
+    upHint: [0, 1, 0],
+    cap0: 0.02,
+    cap1: 0.02,
+  });
+  mb.addTaperedLimb([-0.245, -0.225, 0.53], [-0.96, -0.88, 1.64], 0.092, 0.084, 0.144, 0.132, SLEEVE_DARK, {
+    upHint: [0, 1, 0],
+    cap0: 0.02,
+    cap1: 0.03,
+  });
+  // Sculpted leather wrist strap + beveled outer guard + cyber-cyan hairline seam
+  mb.addTaperedLimb([-0.048, -0.048, 0.145], [-0.115, -0.105, 0.255], 0.082, 0.072, 0.086, 0.076, LEATHER_DARK, {
+    upHint: [0, 1, 0],
+    cap0: 0.012,
+    cap1: 0.012,
+  });
+  mb.addTaperedLimb([-0.12, -0.045, 0.22], [-0.185, -0.095, 0.41], 0.026, 0.036, 0.032, 0.044, CUFF_SLATE, {
+    upHint: [0, 1, 0],
+    cap0: 0.012,
+    cap1: 0.014,
+  });
+  mb.addTaperedLimb([-0.138, -0.032, 0.215], [-0.155, -0.048, 0.295], 0.01, 0.011, 0.01, 0.011, KNUCKLE_LED, {
+    upHint: [0, 1, 0],
+    emissive: 0.95,
+  });
+
+  // 2. Cupped left palm (warm dorsal leather underneath/left, dark grip pad facing up-right toward C4)
+  mb.addTaperedLimb([-0.042, -0.045, 0.135], [0.018, -0.022, -0.095], 0.088, 0.046, 0.112, 0.042, LEATHER_WARM, {
+    upHint: [0, 1, 0],
+    cap0: 0.022,
+    cap1: 0.02,
+  });
+  mb.addTaperedLimb([-0.026, -0.024, 0.108], [0.022, -0.002, -0.078], 0.076, 0.026, 0.098, 0.024, LEATHER_DARK, {
+    upHint: [0, 1, 0],
+    cap0: 0.016,
+    cap1: 0.016,
+  });
+  // Suede dorsal knuckle bar across outer-bottom edge
+  mb.addTaperedLimb([-0.082, -0.044, -0.088], [0.088, -0.028, -0.098], 0.022, 0.02, 0.021, 0.019, LEATHER_SUEDE, {
+    upHint: [0, 1, 0],
+    cap0: 0.012,
+    cap1: 0.012,
+  });
+
+  // 3. Four slightly cupped splayed fingers reaching forward (-Z) and curling slightly up (+Y) to support/flick C4
+  const tossSpecs = [
+    { x0: 0.074, dx: 0.036, yLift: 0.034, len: 0.98, r: 0.024 }, // Index (rightmost/inner)
+    { x0: 0.024, dx: 0.012, yLift: 0.042, len: 1.06, r: 0.025 }, // Middle
+    { x0: -0.028, dx: -0.012, yLift: 0.038, len: 0.96, r: 0.023 }, // Ring
+    { x0: -0.076, dx: -0.034, yLift: 0.028, len: 0.8, r: 0.02 }, // Pinky (outer)
+  ];
+  for (const f of tossSpecs) {
+    addFingerChain(
+      mb,
+      [
+        [f.x0, -0.024, -0.086],
+        [f.x0 + f.dx * 0.45, -0.018 + f.yLift * 0.45, -0.086 - 0.095 * f.len],
+        [f.x0 + f.dx * 0.85, -0.002 + f.yLift * 0.95, -0.086 - 0.172 * f.len],
+        [f.x0 + f.dx * 1.15, 0.026 + f.yLift * 1.35, -0.086 - 0.228 * f.len],
+      ],
+      [f.r, f.r * 0.9, f.r * 0.8, f.r * 0.64],
+      [0, 1, 0]
+    );
+  }
+
+  // 4. Anatomical inner-right left thumb (+X/+Y) curving gently forward to clamp top-edge of C4 brick
+  mb.addTaperedLimb([0.048, -0.02, 0.068], [0.118, 0.028, -0.008], 0.046, 0.038, 0.038, 0.032, LEATHER_WARM, {
+    upHint: [0, 1, 0],
+    cap0: 0.018,
+    cap1: 0.016,
+  });
+  addThumbChain(
+    mb,
+    [
+      [0.118, 0.028, -0.008],
+      [0.146, 0.062, -0.088],
+      [0.132, 0.078, -0.156],
+    ],
+    [0.034, 0.028, 0.022],
+    [0, 1, 0]
+  );
+
+  return mb.build({ creaseMinDot: 0.55 });
+}
+
+/**
+ * V13.5 Hunter Jiahao Left-Hand Mini M57 Tactical Remote Detonator (Clacker) Mesh
+ * in viewmodel-aligned local space (+X right, +Y up, -Z forward).
+ * Left gloved hand grips a compact olive/gunmetal clacker body with short RF antenna,
+ * glowing red/amber armed LED, and thumb positioned squarely over the top firing plunger.
+ */
+export function buildJiahaoC4DetonatorLeftHandMesh(): BuiltMesh {
+  const mb = new MeshBuilder();
+  const DET_OLIVE: Vec3 = [0.22, 0.27, 0.2];
+  const DET_METAL: Vec3 = [0.17, 0.2, 0.25];
+  const DET_GUNMETAL: Vec3 = [0.28, 0.32, 0.38];
+  const DET_LED_RED: Vec3 = [1.0, 0.2, 0.14];
+  const DET_LED_AMBER: Vec3 = [1.0, 0.56, 0.12];
+
+  // 1. Left tactical forearm extending down-left-back cleanly off-screen
+  mb.addTaperedLimb([-0.055, -0.095, 0.14], [-0.28, -0.34, 0.54], 0.074, 0.066, 0.095, 0.085, CUFF_SLATE, {
+    upHint: [0, 1, 0],
+    cap0: 0.02,
+    cap1: 0.02,
+  });
+  mb.addTaperedLimb([-0.265, -0.32, 0.51], [-0.98, -1.04, 1.58], 0.092, 0.084, 0.142, 0.13, SLEEVE_DARK, {
+    upHint: [0, 1, 0],
+    cap0: 0.02,
+    cap1: 0.03,
+  });
+  mb.addTaperedLimb([-0.048, -0.088, 0.12], [-0.12, -0.155, 0.235], 0.082, 0.072, 0.086, 0.076, LEATHER_DARK, {
+    upHint: [0, 1, 0],
+    cap0: 0.012,
+    cap1: 0.012,
+  });
+  mb.addTaperedLimb([-0.132, -0.095, 0.21], [-0.152, -0.115, 0.29], 0.01, 0.011, 0.01, 0.011, KNUCKLE_LED, {
+    upHint: [0, 1, 0],
+    emissive: 0.95,
+  });
+
+  // 2. Compact M57-style tactical remote detonator housing gripped squarely in palm
+  mb.addChamferBeamX(0.115, 0.24, 0.15, 0.018, DET_OLIVE, { pos: [0.025, 0.02, -0.045] });
+  // Dark armored guard shroud & top firing switch collar
+  mb.addBox(0.124, 0.072, 0.162, DET_METAL, { pos: [0.025, 0.115, -0.045] });
+  mb.addBox(0.126, 0.032, 0.158, DET_GUNMETAL, { pos: [0.025, -0.092, -0.045] });
+  // Raised crimson/gunmetal top firing plunger cap (pressed by thumb)
+  mb.addCylinder(0.032, 0.036, 0.048, 10, 'y', DET_LED_RED, { pos: [0.025, 0.168, -0.022], emissive: 0.45 });
+  // Short stubby RF detonator whip antenna on forward-left top corner
+  mb.addCylinder(0.012, 0.015, 0.04, 8, 'y', DET_GUNMETAL, { pos: [-0.012, 0.168, -0.092] });
+  mb.addCylinder(0.007, 0.01, 0.145, 8, 'y', DET_METAL, { pos: [-0.012, 0.248, -0.092] });
+  // Shooter-facing (+Z) glowing armed status LED bar & amber signal pip
+  mb.addBox(0.062, 0.018, 0.014, DET_LED_RED, { pos: [0.025, 0.112, 0.034], emissive: 1.0 });
+  mb.addBox(0.022, 0.014, 0.014, DET_LED_AMBER, { pos: [0.058, 0.082, 0.034], emissive: 0.96 });
+
+  // 3. Left palm & wrapped fingers gripping the clacker firmly from -X/front
+  mb.addTaperedLimb([-0.048, -0.075, 0.11], [-0.045, 0.045, -0.055], 0.05, 0.076, 0.046, 0.094, LEATHER_WARM, {
+    upHint: [1, 0, 0],
+    cap0: 0.022,
+    cap1: 0.022,
+  });
+  mb.addTaperedLimb([-0.068, 0.05, -0.105], [-0.068, -0.068, -0.095], 0.022, 0.02, 0.02, 0.018, LEATHER_SUEDE, {
+    upHint: [1, 0, 0],
+    cap0: 0.012,
+    cap1: 0.012,
+  });
+
+  const gripSpecs = [
+    { y: 0.068, r: 0.025 }, // Index
+    { y: 0.018, r: 0.026 }, // Middle
+    { y: -0.032, r: 0.024 }, // Ring
+    { y: -0.078, r: 0.021 }, // Pinky
+  ];
+  for (const f of gripSpecs) {
+    addFingerChain(
+      mb,
+      [
+        [-0.042, f.y, -0.095],
+        [-0.022, f.y, -0.145],
+        [0.052, f.y - 0.004, -0.142],
+        [0.092, f.y - 0.008, -0.072],
+      ],
+      [f.r, f.r * 0.92, f.r * 0.82, f.r * 0.66],
+      [0, 1, 0]
+    );
+  }
+
+  // 4. Sculpted left thumb arched cleanly over the top firing plunger (+Y/+Z)
+  mb.addTaperedLimb([-0.022, 0.02, 0.055], [0.028, 0.118, 0.065], 0.046, 0.038, 0.038, 0.032, LEATHER_WARM, {
+    upHint: [1, 0, 0],
+    cap0: 0.018,
+    cap1: 0.016,
+  });
+  addThumbChain(
+    mb,
+    [
+      [0.028, 0.118, 0.065],
+      [0.034, 0.192, 0.028],
+      [0.026, 0.194, -0.028],
+    ],
+    [0.035, 0.029, 0.023],
+    [1, 0, 0]
+  );
+
+  return mb.build({ creaseMinDot: 0.55 });
+}

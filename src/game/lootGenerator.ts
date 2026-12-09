@@ -276,13 +276,49 @@ export const CAMPAIGN_STAGES: readonly CampaignStageDef[] = [
     accentHex: '#FF3B5C',
     worldTier: 1,
   },
+  {
+    index: 12,
+    arenaId: 'vertical-tower',
+    mode: 'vertical-tower',
+    name: '逃生塔 · 深渊熔炉竖井',
+    shortName: '垂直逃生塔',
+    accentHex: '#FF6A2A',
+    worldTier: 3,
+  },
+  {
+    index: 13,
+    arenaId: 'neon-viaduct',
+    mode: 'campaign-finale',
+    name: '终章 I · 霓虹断桥·裂隙突围',
+    shortName: '霓虹断桥',
+    accentHex: '#D875FF',
+    worldTier: 4,
+  },
+  {
+    index: 14,
+    arenaId: 'orbital-reactor',
+    mode: 'campaign-finale',
+    name: '终章 II · 轨道星核·反应堆强攻',
+    shortName: '轨道星核',
+    accentHex: '#00E5FF',
+    worldTier: 4,
+  },
+  {
+    index: 15,
+    arenaId: 'vault-throne',
+    mode: 'campaign-finale',
+    name: '终章 III · 秘藏终极王座',
+    shortName: '终极王座',
+    accentHex: '#FF2D6F',
+    worldTier: 5,
+  },
 ];
 
 export const CAMPAIGN_PAR = {
-  devSec: 540.0,
-  aceSec: 720.0,
-  sSec: 960.0,
-  aSec: 1260.0,
+  devSec: 780.0,
+  aceSec: 1020.0,
+  sSec: 1320.0,
+  aSec: 1680.0,
 } as const;
 
 export function computeCampaignMedal(totalTimeSec: number): SpeedrunMedal {
@@ -418,6 +454,15 @@ export const GAME_MODE_META: Record<GameModeId, GameModeMeta> = {
     desc: '经典第一幕广场 + 第二幕轨道裂隙堡垒纯歼灭刷宝、山神/鲜血祭坛、抛币瞬填与红字收藏。',
     accentHex: '#B66CFF',
     defaultArena: 'plaza',
+  },
+  'campaign-finale': {
+    id: 'campaign-finale',
+    name: '👑 终章秘藏远征',
+    enName: 'VAULT FINALE',
+    badge: 'V14 · 3大原创终章+零号收割者',
+    desc: '霓虹断桥裂隙突围 → 轨道星核低重破核 → 秘藏终极王座决战全新原创 Boss 裂隙死神·零号收割者！',
+    accentHex: '#FF2D6F',
+    defaultArena: 'neon-viaduct',
   },
 };
 
@@ -604,6 +649,11 @@ const VALID_MUSIC_SELECTIONS: ReadonlySet<string> = new Set<MusicSelectionId>([
   'foundry-overdrive',
   'speedrun-hyper',
   'boss-overlord',
+  'delve-noir',
+  'tower-ascension',
+  'orbital-drift',
+  'jade-blade',
+  'kairos-finale',
 ]);
 
 export function loadMusicVolumePref(): number {
@@ -2227,6 +2277,7 @@ const ARCHETYPE_META: Record<
     reload: number;
     spread: number;
     adsSpreadMult: number;
+    tacSpreadMult: number;
     adsFovDeg: number;
     recoil: number;
     pierce: number;
@@ -2240,8 +2291,9 @@ const ARCHETYPE_META: Record<
     fireRate: 7.8,
     magSize: 28,
     reload: 1.35,
-    spread: 0.028,
-    adsSpreadMult: 0.22,
+    spread: 0.055,
+    adsSpreadMult: 0.112,
+    tacSpreadMult: 0.112,
     adsFovDeg: 50,
     recoil: 0.75,
     pierce: 0,
@@ -2254,8 +2306,9 @@ const ARCHETYPE_META: Record<
     fireRate: 9.2,
     magSize: 36,
     reload: 1.55,
-    spread: 0.052,
-    adsSpreadMult: 0.34,
+    spread: 0.072,
+    adsSpreadMult: 0.246,
+    tacSpreadMult: 0.246,
     adsFovDeg: 52,
     recoil: 0.95,
     pierce: 0,
@@ -2268,8 +2321,9 @@ const ARCHETYPE_META: Record<
     fireRate: 2.9,
     magSize: 10,
     reload: 1.5,
-    spread: 0.014,
-    adsSpreadMult: 0.08,
+    spread: 0.058,
+    adsSpreadMult: 0.019,
+    tacSpreadMult: 0.053,
     adsFovDeg: 36,
     recoil: 1.25,
     pierce: 3,
@@ -2282,8 +2336,9 @@ const ARCHETYPE_META: Record<
     fireRate: 2.35,
     magSize: 8,
     reload: 1.65,
-    spread: 0.115,
-    adsSpreadMult: 0.56,
+    spread: 0.13,
+    adsSpreadMult: 0.495,
+    tacSpreadMult: 0.495,
     adsFovDeg: 56,
     recoil: 1.55,
     pierce: 0,
@@ -2296,8 +2351,9 @@ const ARCHETYPE_META: Record<
     fireRate: 6.4,
     magSize: 22,
     reload: 1.4,
-    spread: 0.032,
-    adsSpreadMult: 0.24,
+    spread: 0.06,
+    adsSpreadMult: 0.128,
+    tacSpreadMult: 0.128,
     adsFovDeg: 48,
     recoil: 0.85,
     pierce: 0,
@@ -2310,14 +2366,47 @@ const ARCHETYPE_META: Record<
     fireRate: 4.2,
     magSize: 12,
     reload: 1.05,
-    spread: 0.008,
-    adsSpreadMult: 0.16,
+    spread: 0.034,
+    adsSpreadMult: 0.038,
+    tacSpreadMult: 0.052,
     adsFovDeg: 54,
     recoil: 0.72,
     pierce: 0,
     chain: 0,
   },
 };
+
+const AWM_SPREAD_RAD = 0.06;
+const AWM_ADS_SPREAD_MULT = 0.0;
+const AWM_TAC_SPREAD_MULT = 0.0015;
+
+export function getWeaponTacSpreadMult(weapon: WeaponItem): number {
+  if (typeof weapon.tacSpreadMult === 'number' && Number.isFinite(weapon.tacSpreadMult)) {
+    return weapon.tacSpreadMult;
+  }
+  if (weapon.isAwm) return AWM_TAC_SPREAD_MULT;
+  return ARCHETYPE_META[weapon.archetype]?.tacSpreadMult ?? Math.max(weapon.adsSpreadMult, 0.112);
+}
+
+/** Refresh persisted/stashed weapon spread stats to current balance baselines without touching damage/mods */
+export function syncWeaponSpreadStats(weapon: WeaponItem): WeaponItem {
+  if (weapon.isAwm) {
+    return {
+      ...weapon,
+      spreadRad: AWM_SPREAD_RAD,
+      adsSpreadMult: AWM_ADS_SPREAD_MULT,
+      tacSpreadMult: AWM_TAC_SPREAD_MULT,
+    };
+  }
+  const arch = ARCHETYPE_META[weapon.archetype];
+  if (!arch) return { ...weapon };
+  return {
+    ...weapon,
+    spreadRad: arch.spread,
+    adsSpreadMult: arch.adsSpreadMult,
+    tacSpreadMult: arch.tacSpreadMult,
+  };
+}
 
 const EPIC_FLAVOR_TEXTS = [
   '“秩序教团声明：这把枪绝对不符合凯罗斯武器管制条例。”',
@@ -2457,6 +2546,7 @@ export function createNamedLegendaryWeapon(
     reloadTime,
     spreadRad: arch.spread,
     adsSpreadMult: arch.adsSpreadMult,
+    tacSpreadMult: arch.tacSpreadMult,
     adsFovDeg: optic === 'thermal' ? 34 : arch.adsFovDeg,
     recoilKick: Number((arch.recoil * mfg.recoilMult).toFixed(2)),
     pierce,
@@ -2577,6 +2667,7 @@ export function createWeapon(opts: {
     reloadTime,
     spreadRad: arch.spread,
     adsSpreadMult: arch.adsSpreadMult,
+    tacSpreadMult: arch.tacSpreadMult,
     adsFovDeg: optic === 'thermal' ? 34 : arch.adsFovDeg,
     recoilKick: Number((arch.recoil * mfg.recoilMult).toFixed(2)),
     pierce,
@@ -2621,8 +2712,9 @@ export function createJiahaoAwm(level = 1): WeaponItem {
     magSize: 999,
     ammo: 999,
     reloadTime: 0,
-    spreadRad: 0.0022,
-    adsSpreadMult: 0.0,
+    spreadRad: AWM_SPREAD_RAD,
+    adsSpreadMult: AWM_ADS_SPREAD_MULT,
+    tacSpreadMult: AWM_TAC_SPREAD_MULT,
     adsFovDeg: 32,
     recoilKick: 1.45,
     pierce: 2,

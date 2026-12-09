@@ -20,6 +20,7 @@ export interface MobileTouchControlsProps {
   onInteract: () => void;
   onSecondary: () => void;
   onActionSkill: () => void;
+  onTriggerJiahaoStrobe?: () => void;
   onGrenade: () => void;
   onGrapple: () => void;
   onKick?: () => void;
@@ -60,6 +61,7 @@ export function MobileTouchControls({
   onInteract,
   onSecondary,
   onActionSkill,
+  onTriggerJiahaoStrobe,
   onGrenade,
   onGrapple,
   onKick,
@@ -444,24 +446,48 @@ export function MobileTouchControls({
         {/* Compact Right-Edge Tactical Strip (Q Skill / G Grenade / V Grapple / X or T Secondary; Jiahao: V 喷气 + G C4/引爆) */}
         <div className="touch-tactical-strip">
           {isJiahao ? (
-            <button
-              type="button"
-              className={`touch-btn is-tac ${
-                hud.actionSkillActive
-                  ? 'is-active-glow'
-                  : hud.novaReadyPct >= 100
-                    ? 'is-ready'
-                    : 'is-cooling'
-              }`}
-              style={{ '--btn-accent': '#22E58A' } as CSSProperties}
-              aria-label="动力喷气（击杀立刻刷新）"
-              {...bindInstantTap(onInteract)}
-            >
-              <span className="touch-btn-k">{formatKeyCode(hud.controlPrefs.jiahaoJetKey)}</span>
-              <span className="touch-btn-l bl-tabular">
-                {hud.novaReadyPct >= 100 ? '喷气' : `${hud.novaReadyPct}%`}
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`touch-btn is-tac ${
+                  hud.actionSkillActive
+                    ? 'is-active-glow'
+                    : hud.novaReadyPct >= 100
+                      ? 'is-ready'
+                      : 'is-cooling'
+                }`}
+                style={{ '--btn-accent': '#22E58A' } as CSSProperties}
+                aria-label="动力喷气（击杀立刻刷新）"
+                {...bindInstantTap(onInteract)}
+              >
+                <span className="touch-btn-k">{formatKeyCode(hud.controlPrefs.jiahaoJetKey)}</span>
+                <span className="touch-btn-l bl-tabular">
+                  {hud.novaReadyPct >= 100 ? '喷气' : `${hud.novaReadyPct}%`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`touch-btn is-tac ${
+                  hud.jiahaoStrobeActive
+                    ? 'is-active-glow'
+                    : hud.jiahaoStrobeReadyPct >= 100
+                      ? 'is-ready'
+                      : 'is-cooling'
+                }`}
+                style={{ '--btn-accent': '#7DF4FF' } as CSSProperties}
+                aria-label="枪械爆闪（CD 6 秒 · 击杀重置）"
+                {...bindInstantTap(() => onTriggerJiahaoStrobe?.())}
+              >
+                <span className="touch-btn-k">{formatKeyCode(hud.controlPrefs.jiahaoStrobeKey)}</span>
+                <span className="touch-btn-l bl-tabular">
+                  {hud.jiahaoStrobeActive
+                    ? `${hud.jiahaoStrobeDurationLeft.toFixed(1)}s`
+                    : hud.jiahaoStrobeReadyPct >= 100
+                      ? '爆闪'
+                      : `${hud.jiahaoStrobeReadyPct}%`}
+                </span>
+              </button>
+            </>
           ) : (
             <button
               type="button"

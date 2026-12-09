@@ -349,19 +349,160 @@ export function rayIntersectsRamp(
   return tMin;
 }
 
+function rayIntersectsAABBWithNormal(
+  origin: Vec3,
+  dir: Vec3,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  maxDist: number
+): { t: number; normal: Vec3 } | null {
+  let tMin = 0;
+  let tMax = maxDist;
+  let hitAxis = -1;
+  let hitSign = 1;
+
+  const checkAxis = (axis: number, o: number, d: number, bMin: number, bMax: number): boolean => {
+    if (Math.abs(d) < 1e-7) {
+      return o >= bMin && o <= bMax;
+    }
+    const inv = 1 / d;
+    let t1 = (bMin - o) * inv;
+    let t2 = (bMax - o) * inv;
+    let enterSign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      enterSign = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitAxis = axis;
+      hitSign = enterSign;
+    }
+    tMax = Math.min(tMax, t2);
+    return tMin <= tMax;
+  };
+
+  if (!checkAxis(0, origin[0], dir[0], minX, maxX)) return null;
+  if (!checkAxis(1, origin[1], dir[1], minY, maxY)) return null;
+  if (!checkAxis(2, origin[2], dir[2], minZ, maxZ)) return null;
+
+  if (tMin < 0 || tMin > maxDist) return null;
+  if (hitAxis === 0) return { t: tMin, normal: [hitSign, 0, 0] };
+  if (hitAxis === 1) return { t: tMin, normal: [0, hitSign, 0] };
+  if (hitAxis === 2) return { t: tMin, normal: [0, 0, hitSign] };
+  const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+  return { t: tMin, normal: [-dir[0] / len, -dir[1] / len, -dir[2] / len] };
+}
+
+function rayIntersectsRampWithNormal(
+  origin: Vec3,
+  dir: Vec3,
+  ramp: RampDef,
+  maxDist: number
+): { t: number; normal: Vec3 } | null {
+  let tMin = 0;
+  let tMax = maxDist;
+  let hitAxis = -1;
+  let hitSign = 1;
+  let hitSlope = false;
+
+  const clipAxis = (axis: number, o: number, d: number, lo: number, hi: number): boolean => {
+    if (Math.abs(d) < 1e-7) return o >= lo && o <= hi;
+    const inv = 1 / d;
+    let t1 = (lo - o) * inv;
+    let t2 = (hi - o) * inv;
+    let enterSign = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      enterSign = 1;
+    }
+    if (t1 > tMin) {
+      tMin = t1;
+      hitAxis = axis;
+      hitSign = enterSign;
+    }
+    tMax = Math.min(tMax, t2);
+    return tMin <= tMax;
+  };
+
+  if (!clipAxis(0, origin[0], dir[0], ramp.minX, ramp.maxX)) return null;
+  if (!clipAxis(1, origin[1], dir[1], ramp.yLow, ramp.yHigh)) return null;
+  if (!clipAxis(2, origin[2], dir[2], ramp.minZ, ramp.maxZ)) return null;
+
+  const rise = ramp.yHigh - ramp.yLow;
+  let a = 0;
+  const b = 1;
+  let c = 0;
+  let d = 0;
+  if (ramp.axis === 'z') {
+    const run = Math.max(1e-4, ramp.maxZ - ramp.minZ);
+    const slope = rise / run;
+    if (ramp.dir === 1) {
+      c = -slope;
+      d = slope * ramp.minZ - ramp.yLow;
+    } else {
+      c = slope;
+      d = -slope * ramp.maxZ - ramp.yLow;
+    }
+  } else {
+    const run = Math.max(1e-4, ramp.maxX - ramp.minX);
+    const slope = rise / run;
+    if (ramp.dir === 1) {
+      a = -slope;
+      d = slope * ramp.minX - ramp.yLow;
+    } else {
+      a = slope;
+      d = -slope * ramp.maxX - ramp.yLow;
+    }
+  }
+
+  const num = a * origin[0] + b * origin[1] + c * origin[2] + d;
+  const den = a * dir[0] + b * dir[1] + c * dir[2];
+  if (Math.abs(den) < 1e-7) {
+    if (num > 0) return null;
+  } else {
+    const tPlane = -num / den;
+    if (den > 0) {
+      tMax = Math.min(tMax, tPlane);
+    } else if (tPlane > tMin) {
+      tMin = tPlane;
+      hitSlope = true;
+    }
+  }
+
+  if (tMin > tMax || tMin < 0 || tMin > maxDist) return null;
+  if (hitSlope) {
+    const nLen = Math.hypot(a, b, c) || 1;
+    return { t: tMin, normal: [a / nLen, b / nLen, c / nLen] };
+  }
+  if (hitAxis === 0) return { t: tMin, normal: [hitSign, 0, 0] };
+  if (hitAxis === 1) return { t: tMin, normal: [0, hitSign, 0] };
+  if (hitAxis === 2) return { t: tMin, normal: [0, 0, hitSign] };
+  return { t: tMin, normal: [0, 1, 0] };
+}
+
 /**
  * Raycast against ALL solid static world geometry of the active arena:
- * y=0 floor plane, boxes, and sloped ramps.
+ * y=0 floor plane, boxes, and sloped ramps (with exact outward surface normal).
  */
 export function raycastWorldGeometry(
   origin: Vec3,
   dir: Vec3,
   maxDist: number,
   arenaId?: ArenaId
-): { hit: boolean; dist: number; point: Vec3 } {
+): { hit: boolean; dist: number; point: Vec3; normal: Vec3 } {
   const arena = resolveArena(arenaId);
   let best = maxDist;
   let hit = false;
+  let bestNormal: Vec3 = [0, 1, 0];
 
   // Ground plane y = 0 (only when arena has a solid ground plane)
   if (arena.hasGroundPlane !== false && dir[1] < -1e-6 && origin[1] > 0) {
@@ -369,22 +510,25 @@ export function raycastWorldGeometry(
     if (tGround >= 0 && tGround < best) {
       best = tGround;
       hit = true;
+      bestNormal = [0, 1, 0];
     }
   }
 
   for (const b of arena.boxes) {
-    const t = rayIntersectsAABB(origin, dir, b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, best);
-    if (t !== null && t < best) {
-      best = t;
+    const res = rayIntersectsAABBWithNormal(origin, dir, b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, best);
+    if (res !== null && res.t < best) {
+      best = res.t;
       hit = true;
+      bestNormal = res.normal;
     }
   }
 
   for (const r of arena.ramps) {
-    const t = rayIntersectsRamp(origin, dir, r, best);
-    if (t !== null && t < best) {
-      best = t;
+    const res = rayIntersectsRampWithNormal(origin, dir, r, best);
+    if (res !== null && res.t < best) {
+      best = res.t;
       hit = true;
+      bestNormal = res.normal;
     }
   }
 
@@ -392,6 +536,7 @@ export function raycastWorldGeometry(
     hit,
     dist: best,
     point: [origin[0] + dir[0] * best, origin[1] + dir[1] * best, origin[2] + dir[2] * best],
+    normal: bestNormal,
   };
 }
 
